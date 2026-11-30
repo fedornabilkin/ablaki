@@ -31,9 +31,17 @@ createInterface({ input: bridge.stdout }).on('line', line => {
   calls.delete(message.id);
 });
 bridge.stdin.on('error', () => {});
-bridge.on('error', () => process.exit(1));
-bridge.on('exit', () => process.exit(1));
+bridge.on('error', error => {
+  console.error('Realtime PHP bridge could not start:', error.code);
+  process.exit(1);
+});
+bridge.on('exit', (code, signal) => {
+  console.error('Realtime PHP bridge stopped:', signal || code);
+  process.exit(1);
+});
 process.on('exit', () => bridge.kill());
+// A local dev server owns this child through IPC. Closing the parent also releases both listener ports.
+if (process.connected) process.once('disconnect', () => process.exit(0));
 
 const server = http.createServer((req, res) => res.writeHead(404).end());
 const sockets = new WebSocketServer({ noServer: true, maxPayload: 8192, perMessageDeflate: false });
