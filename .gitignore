@@ -6,6 +6,7 @@
 *.lock
 postgresdata
 redisData
+/realtime/node_modules/
 
 */temp/*
 /temp/

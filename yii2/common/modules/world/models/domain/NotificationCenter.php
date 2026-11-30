@@ -53,6 +53,7 @@ class NotificationCenter
             if ($row['read_at'] === null) {
                 $row['read_at'] = time();
                 if ($this->db->createCommand()->update('game_notification', ['read_at' => $row['read_at']], ['id' => $id, 'user_id' => $user])->execute() !== 1) throw new \RuntimeException('Read failed.');
+                (new WorldActivity($this->db))->inboxChanged($user);
             }
             return ['item' => $this->present($row, $user)] + $this->count($user);
         });
@@ -67,6 +68,7 @@ class NotificationCenter
             if ($old) return json_decode($old['result_json'], true, 512, JSON_THROW_ON_ERROR);
             $high = (int)(new Query())->from('game_notification')->where(['user_id' => $user])->max('id', $this->db);
             $count = $this->db->createCommand()->update('game_notification', ['read_at' => time()], ['and', ['user_id' => $user, 'read_at' => null], ['<=', 'id', $high]])->execute();
+            if ($count) (new WorldActivity($this->db))->inboxChanged($user);
             $result = ['read_count' => $count, 'through_id' => $high] + $this->count($user);
             $this->db->createCommand()->insert('notification_read_command', $where + ['result_json' => json_encode($result, JSON_THROW_ON_ERROR), 'created_at' => time()])->execute();
             return $result;

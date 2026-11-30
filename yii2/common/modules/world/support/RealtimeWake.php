@@ -1,0 +1,23 @@
+<?php
+namespace common\modules\world\support;
+
+use yii\db\Connection;
+
+/** A loopback hint only. The gateway always reads committed, authorized state. */
+final class RealtimeWake
+{
+    public static function afterCommit(Connection $db): void
+    {
+        $finish = static function ($event) use ($db, &$finish) {
+            $db->off(Connection::EVENT_COMMIT_TRANSACTION, $finish);
+            $db->off(Connection::EVENT_ROLLBACK_TRANSACTION, $finish);
+            if ($event->name !== Connection::EVENT_COMMIT_TRANSACTION) return;
+            $port = (int)(getenv('WORLD_SOCKET_PORT') ?: 5275);
+            if ($port < 1 || $port > 65535 || !function_exists('stream_socket_client')) return;
+            $socket = @stream_socket_client("udp://127.0.0.1:$port", $errno, $error, 0.05);
+            if ($socket) { @fwrite($socket, 'changed'); fclose($socket); }
+        };
+        $db->on(Connection::EVENT_COMMIT_TRANSACTION, $finish);
+        $db->on(Connection::EVENT_ROLLBACK_TRANSACTION, $finish);
+    }
+}

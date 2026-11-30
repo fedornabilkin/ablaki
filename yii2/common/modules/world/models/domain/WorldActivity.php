@@ -4,6 +4,7 @@ namespace common\modules\world\models\domain;
 use common\modules\world\models\Node;
 use common\modules\world\support\GameError;
 use common\modules\world\support\Locks;
+use common\modules\world\support\RealtimeWake;
 use yii\db\Connection;
 use yii\db\Expression;
 use yii\db\Query;
@@ -52,6 +53,14 @@ class WorldActivity
             'event_type' => $data['type'], 'payload_json' => json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
             'created_at' => time(),
         ])->execute();
+        RealtimeWake::afterCommit($this->db);
+    }
+
+    public function inboxChanged(int $user): void
+    {
+        if ($this->db->getTableSchema('world_activity') !== null) {
+            $this->append(bin2hex(random_bytes(16)), 'inbox', ['type' => 'notification.read'], $user);
+        }
     }
 
     private function objectHistoryQuery(Node $place, int $user): Query

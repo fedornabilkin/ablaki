@@ -67,6 +67,7 @@ class WorldNotifications
             if (!$row) throw new GameError('NOTIFICATION_NOT_FOUND', 'Уведомление не найдено.', 404);
             $at = $row['read_at'] === null ? time() : (int)$row['read_at'];
             if ($row['read_at'] === null && $this->db->createCommand()->update('game_notification', ['read_at' => $at], ['id' => $id, 'user_id' => $user, 'read_at' => null])->execute() !== 1) throw new \RuntimeException('Notification read update failed.');
+            if ($row['read_at'] === null) (new WorldActivity($this->db))->inboxChanged($user);
             return ['id' => $id, 'read_at' => $at];
         });
     }

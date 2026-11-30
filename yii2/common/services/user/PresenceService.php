@@ -17,8 +17,9 @@ class PresenceService
 
     public function __construct()
     {
-        $this->cache = new FileCache(['cachePath' => '@runtime/presence/cache']);
-        $this->mutex = new FileMutex(['mutexPath' => '@runtime/presence/mutex']);
+        $directory = getenv('WORLD_SOCKET_PRESENCE_DIR') ?: '@runtime/presence';
+        $this->cache = new FileCache(['cachePath' => $directory . '/cache']);
+        $this->mutex = new FileMutex(['mutexPath' => $directory . '/mutex']);
     }
 
     public function touch(int $userId, int $now = null): void
