@@ -13,7 +13,8 @@ foreach ([
     'game_actor (id INTEGER PRIMARY KEY, user_id INTEGER, kind TEXT)',
     'profession (id INTEGER PRIMARY KEY, name TEXT)',
     'actor_profession (actor_id INTEGER, profession_id INTEGER, level INTEGER, xp INTEGER)',
-    'world_node (id INTEGER PRIMARY KEY, name TEXT)',
+    "world_node (id INTEGER PRIMARY KEY, name TEXT, hierarchy_level INTEGER, root_id INTEGER, status TEXT DEFAULT 'active', visibility TEXT DEFAULT 'public', owner_user_id INTEGER)",
+    'world_node_closure (ancestor_id INTEGER, descendant_id INTEGER, distance INTEGER, PRIMARY KEY (ancestor_id, descendant_id))',
     'world_mining_worker (user_id INTEGER, node_id INTEGER, last_seen_at INTEGER)',
     'world_build (id INTEGER PRIMARY KEY, node_id INTEGER, status TEXT)',
     'world_build_work (id INTEGER PRIMARY KEY, build_id INTEGER, ended_at INTEGER)',
@@ -24,7 +25,7 @@ $db->createCommand('INSERT INTO craft_skill VALUES (1,1,150),(2,1,900)')->execut
 $db->createCommand("INSERT INTO game_actor VALUES (1,1,'player'),(2,2,'player'),(3,1,'npc')")->execute();
 $db->createCommand("INSERT INTO profession VALUES (1,'Исследователь')")->execute();
 $db->createCommand('INSERT INTO actor_profession VALUES (1,1,2,50),(2,1,8,900),(3,1,99,999)')->execute();
-$db->createCommand("INSERT INTO world_node VALUES (10,'Шахта')")->execute();
+$db->createCommand("INSERT INTO world_node (id, name) VALUES (10,'Шахта')")->execute();
 $db->createCommand('INSERT INTO world_mining_worker VALUES (1,10,1000)')->execute();
 $db->createCommand("INSERT INTO world_build VALUES (1,10,'constructing'),(2,20,'constructing')")->execute();
 $db->createCommand('INSERT INTO world_build_work VALUES (1,1,1000),(2,2,1000)')->execute();
@@ -40,4 +41,68 @@ $check($state['construction']['active'] === null && $reader->activeConstruction(
 $check($reader->overview(3)['construction']['active'] === null && $reader->progression(3)['craft'] === [], 'new players have explicit empty and null states');
 $db->createCommand('UPDATE world_build_work SET ended_at=1001 WHERE id=1')->execute();
 $check($reader->activeConstruction(1) === null, 'completed work is not returned as active');
+
+require dirname(__DIR__, 2) . '/console/world-migrations/m261130_120000_world_activity.php';
+ob_start();
+(new m261130_120000_world_activity(['db' => $db]))->up();
+ob_end_clean();
+$feed = new common\modules\world\models\domain\WorldActivity($db);
+// A public chain through seven levels, a private sibling campsite, and a second world.
+$paths = [8 => [1, 2, 3, 8], 9 => [1, 2, 3, 8, 9], 11 => [11]];
+for ($id = 1; $id <= 7; $id++) $paths[$id] = range(1, $id);
+foreach ($paths as $id => $path) {
+    $db->createCommand()->insert('world_node', ['id' => $id, 'name' => "Node $id", 'root_id' => $path[0],
+        'hierarchy_level' => count($path), 'owner_user_id' => 1, 'visibility' => $id === 8 ? 'private' : 'public'])->execute();
+    foreach (array_reverse($path) as $distance => $ancestor) {
+        $db->createCommand()->insert('world_node_closure', ['ancestor_id' => $ancestor, 'descendant_id' => $id, 'distance' => $distance])->execute();
+    }
+}
+$publish = static function (int $node, string $type, string $id) use ($db, $feed) {
+    $payload = ['activity' => $feed::context($db, $node)];
+    $db->transaction(fn() => $feed->consume($payload, ['id' => $id, 'event_type' => $type, 'created_at' => time()]));
+};
+$publish(1, 'world.mining.completed', 'world-local');
+$publish(4, 'world.construction.finished', 'camp');
+$publish(6, 'world.construction.finished', 'room');
+$publish(7, 'world.source.completed', 'source');
+$publish(7, 'world.mining.completed', 'batch');
+$publish(8, 'world.construction.finished', 'private-camp');
+$publish(9, 'world.construction.finished', 'private-building');
+$publish(11, 'world.construction.finished', 'other-world');
+$expected = [
+    1 => ['camp' => 1, 'world-local' => 4],
+    2 => ['camp' => 1],
+    3 => ['room' => 2, 'camp' => 1],
+    4 => ['room' => 2, 'camp' => 1],
+    5 => ['source' => 3, 'room' => 2],
+    6 => ['source' => 3, 'room' => 2],
+    7 => ['batch' => 4, 'source' => 3],
+];
+foreach ($expected as $node => $events) {
+    $scope = $node === 1 ? 'world' : 'object';
+    $history = $feed->history(2, $scope, $node);
+    $ids = array_map(fn($id) => $id . ':object', array_keys($events));
+    $check(array_column($history['items'], 'id') === $ids && array_column($history['items'], 'rank') === array_values($events), "ranked history for level $node");
+    $live = $feed->history(2, $scope, $node, null, 0);
+    $check($live['items'] === array_reverse($history['items']), "ranked replay for level $node");
+}
+$ownerCity = $feed->history(1, 'object', 3);
+$check(in_array('private-building:object', array_column($ownerCity['items'], 'id'), true), 'owner can see a private descendant');
+$db->createCommand()->update('world_node', ['visibility' => 'public'], ['id' => 8])->execute();
+$check(count($feed->history(2, 'object', 3)['items']) === 2, 'old private events stay private after opening the campsite');
+$db->createCommand()->update('world_node', ['status' => 'archived'], ['id' => 6])->execute();
+$check($feed->history(2, 'object', 5)['items'] === [], 'archived branch is excluded from parent history');
+for ($i = 1; $i <= 32; $i++) {
+    $publish(5, 'world.construction.finished', "build-$i");
+    $publish(5, 'world.mining.completed', "mining-$i");
+}
+$first = $feed->history(2, 'object', 4);
+$publish(5, 'world.construction.finished', 'new-build');
+$second = $feed->history(2, 'object', 4, $first['next_cursor']);
+$expectedIds = array_map(fn($i) => "build-$i:object", range(32, 1));
+$expectedIds[] = 'camp:object';
+$check(count($first['items']) === 30 && array_column(array_merge($first['items'], $second['items']), 'id') === $expectedIds,
+    'pagination filters before the limit and preserves the snapshot');
+$after = $feed->history(2, 'object', 4, null, $first['cursor']);
+$check(array_column($after['items'], 'id') === ['new-build:object'], 'parent receives a new ranked descendant after the snapshot');
 echo "World player read: $checks checks passed.\n";

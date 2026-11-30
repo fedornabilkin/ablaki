@@ -5,6 +5,7 @@ use common\modules\world\models\Node;
 use common\modules\world\support\GameError;
 use common\modules\world\support\Locks;
 use yii\db\Connection;
+use yii\db\Expression;
 use yii\db\Query;
 
 /** Committed projections; the clock lock serializes publication, not source gameplay. */
@@ -53,13 +54,40 @@ class WorldActivity
         ])->execute();
     }
 
+    private function objectHistoryQuery(Node $place, int $user): Query
+    {
+        $maxChildRank = match ((int)$place->hierarchy_level) {
+            1, 2 => 1,
+            3, 4 => 2,
+            default => 3,
+        };
+        $rank = new Expression("CASE
+            WHEN a.event_type = 'world.construction.finished' AND origin.hierarchy_level <= 4 THEN 1
+            WHEN a.event_type = 'world.construction.finished' THEN 2
+            WHEN a.event_type = 'world.source.completed' THEN 3
+            ELSE 4 END");
+        $visibleNodes = Node::visibleTo($user)->select(['id', 'hierarchy_level']);
+        $subtree = (new Query())->select('descendant_id')->from('world_node_closure')
+            ->where(['ancestor_id' => $place->id]);
+        $ranked = (new Query())->select(['a.*', 'event_rank' => $rank])->from(['a' => 'world_activity'])
+            ->innerJoin(['origin' => $visibleNodes], 'origin.id = a.node_id')
+            ->where(['a.scope' => 'object', 'a.node_id' => $subtree])
+            ->andWhere(['or', ['a.user_id' => null], ['a.user_id' => $user]]);
+
+        return (new Query())->from(['ranked' => $ranked])
+            ->where(['or', ['node_id' => $place->id], ['<=', 'event_rank', $maxChildRank]]);
+    }
+
     public function history(int $user, string $scope, ?int $node, ?string $cursor = null, ?int $after = null): array
     {
         if (!in_array($scope, ['object', 'world', 'personal'], true)) throw new GameError('INVALID_SCOPE', 'Некорректная область событий.', 422);
-        if ($scope !== 'personal') {
+        if ($scope === 'personal') {
+            $query = (new Query())->from('world_activity')->where(['scope' => 'personal', 'user_id' => $user]);
+        } else {
             if (!$node) throw new GameError('INVALID_SCOPE', 'Выберите объект.', 422);
             $place = Node::readable($node, $user);
             if ($scope === 'world' && (int)$place->hierarchy_level !== 1) throw new GameError('INVALID_SCOPE', 'Выберите мир.', 422);
+            $query = $this->objectHistoryQuery($place, $user);
         }
         $high = (int)(new Query())->select('value')->from('world_activity_clock')->where(['id' => 1])->scalar($this->db);
         $before = $high + 1; $snapshot = $high;
@@ -68,13 +96,7 @@ class WorldActivity
             $snapshot = (int)$m[1]; $before = (int)$m[2];
             if ($snapshot > $high || $before > $snapshot + 1) throw new GameError('INVALID_CURSOR', 'Некорректный курсор.', 422);
         }
-        $query = (new Query())->from('world_activity')->where(['scope' => $scope])->andWhere(['<=', 'id', $snapshot]);
-        if ($scope === 'personal') $query->andWhere(['user_id' => $user]);
-        else {
-            $query->andWhere([$scope === 'world' ? 'world_id' : 'node_id' => $node])
-                ->andWhere(['or', ['user_id' => null], ['user_id' => $user]])
-                ->andWhere(['node_id' => Node::visibleTo($user)->select('id')]);
-        }
+        $query->andWhere(['<=', 'id', $snapshot]);
         $reset = false;
         if ($after !== null) {
             $reset = $after > $high;
@@ -87,6 +109,7 @@ class WorldActivity
         $items = [];
         foreach ($rows as $row) {
             $data = json_decode($row['payload_json'], true, 512, JSON_THROW_ON_ERROR);
+            if (isset($row['event_rank'])) $data['rank'] = (int)$row['event_rank'];
             $data['id'] = $row['source_id'] . ':' . $row['scope']; $data['cursor'] = (int)$row['id'];
             $items[] = $data;
         }
