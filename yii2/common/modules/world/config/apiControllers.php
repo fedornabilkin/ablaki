@@ -1,5 +1,7 @@
 <?php
 return [
+    'notification-center-api' => ['class' => \common\modules\world\apiControllers\NotificationCenterController::class],
+    'activity-api' => ['class' => \common\modules\world\apiControllers\ActivityController::class],
     'api-market' => ['class' => \common\modules\world\apiControllers\MarketController::class],
     'economy-api' => ['class' => \common\modules\world\apiControllers\EconomyApiController::class],
     'mining-api' => ['class' => \common\modules\world\apiControllers\MiningApiController::class],

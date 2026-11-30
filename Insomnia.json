@@ -13192,6 +13192,202 @@
       "settingRebuildPath": true,
       "settingFollowRedirects": "global",
       "_type": "request"
+    },
+    {
+      "_id": "req_world_activity",
+      "parentId": "fld_d6f58c89543b181b7c51c6abb1e2af59",
+      "modified": 1791009594237,
+      "created": 1791009594237,
+      "url": "{{ baseUrl }}/v1/world/activity?scope=object&node_id={{ _.world_node_id }}",
+      "name": "История действий объекта",
+      "description": "Согласованный срез: cursor из next_cursor. Для доставки after из cursor ответа. Доступ проверяется при каждом чтении.",
+      "method": "GET",
+      "body": {},
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Accept",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.bearer }}",
+        "disabled": false
+      },
+      "metaSortKey": 139,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
+    },
+    {
+      "_id": "req_world_activity-personal",
+      "parentId": "fld_d6f58c89543b181b7c51c6abb1e2af59",
+      "modified": 1791009594237,
+      "created": 1791009594237,
+      "url": "{{ baseUrl }}/v1/world/activity?scope=personal",
+      "name": "Личные сигналы",
+      "description": "Приватные notification.created; получение не отмечает прочитанным.",
+      "method": "GET",
+      "body": {},
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Accept",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.bearer }}",
+        "disabled": false
+      },
+      "metaSortKey": 139,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
+    },
+    {
+      "_id": "req_world_notifications-center",
+      "parentId": "fld_d6f58c89543b181b7c51c6abb1e2af59",
+      "modified": 1791009594237,
+      "created": 1791009594237,
+      "url": "{{ baseUrl }}/v1/notifications",
+      "name": "Общий центр: 30 уведомлений",
+      "description": "next_cursor передавать как cursor; target разрешается по текущим правам.",
+      "method": "GET",
+      "body": {},
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Accept",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.bearer }}",
+        "disabled": false
+      },
+      "metaSortKey": 139,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
+    },
+    {
+      "_id": "req_world_notifications-count",
+      "parentId": "fld_d6f58c89543b181b7c51c6abb1e2af59",
+      "modified": 1791009594237,
+      "created": 1791009594237,
+      "url": "{{ baseUrl }}/v1/notifications/unread-count",
+      "name": "Общий центр: счётчик",
+      "description": "Все непрочитанные записи владельца.",
+      "method": "GET",
+      "body": {},
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Accept",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.bearer }}",
+        "disabled": false
+      },
+      "metaSortKey": 139,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
+    },
+    {
+      "_id": "req_world_notifications-read",
+      "parentId": "fld_d6f58c89543b181b7c51c6abb1e2af59",
+      "modified": 1791009594237,
+      "created": 1791009594237,
+      "url": "{{ baseUrl }}/v1/notifications/1/read",
+      "name": "Общий центр: прочитать запись",
+      "description": "Замените ID своей записи.",
+      "method": "POST",
+      "body": {},
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Accept",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.bearer }}",
+        "disabled": false
+      },
+      "metaSortKey": 139,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
+    },
+    {
+      "_id": "req_world_notifications-read-all",
+      "parentId": "fld_d6f58c89543b181b7c51c6abb1e2af59",
+      "modified": 1791009594237,
+      "created": 1791009594237,
+      "url": "{{ baseUrl }}/v1/notifications/read-all",
+      "name": "Общий центр: прочитать все",
+      "description": "Idempotency-Key сохранять при повторе; новые уведомления остаются непрочитанными.",
+      "method": "POST",
+      "body": {},
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Accept",
+          "value": "application/json"
+        },
+        {
+          "name": "Idempotency-Key",
+          "value": "{{ _.world_request_key }}"
+        }
+      ],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.bearer }}",
+        "disabled": false
+      },
+      "metaSortKey": 139,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
     }
   ]
 }

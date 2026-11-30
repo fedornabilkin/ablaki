@@ -87,6 +87,13 @@ final class Mining
                 if ($plan['output_fits']) {
                     domain\EconomyQuota::consume($db, (int)$node->owner_user_id, 'extraction_daily', $quantity, $operation);
                     $inventory->applyCraft((int)$node->owner_user_id, $plan, $target, [], $item, 'mining'); $produced += $quantity;
+                    $db->createCommand()->insert('game_outbox', [
+                        'id' => bin2hex(random_bytes(16)), 'operation_id' => $operation, 'user_id' => null,
+                        'event_type' => 'world.mining.completed', 'event_version' => 1, 'created_at' => time(),
+                        'payload_json' => json_encode(['activity' => domain\WorldActivity::context($db, $nodeId),
+                            'actor' => null, 'items' => [['code' => $item['code'], 'name' => $item['name'], 'quantity' => $quantity]]],
+                            JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
+                    ])->execute();
                 }
             }
         }

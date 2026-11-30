@@ -154,6 +154,7 @@ class WorldConstruction
             [\common\modules\world\modules\progression\domain\WorldRatingPolicy::construction((int)$terms['config']['duration_seconds'])],
             'Завершено строительство объекта №' . $project['node_id']);
         $tree->audit($user, 'world.construction.finish', 'Завершение строительства', ['project_id' => (int)$project['id']], ['id' => $project['node_id'], 'room_id' => $result['room_id']], $operation);
+        $result['activity'] = WorldActivity::context($this->db, (int)$project['node_id']);
         (new CommandBus($this->db, $this->flags))->emit($operation, $user, 'world.construction.finished', $result);
     }
 }

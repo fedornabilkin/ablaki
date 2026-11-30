@@ -29,12 +29,18 @@ class WorldNotifications
         if ($event['user_id'] === null || !isset(self::EVENTS[$event['event_type']])) return;
         list($type, $title, $body) = self::EVENTS[$event['event_type']];
         $user = (int)$event['user_id'];
+        (new Locks($this->db))->owners([$user]);
         $preference = (new Query())->from('notification_preference')->where(['user_id' => $user, 'notification_type' => $type, 'channel' => 'in_app'])->one($this->db);
         if ($preference && !(bool)$preference['enabled']) return;
         $identity = ['user_id' => $user, 'source_event_id' => $event['id'], 'notification_type' => $type];
         if ((new Query())->from('game_notification')->where($identity)->exists($this->db)) return;
         // A notification survives ownership changes; avoid persisting a private node link.
         $this->db->createCommand()->insert('game_notification', $identity + ['title' => $title, 'body' => $body, 'created_at' => time()])->execute();
+        $id = (int)$this->db->getLastInsertID();
+        (new WorldActivity($this->db))->append((string)$event['id'], 'personal', [
+            'version' => 1, 'type' => 'notification.created', 'server_time' => time(), 'notification_id' => $id,
+            'unread_count' => (int)(new Query())->from('game_notification')->where(['user_id' => $user, 'read_at' => null])->count('*', $this->db),
+        ], $user);
     }
     public function listing(int $user, int $page, string $search, string $status, string $type): array
     {

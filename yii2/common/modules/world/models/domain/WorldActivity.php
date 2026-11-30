@@ -1,0 +1,99 @@
+<?php
+namespace common\modules\world\models\domain;
+
+use common\modules\world\models\Node;
+use common\modules\world\support\GameError;
+use common\modules\world\support\Locks;
+use yii\db\Connection;
+use yii\db\Query;
+
+/** Committed projections; the clock lock serializes publication, not source gameplay. */
+class WorldActivity
+{
+    public const TYPES = ['world.source.completed', 'world.mining.completed', 'world.construction.finished'];
+    public function __construct(private readonly Connection $db) {}
+
+    public static function context(Connection $db, int $id): array
+    {
+        $node = (new Query())->from('world_node')->where(['id' => $id])->one($db);
+        if (!$node) throw new \LogicException('Activity node missing.');
+        $private = (new Query())->from(['c' => 'world_node_closure'])
+            ->innerJoin(['n' => 'world_node'], 'n.id=c.ancestor_id')
+            ->where(['c.descendant_id' => $id, 'n.visibility' => 'private'])->exists($db);
+        return ['node_id' => $id, 'world_id' => (int)$node['root_id'], 'node_name' => (string)$node['name'],
+            'audience_user_id' => $private ? (int)$node['owner_user_id'] : null];
+    }
+
+    public function consume(array $payload, array $event): void
+    {
+        if (!in_array($event['event_type'], self::TYPES, true)) return;
+        // Older construction payloads have no publication-time audience: keep them private.
+        $context = $payload['activity'] ?? null;
+        if (!is_array($context) || empty($context['node_id'])) return;
+        $data = ['version' => 1, 'type' => $event['event_type'], 'server_time' => (int)$event['created_at'],
+            'node_id' => (int)$context['node_id'], 'world_id' => (int)$context['world_id'],
+            'node_name' => (string)$context['node_name'], 'actor' => $payload['actor'] ?? null,
+            'items' => $payload['items'] ?? []];
+        $this->append((string)$event['id'], 'object', $data, $context['audience_user_id']);
+    }
+
+    public function append(string $source, string $scope, array $data, ?int $user): void
+    {
+        if (!$this->db->getTransaction()) throw new \LogicException('Activity requires a transaction.');
+        $clock = (new Locks($this->db))->row('world_activity_clock', ['id' => 1]);
+        if (!$clock) throw new \LogicException('Activity migration required.');
+        if ((new Query())->from('world_activity')->where(['source_id' => $source, 'scope' => $scope])->exists($this->db)) return;
+        $id = (int)$clock['value'] + 1;
+        $this->db->createCommand()->update('world_activity_clock', ['value' => $id], ['id' => 1])->execute();
+        $this->db->createCommand()->insert('world_activity', [
+            'id' => $id, 'source_id' => $source, 'scope' => $scope, 'user_id' => $user,
+            'world_id' => $data['world_id'] ?? null, 'node_id' => $data['node_id'] ?? null,
+            'event_type' => $data['type'], 'payload_json' => json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
+            'created_at' => time(),
+        ])->execute();
+    }
+
+    public function history(int $user, string $scope, ?int $node, ?string $cursor = null, ?int $after = null): array
+    {
+        if (!in_array($scope, ['object', 'world', 'personal'], true)) throw new GameError('INVALID_SCOPE', 'Некорректная область событий.', 422);
+        if ($scope !== 'personal') {
+            if (!$node) throw new GameError('INVALID_SCOPE', 'Выберите объект.', 422);
+            $place = Node::readable($node, $user);
+            if ($scope === 'world' && (int)$place->hierarchy_level !== 1) throw new GameError('INVALID_SCOPE', 'Выберите мир.', 422);
+        }
+        $high = (int)(new Query())->select('value')->from('world_activity_clock')->where(['id' => 1])->scalar($this->db);
+        $before = $high + 1; $snapshot = $high;
+        if ($cursor !== null) {
+            if (!preg_match('/^([0-9]+):([0-9]+)$/D', $cursor, $m) || strlen($cursor) > 33) throw new GameError('INVALID_CURSOR', 'Некорректный курсор.', 422);
+            $snapshot = (int)$m[1]; $before = (int)$m[2];
+            if ($snapshot > $high || $before > $snapshot + 1) throw new GameError('INVALID_CURSOR', 'Некорректный курсор.', 422);
+        }
+        $query = (new Query())->from('world_activity')->where(['scope' => $scope])->andWhere(['<=', 'id', $snapshot]);
+        if ($scope === 'personal') $query->andWhere(['user_id' => $user]);
+        else {
+            $query->andWhere([$scope === 'world' ? 'world_id' : 'node_id' => $node])
+                ->andWhere(['or', ['user_id' => null], ['user_id' => $user]])
+                ->andWhere(['node_id' => Node::visibleTo($user)->select('id')]);
+        }
+        $reset = false;
+        if ($after !== null) {
+            $reset = $after > $high;
+            // Replay window is 24 hours, separate from retained REST history.
+            $oldest = (new Query())->select('created_at')->from('world_activity')->where(['id' => $after])->scalar($this->db);
+            if ($after && $after < $high && ($oldest === false || (int)$oldest < time() - 86400)) $reset = true;
+            $query->andWhere(['>', 'id', $reset ? $high : $after])->orderBy(['id' => SORT_ASC]);
+        } else $query->andWhere(['<', 'id', $before])->orderBy(['id' => SORT_DESC]);
+        $rows = $query->limit(31)->all($this->db); $more = count($rows) > 30; $rows = array_slice($rows, 0, 30);
+        $items = [];
+        foreach ($rows as $row) {
+            $data = json_decode($row['payload_json'], true, 512, JSON_THROW_ON_ERROR);
+            $data['id'] = $row['source_id'] . ':' . $row['scope']; $data['cursor'] = (int)$row['id'];
+            $items[] = $data;
+        }
+        $last = $rows ? (int)end($rows)['id'] : $high;
+        return ['items' => $items, 'next_cursor' => $after === null && $more ? "$snapshot:$last" : null,
+            'cursor' => $after !== null && $more ? $last : $high, 'reset' => $reset,
+            'stream_enabled' => getenv($scope === 'personal' ? 'WORLD_NOTIFICATION_STREAM' : 'WORLD_ACTIVITY_STREAM') === '1',
+            'server_time' => time()];
+    }
+}

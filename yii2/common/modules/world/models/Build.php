@@ -182,6 +182,13 @@ class Build extends Record
         }
         if (!$cancel && !$this->isRepair()) {
             BuildFacilities::provision($node, $operation);
+            $db = self::getDb();
+            $db->createCommand()->insert('game_outbox', [
+                'id' => bin2hex(random_bytes(16)), 'operation_id' => $operation, 'user_id' => (int)$this->owner_user_id,
+                'event_type' => 'world.construction.finished', 'event_version' => 1, 'created_at' => time(),
+                'payload_json' => json_encode(['activity' => domain\WorldActivity::context($db, (int)$node->id),
+                    'build_id' => (int)$this->id], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
+            ])->execute();
             domain\EconomyRuntime::fact(self::getDb(), (int)$this->owner_user_id, 'built:' . $node->template->code, 1, $operation);
             if ($node->template->code !== 'starter-site') {
                 (new \common\modules\world\modules\progression\models\domain\WorldRatingAwards(self::getDb()))->award(
