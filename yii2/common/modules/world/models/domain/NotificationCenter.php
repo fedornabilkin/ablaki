@@ -31,10 +31,16 @@ class NotificationCenter
     }
     private function present(array $row, int $user): array
     {
-        $activity = (new Query())->from('world_activity')->where(['source_id' => $row['source_event_id'], 'scope' => 'object'])->one($this->db);
         $target = null;
-        if ($activity && ($activity['user_id'] === null || (int)$activity['user_id'] === $user)
-            && Node::visibleTo($user)->andWhere(['id' => $activity['node_id']])->exists($this->db)) $target = '/world/nodes/' . (int)$activity['node_id'];
+        // The inbox predates the activity journal. Only its optional link needs the new table.
+        if ($row['source_event_id'] !== null && $this->db->schema->getTableSchema('world_activity') !== null) {
+            $nodeId = (new Query())->select('node_id')->from('world_activity')
+                ->where(['source_id' => $row['source_event_id'], 'scope' => 'object'])
+                ->andWhere(['or', ['user_id' => null], ['user_id' => $user]])
+                ->andWhere(['node_id' => Node::visibleTo($user)->select('id')])
+                ->scalar($this->db);
+            if ($nodeId !== false && $nodeId !== null) $target = '/world/nodes/' . (int)$nodeId;
+        }
         return ['id' => (int)$row['id'], 'type' => $row['notification_type'], 'title' => $row['title'], 'body' => $row['body'],
             'created_at' => (int)$row['created_at'], 'read_at' => $row['read_at'] === null ? null : (int)$row['read_at'], 'target' => $target];
     }
