@@ -50,9 +50,7 @@ final class RealtimeController extends \yii\console\Controller
             $changed = $high > $since && $high - $since <= 500
                 ? (new Query())->select(['scope', 'user_id'])->distinct()->from('world_activity')
                     ->where(['between', 'id', $since + 1, $high])->all($db) : [];
-            $occupancy = $presence->ready() ? (new Query())->select(['node_id', 'count' => new \yii\db\Expression('COUNT(*)')])
-                ->from('world_presence')->where(['>', 'seen_at', time() - WorldPresence::TTL])
-                ->groupBy('node_id')->orderBy('node_id')->all($db) : [];
+            $occupancy = $presence->ready() ? $presence->occupancy()->all($db) : [];
             return ['high' => $high, 'changed' => $changed, 'occupancy' => $occupancy,
                 'online' => ['count' => count(PresenceService::onlineIds()), 'windowSeconds' => PresenceService::WINDOW_SECONDS]];
         }

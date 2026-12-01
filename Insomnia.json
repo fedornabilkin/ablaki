@@ -12473,7 +12473,7 @@
       "created": 1793398681253,
       "url": "{{ _.baseUrl }}/v1/world/nodes/{{ _.world_node_id }}/presence",
       "name": "GET /world/nodes/{id}/presence · read",
-      "description": "GET не меняет состояние. Для POST возьмите revision из current; новый ключ на новое действие, тот же ключ при повторе. Heartbeat не перемещает персонажа. Конфликт старой вкладки: PRESENCE_CHANGED (409).",
+      "description": "Позиция игрока в current.position (world_id, x_mm, y_mm), путь в current.journey, оценка перехода в destination (distance_mm, duration_seconds, speed_mm_s). GET только читает состояние.",
       "method": "GET",
       "body": {},
       "parameters": [],
@@ -12500,7 +12500,7 @@
       "created": 1793398681253,
       "url": "{{ _.baseUrl }}/v1/world/nodes/{{ _.world_node_id }}/presence",
       "name": "POST /world/nodes/{id}/presence · enter",
-      "description": "GET не меняет состояние. Для POST возьмите revision из current; новый ключ на новое действие, тот же ключ при повторе. Heartbeat не перемещает персонажа. Конфликт старой вкладки: PRESENCE_CHANGED (409).",
+      "description": "Начать переход или сменить цель из текущей точки. Передайте current.revision из GET. Повтор запроса с прежним ключом возвращает исходную квитанцию. Новый маршрут требует нового ключа.",
       "method": "POST",
       "body": {
         "mimeType": "application/json",
@@ -12535,7 +12535,7 @@
       "created": 1793398681253,
       "url": "{{ _.baseUrl }}/v1/world/nodes/{{ _.world_node_id }}/presence",
       "name": "POST /world/nodes/{id}/presence · heartbeat",
-      "description": "GET не меняет состояние. Для POST возьмите revision из current; новый ключ на новое действие, тот же ключ при повторе. Heartbeat не перемещает персонажа. Конфликт старой вкладки: PRESENCE_CHANGED (409).",
+      "description": "Продлить присутствие по актуальной revision в месте пребывания или по пути к выбранной цели. Время прибытия сохраняется. Устаревшая revision возвращает PRESENCE_CHANGED (409).",
       "method": "POST",
       "body": {
         "mimeType": "application/json",

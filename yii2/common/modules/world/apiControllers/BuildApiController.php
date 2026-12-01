@@ -4,6 +4,7 @@ namespace common\modules\world\apiControllers;
 use common\modules\world\models\Build;
 use common\modules\world\models\BuildForm;
 use common\modules\world\models\BuildWork;
+use common\modules\world\models\domain\WorldPresence;
 use Yii;
 
 class BuildApiController extends CoreController
@@ -47,6 +48,9 @@ class BuildApiController extends CoreController
         $payload = ['build_id' => $this->id($id)];
         return $this->command('world.build.' . $action, $payload, function ($operation) use ($payload, $action) {
             $build = Build::requireOne($payload['build_id']); $user = (int)Yii::$app->user->id;
+            if (in_array($action, ['start','heartbeat'], true) && $build->status === 'building') {
+                (new WorldPresence(Yii::$app->db))->requireAt($user,$build->isRepair() ? (int)$build->node_id : (int)$build->parent_id);
+            }
             if ($action === 'start') return ['work' => BuildWork::start($build, $user), 'build' => $build->toArray()];
             if ($action === 'cancel') {
                 $build->node->requireOwner($user); $build->assertOpen(); $build->finish($operation, true);

@@ -5,6 +5,7 @@ namespace common\modules\world;
 class Module extends \yii\base\Module
 {
     public $flags = [];
+    public int $walkingSpeedMmPerSecond = 1500;
     public $maxDepth = 6;
     public $quoteLifetime = 300;
     public $contractVersion = 1;

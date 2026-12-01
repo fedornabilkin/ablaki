@@ -1,6 +1,7 @@
 <?php
 namespace common\modules\world\apiControllers;
 use common\modules\world\models\Mining;
+use common\modules\world\models\domain\WorldPresence;
 use Yii;
 
 class MiningApiController extends CoreController
@@ -16,6 +17,7 @@ class MiningApiController extends CoreController
         $payload = ['mining_node_id' => $node] + ($code === null ? [] : ['action_code' => $code]) + ($target === null ? [] : ['output_storage_id' => $target]) + ($destination === null ? [] : ['output_destination' => $destination]);
         return $this->command('world.mining.' . $action, $payload, function ($operation) use ($node, $action, $code, $target, $destination) {
             $user = (int)Yii::$app->user->id;
+            if ($action !== 'stop') (new WorldPresence(Yii::$app->db))->requireAt($user,$node);
             return $action === 'start' ? Mining::start($node, $user, $operation, $code, $target, $destination) : Mining::heartbeat($node, $user, $operation, $action === 'stop');
         });
     }

@@ -6,6 +6,7 @@ use common\modules\world\models\domain\EconomyQuota;
 use common\modules\world\models\domain\WorldFood;
 use common\modules\world\models\domain\WorldGoals;
 use common\modules\world\support\GameError;
+use common\modules\world\models\domain\WorldPresence;
 use Yii;
 
 class EconomyApiController extends CoreController
@@ -22,7 +23,11 @@ class EconomyApiController extends CoreController
         $price = Yii::$app->request->post('unit_price');
         if (!is_string($price)) throw new GameError('INVALID_PRICE', 'Выберите предложение бота.', 422);
         return $this->command('world.automation.purchase', ['node_id' => $node, 'unit_price' => $price],
-            static fn($op) => \common\modules\world\models\domain\AutomationElixir::buy(Yii::$app->db, (int)Yii::$app->user->id, $node, $price, $op));
+            static function ($op) use ($node,$price) {
+                $user = (int)Yii::$app->user->id;
+                (new WorldPresence(Yii::$app->db))->requireAt($user,$node);
+                return \common\modules\world\models\domain\AutomationElixir::buy(Yii::$app->db,$user,$node,$price,$op);
+            });
     }
 
     public function actionKitchen($id): array { return WorldFood::kitchen(Yii::$app->db, (int)Yii::$app->user->id, $this->id($id)); }
@@ -102,6 +107,7 @@ class EconomyApiController extends CoreController
             $payload['purchase'] = $purchase;
         }
         return $this->command('world.food.consume', $payload, static function ($operation) use ($code, $revision, $node, $purchase) {
+            if ($node) (new WorldPresence(Yii::$app->db))->requireAt((int)Yii::$app->user->id,$node);
             return WorldFood::consume(Yii::$app->db, (int)Yii::$app->user->id, $code, $revision, $operation, $node, $purchase);
         });
     }

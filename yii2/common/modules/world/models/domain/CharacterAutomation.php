@@ -91,11 +91,42 @@ final class CharacterAutomation
         return [$phase,$night ? min($real,$night['started_at']) : $real];
     }
 
-    private function move(int $user,?int $node): void
+    private function move(int $user, int $node): array
     {
-        if (!$node) return;
-        $presence = new WorldPresence($this->db); $current = $presence->current($user);
-        if ($current['node_id'] !== $node) $presence->visit($user,$node,$current['revision'],false,true);
+        $presence = new WorldPresence($this->db);
+        $current = $presence->current($user);
+        if ($current['node_id'] === $node || ($current['journey']['target_node_id'] ?? null) === $node) return $current;
+        return $presence->visit($user,$node,$current['revision'],false,true)['current'];
+    }
+
+    /** Validate the same work rules before walking, but commit local effects only on arrival. */
+    private function chooseWork(int $user, int $site, array $state, string $op): array
+    {
+        $presence = new WorldPresence($this->db);
+        $current = $presence->current($user);
+        if (!empty($current['journey'])) {
+            return ['travel',$current['journey']['target_node_id'],null];
+        }
+        $trial = $this->db->beginTransaction();
+        $level = $trial->level;
+        try {
+            [$phase,$node,$step] = (new AutomationWork($this->db))->choose($user,$site,$state,$op);
+            if ($node && in_array($phase,['source','build','repair','furnishing','chest','tool_repaired'],true)) {
+                $place = Node::findOne($node);
+                $location = $place && $place->status === 'constructing' ? (int)$place->parent_id : $node;
+                if ($presence->timed() && $current['position'] && $current['node_id'] !== $location) {
+                    $trial->rollBack();
+                    $this->move($user,$location);
+                    return ['travel',$location,null];
+                }
+                $this->move($user,$location);
+            }
+            $trial->commit();
+            return [$phase,$node,$step];
+        } catch (\Throwable $error) {
+            if ($trial->level === $level) $trial->rollBack();
+            throw $error;
+        }
     }
 
     private function needs(int $user,array $member,array $state,string $schedule,string $op): ?array
@@ -148,6 +179,11 @@ final class CharacterAutomation
         elseif ($seen+$rules['absence_seconds'] > $now) {
             $phase='manual'; $next=max($next,$seen+$rules['absence_seconds']);
             if ($until <= $now) $until=0;
+        } elseif (!$until && ($journey = (new WorldPresence($db))->current($user)['journey'] ?? null)) {
+            // The player already started this route. Walking continues without opening a dose.
+            $phase = 'travel';
+            $node = $journey['target_node_id'];
+            $next = min($next,$journey['arrives_at']);
         } else {
             $state = (new AutomationWork($db))->reviewEmployment($user,$state);
             // A visit between worker runs ends the former offline interval, even if the player already left again.
@@ -175,7 +211,7 @@ final class CharacterAutomation
                 $phase = 'no_elixir';
                 if ($until) {
                     $node = $this->home($member);
-                    $this->move($user,$node);
+                    if ($node) $this->move($user,$node);
                 } elseif ($state['phase'] === $phase) $node = $state['target_id'] === null ? null : (int)$state['target_id'];
                 $until = 0;
                 $next = $now+($state['job_node'] ? 300 : self::PERIOD);
@@ -186,16 +222,18 @@ final class CharacterAutomation
                 $need = $this->needs($user,$member,$state,$schedule,$op);
                 if ($need) [$phase,$node] = $need;
                 else {
-                    [$phase,$node,$step] = (new AutomationWork($db))->choose($user,(int)$member['starter_site_id'],$state,$op);
+                    [$phase,$node,$step] = $this->chooseWork($user,(int)$member['starter_site_id'],$state,$op);
                     if ($step && (int)$state['step_id'] === $step && $phase === $state['phase'])
                         $carry = $units % $rules['labor_divisor'];
                 }
-                if (!$until && in_array($phase,['eating','tool_repaired','furnishing','chest','repair','build','source'],true)) {
+                if (!$until && in_array($phase,['travel','eating','tool_repaired','furnishing','chest','repair','build','source'],true)) {
                     AutomationElixir::move($db,$user,-1,$op); $until=$now+$rules['dose_seconds'];
                     self::log($db,$world,$user,'dose',null);
                 }
-                if ($until && $node && in_array($phase,['rest','source','repair','build','furnishing','chest'],true)) {
-                    $place = Node::findOne($node); $this->move($user,$place && $place->status==='constructing' ? (int)$place->parent_id : $node);
+                if ($until && $node && $phase === 'rest' && !empty($this->move($user,$node)['journey'])) $phase = 'travel';
+                if ($phase === 'travel') {
+                    $arrival = (new WorldPresence($db))->current($user)['journey']['arrives_at'] ?? null;
+                    if ($arrival) $next = min($next,$arrival);
                 }
                 if ($until) $next=min($next,$until);
             }

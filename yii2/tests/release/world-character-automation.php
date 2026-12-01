@@ -77,6 +77,15 @@ try {
     $db->createCommand()->update('world_node',['condition'=>1],['id'=>[$siteId,$forestId]])->execute();
     $engine->discover();
     economyCheck((new Query())->from('game_job')->where(['type'=>CharacterAutomation::JOB,'owner_user_id'=>$freshUser])->exists($db),'worker discovers an offline player carrying a dose');
+    $manualWalk = $db->beginTransaction();
+    try {
+        $presence = new \common\modules\world\models\domain\WorldPresence($db);
+        $city = (int)Node::requireOne(['code'=>'south-city'])->id;
+        $walk = $presence->visit($freshUser,$city,$presence->current($freshUser)['revision'],false)['current'];
+        $walking = $tick();
+        economyCheck($walk['journey'] && $walking['phase']==='travel' && $walking['doses']===2 &&
+            $presence->current($freshUser)['journey']===$walk['journey'], 'going offline continues the manual route without consuming an elixir or selecting another job');
+    } finally { $manualWalk->rollBack(); }
     $testBed = $db->beginTransaction();
     try {
         $shelter = \common\modules\world\models\NodeFactory::create(\common\modules\world\models\NodeTemplate::requireOne(['code'=>'starter-shelter']),
@@ -95,9 +104,17 @@ try {
         $db->createCommand()->update('craft_equipment_instance',['durability'=>0],['inventory_id'=>$inventoryId])->execute();
         foreach (['classic-plank'=>3,'classic-rope'=>1,'classic-fibre'=>2] as $code=>$quantity)
             $inventory->change($freshUser,(new Query())->from('craft_item')->where(['code'=>$code])->one($db),$quantity);
+        $departure=$tick();
+        economyCheck($departure['phase']==='travel' && (int)$equipment->one($db)['durability']===0,'offline travel starts before a distant bed can be repaired');
+        $travel = new \common\modules\world\models\domain\WorldPresence($db);
+        Clock::$at = $travel->current($freshUser)['journey']['arrives_at'];
         $decision=$tick();
         economyCheck($decision['phase']==='furnishing' && (int)$equipment->one($db)['durability']>0,'repairs a broken bed before its damaged shelter and campsite');
-    } finally { $testBed->rollBack(); }
+    } finally { $testBed->rollBack(); Clock::$at=$start; }
+    $travel = new \common\modules\world\models\domain\WorldPresence($db);
+    $departure = $tick();
+    economyCheck($departure['phase']==='travel' && $departure['doses']===1,'first dose covers the trip to a validated job');
+    Clock::$at = $travel->current($freshUser)['journey']['arrives_at'];
     $first = $tick();
     economyCheck($first['phase']==='repair' && $first['doses']===1 && $first['until_at']===$start+14400,'first useful instruction activates exactly one dose');
     $chosen = (new Query())->select('target_id')->from('world_automation')->where($key)->scalar($db);
@@ -124,6 +141,9 @@ try {
     $db->createCommand()->update('world_player_health',['hp'=>100],$key)->execute();
     $water=Node::requireOne(['code'=>'npc-bot-water']);
     $work=\common\modules\world\models\domain\WorldSources::start((int)$water->id,$freshUser,$op,'gather-water',null,null,true);
+    $departure=$tick();
+    economyCheck($departure['phase']==='travel','accepted employment in another city requires travel');
+    Clock::$at = $travel->current($freshUser)['journey']['arrives_at'];
     $resumed=$tick();
     economyCheck($resumed['phase']==='source' && $resumed['job_node']===(int)$water->id,'accepted hired extraction resumes ahead of another vacancy ('.$resumed['phase'].', job '.($resumed['job_node'] ?? 0).')');
     economyCheck(\common\modules\world\models\domain\AutomationWork::freePlaces($water,9010)===$rules['source_places']-1,'accepted batch and retained job occupy exactly one place');
