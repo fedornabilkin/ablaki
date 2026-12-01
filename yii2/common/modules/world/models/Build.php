@@ -63,6 +63,7 @@ class Build extends Record
             'materials_json' => Json::encode((object)$template->materials()), 'status' => 'building', 'revision' => 1, 'created_at' => time()], false);
         if ($build->hasAttribute('active_node_id')) $build->active_node_id = $node->id;
         if (!$build->save(false)) throw new \RuntimeException('Build write failed.');
+        $build->publishActivity($operation, 'world.construction.started');
         return $build;
     }
     public function isRepair(): bool { return $this->getAttribute('job_kind') === 'repair'; }
@@ -93,6 +94,7 @@ class Build extends Record
             'job_kind'=>'repair','initial_condition'=>(int)$node->condition,'required_seconds'=>max(1,WorldTime::realSeconds((int)ceil($missing * 60 / 100), WorldTime::rate((int)$node->root_id))),
             'worked_seconds'=>0,'labor_budget'=>'0.0000','materials_json'=>'{}','status'=>'building','revision'=>1,'created_at'=>time()], false);
         if (!$build->save(false)) throw new \RuntimeException('Repair write failed.');
+        $build->publishActivity($operation, 'world.repair.started');
         return $build;
     }
     public function assertOpen(): void
@@ -180,15 +182,12 @@ class Build extends Record
             if (Node::updateAllCounters(['revision' => 1], ['id' => $this->parent_id]) !== 1)
                 throw new \RuntimeException('Cancelled build parent update failed.');
         }
-        if (!$cancel && !$this->isRepair()) {
+        if ($cancel) return;
+        if ($this->isRepair()) {
+            $this->publishActivity($operation, 'world.building.repaired');
+        } else {
             BuildFacilities::provision($node, $operation);
-            $db = self::getDb();
-            $db->createCommand()->insert('game_outbox', [
-                'id' => bin2hex(random_bytes(16)), 'operation_id' => $operation, 'user_id' => (int)$this->owner_user_id,
-                'event_type' => 'world.construction.finished', 'event_version' => 1, 'created_at' => time(),
-                'payload_json' => json_encode(['activity' => domain\WorldActivity::context($db, (int)$node->id),
-                    'build_id' => (int)$this->id], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
-            ])->execute();
+            $this->publishActivity($operation, 'world.construction.finished');
             domain\EconomyRuntime::fact(self::getDb(), (int)$this->owner_user_id, 'built:' . $node->template->code, 1, $operation);
             if ($node->template->code !== 'starter-site') {
                 (new \common\modules\world\modules\progression\models\domain\WorldRatingAwards(self::getDb()))->award(
@@ -197,6 +196,16 @@ class Build extends Record
                     'Завершено строительство объекта №' . $node->id);
             }
         }
+    }
+    private function publishActivity(string $operation, string $type): void
+    {
+        $db = self::getDb();
+        $db->createCommand()->insert('game_outbox', [
+            'id' => bin2hex(random_bytes(16)), 'operation_id' => $operation, 'user_id' => (int)$this->owner_user_id,
+            'event_type' => $type, 'event_version' => 1, 'created_at' => time(),
+            'payload_json' => json_encode(['activity' => domain\WorldActivity::context($db, (int)$this->node_id),
+                'build_id' => (int)$this->id], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
+        ])->execute();
     }
     public static function listing(int $user, array $filter): \yii\data\ActiveDataProvider
     {

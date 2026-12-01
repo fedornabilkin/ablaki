@@ -213,7 +213,8 @@ class WorldCultivation
                 $this->db->createCommand()->update('world_node', ['revision' => new Expression('[[revision]]+1')], ['id' => $payload['bed_id']])->execute();
                 EconomyRuntime::fact($this->db, $user, 'bed_dug', 1, $operation);
                 $result = ['changed_node_ids' => [$payload['bed_id']], 'changed_storage_ids' => []];
-                $bus->emit($operation, $user, 'world.crop.dig', $result); return $result;
+                $bus->emit($operation, $user, 'world.crop.dig', $result + ['activity' => WorldActivity::context($this->db, $payload['bed_id'])]);
+                return $result;
             }
             if ($action === 'withdraw') {
                 $this->db->createCommand()->update('world_crop_revision', ['status' => 'withdrawn'], ['id' => $terms['revision_id'], 'status' => 'published'])->execute();
@@ -255,7 +256,10 @@ class WorldCultivation
                 if ($this->db->createCommand()->update('world_node', ['revision' => new Expression('[[revision]]+1')], ['id' => $payload['bed_id']])->execute() !== 1) throw new \RuntimeException('Bed revision update failed.');
                 $result = ['cycle_id' => $cycleId, 'changed_node_ids' => [$payload['bed_id'], (int)$p['bed']['garden_node_id']], 'changed_storage_ids' => $action === 'cancel' ? [] : [(int)$p['target']['id']]];
             }
-            $bus->emit($operation, $user, $action === 'harvest' ? 'world.crop.harvested' : 'world.crop.' . $action, $result); return $result;
+            $event = $result;
+            if ($action === 'sow' || $action === 'harvest') $event['activity'] = WorldActivity::context($this->db, $payload['bed_id']);
+            $bus->emit($operation, $user, $action === 'harvest' ? 'world.crop.harvested' : 'world.crop.' . $action, $event);
+            return $result;
         });
     }
 }

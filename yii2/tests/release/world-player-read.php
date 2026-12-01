@@ -152,4 +152,38 @@ $check($read['item']['body'] === $items[1]['body'] && $read['item']['read_at'] !
 $db->createCommand()->update('game_outbox', ['event_type' => 'world.future'], ['id' => $event['id']])->execute();
 $fallback = $notices->listing(1, 1, 'новое уведомление', 'read', '')['items'];
 $check(count($fallback) === 1 && $fallback[0]['title'] === 'Событие мира', 'the fallback for an unknown event is searchable');
+
+$db->createCommand()->update('world_node', ['status' => 'active'], ['id' => 6])->execute();
+$db->createCommand()->update('world_node', ['visibility' => 'private'], ['id' => 8])->execute();
+$cursor = $feed->history(2, 'object', 7)['cursor'];
+$ranks = ['world.construction.started' => 2, 'world.repair.started' => 4, 'world.building.repaired' => 3,
+    'world.crop.dig' => 4, 'world.crop.sow' => 4, 'world.crop.harvested' => 3];
+foreach ($ranks as $type => $rank) {
+    foreach ([7, 9] as $node) {
+        $event = ['id' => "$node/$type", 'event_type' => $type, 'created_at' => time()];
+        $facts = ['activity' => $feed::context($db, $node)] + $payload;
+        $db->transaction(fn() => $feed->consume($facts, $event));
+        $db->transaction(fn() => $feed->consume($facts, $event));
+    }
+}
+$local = $feed->history(2, 'object', 7, null, $cursor)['items'];
+$check(count($local) === 6 && array_column($local, 'rank', 'type') === $ranks, 'all six local events replay once with their ranks');
+$check(array_unique(array_column($local, 'actor'), SORT_REGULAR) === [null] && array_unique(array_column($local, 'items'), SORT_REGULAR) === [[]],
+    'non-extraction activity omits workers and inventory even when present in the source');
+$check(array_column($feed->history(2, 'object', 5, null, $cursor)['items'], 'type') === ['world.construction.started', 'world.building.repaired', 'world.crop.harvested'],
+    'only milestones from a deeper node reach a building');
+$check(array_column($feed->history(2, 'object', 3, null, $cursor)['items'], 'id') === ['7/world.construction.started:object']
+    && $feed->history(2, 'world', 1, null, $cursor)['items'] === [], 'settlement hides private works and world hides routine activity');
+$check(count($feed->history(1, 'object', 9, null, $cursor)['items']) === 6, 'the owner sees work on a private branch');
+$repair = ['id' => 'notice-repair', 'event_type' => 'world.building.repaired'];
+$db->createCommand()->insert('game_outbox', $repair)->execute();
+$db->transaction(fn() => $notices->consume([], $repair + ['user_id' => 1]));
+$check($center->count(1)['unread_count'] === 1, 'legacy repairs do not generate late alerts');
+$db->transaction(fn() => $notices->consume(['activity' => $feed::context($db, 7)], $repair + ['user_id' => 1]));
+$check($notices->listing(1, 1, 'Ремонт', 'unread', 'construction')['items'][0]['title'] === 'Ремонт завершён'
+    && $center->count(2)['unread_count'] === 0, 'a completed repair alerts only its owner under the construction preference');
+$db->createCommand()->insert('notification_preference', ['user_id' => 1, 'notification_type' => 'construction', 'channel' => 'in_app', 'enabled' => 0])->execute();
+$unread = $center->count(1);
+$db->transaction(fn() => $notices->consume(['activity' => $feed::context($db, 7)], ['id' => 'muted-repair', 'event_type' => 'world.building.repaired', 'user_id' => 1]));
+$check($center->count(1) === $unread, 'muting construction also mutes repairs in the bell');
 echo "World player read: $checks checks passed.\n";

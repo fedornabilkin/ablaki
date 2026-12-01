@@ -9,6 +9,7 @@ final class WorldNotificationView
     private const DEFAULT_TEXT = ['Событие мира', 'Появилось новое уведомление.'];
     private const TEXT = [
         'world.construction.finished' => ['Строительство завершено', 'Постройка готова к использованию.'],
+        'world.building.repaired' => ['Ремонт завершён', 'Прочность объекта восстановлена.'],
         'world.crop.harvested' => ['Урожай собран', 'Урожай помещён в инвентарь.'],
         'production.completed' => ['Производство завершено', 'Заказ завершён. Результат доступен в карточке производства.'],
         'npc.training.finished' => ['Обучение завершено', 'Работник закончил обучение.'],

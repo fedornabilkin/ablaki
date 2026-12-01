@@ -54,7 +54,10 @@ class WorldConstruction
         $this->db->createCommand()->insert('world_construction_site', ['project_id' => $project['id'], 'plot_id' => $plotId, 'area' => $config['area'], 'commitment_id' => $hold, 'storage_id' => $storage])->execute();
         $this->update('world_building', ['active_project_id' => $project['id']], ['node_id' => $building['id']]);
         $this->schedule($project);
-        (new CommandBus($this->db, $this->flags))->emit($operation, $user, 'world.construction.started', ['project_id' => $project['id'], 'node_id' => (int)$building['id'], 'plot_id' => $plotId, 'finish_at' => $project['finish_at']]);
+        (new CommandBus($this->db, $this->flags))->emit($operation, $user, 'world.construction.started', [
+            'project_id' => $project['id'], 'node_id' => (int)$building['id'], 'plot_id' => $plotId,
+            'finish_at' => $project['finish_at'], 'activity' => WorldActivity::context($this->db, (int)$building['id']),
+        ]);
         $tree->audit($user, 'world.construction.start', 'Начало строительства с резервом бюджета и материалов', [], ['id' => $building['id'], 'project_id' => $project['id'], 'terms' => $terms], $operation);
         return ['building_id' => (int)$building['id'], 'project_id' => $project['id'], 'finish_at' => $project['finish_at'],
             'changed_node_ids' => [$plotId, $terms['recipient_node_id'], (int)$building['id']],

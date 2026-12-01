@@ -114,7 +114,17 @@ function cropCommand($service, $action, $input) {
     $quote = $service->preview(9001, $action, $input); $key = bin2hex(random_bytes(16));
     $result = $service->execute(9001, $action, $input, $key, $quote['quote_id'], (array)$quote['expected_revisions']);
     $retry = $service->execute(9001, $action, $input, $key, $quote['quote_id'], (array)$quote['expected_revisions']);
-    checkCraft($result === $retry, $action . ' retries are idempotent'); return $result;
+    checkCraft($result === $retry, $action . ' retries are idempotent');
+    if (isset($input['bed_id'])) {
+        $type = $action === 'harvest' ? 'world.crop.harvested' : 'world.crop.' . $action;
+        $events = (new yii\db\Query())->select('payload_json')->from('game_outbox')
+            ->where(['operation_id' => $result['operation_id'], 'event_type' => $type])->column(Yii::$app->db);
+        $context = count($events) === 1 ? json_decode($events[0], true, 512, JSON_THROW_ON_ERROR)['activity'] ?? null : null;
+        $expected = in_array($action, ['dig', 'sow', 'harvest'], true)
+            ? \common\modules\world\models\domain\WorldActivity::context(Yii::$app->db, $input['bed_id']) : null;
+        checkCraft(count($events) === 1 && $context == $expected && !isset($result['activity']), $action . ' emits one correctly scoped event');
+    }
+    return $result;
 }
 $published = cropCommand($cultivation, 'publish', $publication);
 try { $cultivation->preview(9001, 'sow', ['bed_id' => $bedId, 'crop_revision_id' => $published['crop_revision_id']]); throw new RuntimeException('Undug sow accepted'); } catch (\common\modules\world\support\GameError $e) {}

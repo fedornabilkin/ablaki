@@ -13,6 +13,7 @@ class WorldNotifications
 {
     public const EVENTS = [
         'world.construction.finished' => 'construction',
+        'world.building.repaired' => 'construction',
         'world.crop.harvested' => 'cultivation',
         'production.completed' => 'production',
         'npc.training.finished' => 'npc',
@@ -27,6 +28,8 @@ class WorldNotifications
         if (!$this->db->getTransaction()) throw new \LogicException('Notification delivery requires the inbox transaction.');
         $this->flags->requireFlag('world_read');
         if ($event['user_id'] === null || !isset(self::EVENTS[$event['event_type']])) return;
+        // Previously unconsumed repair events predate inbox delivery.
+        if ($event['event_type'] === 'world.building.repaired' && !isset($payload['activity']['node_id'])) return;
         $type = self::EVENTS[$event['event_type']];
         $user = (int)$event['user_id'];
         (new Locks($this->db))->owners([$user]);
