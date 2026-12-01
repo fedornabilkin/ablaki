@@ -101,6 +101,12 @@ try {
         $migration->safeUp(); $migration->safeUp();
         $equipment = (new Query())->from('craft_equipment_instance')->where(['inventory_id'=>$inventoryId,'status'=>'active']);
         economyCheck((int)$equipment->count('*',$db)===1,'migrating an old bed twice creates exactly one physical unit');
+        $bedBefore = $equipment->one($db);
+        $profile = EconomyRuntime::current($db)['raw_profile'];
+        $profile['automation']['absence_seconds']++;
+        $publisher = new \common\modules\world\models\domain\EconomyProfilePublisher($db);
+        $published = $publisher->publish($profile,$publisher->preview($profile)['digest'],9001,'Automated profile upgrade fixture');
+        economyCheck($published['changed'] && $equipment->one($db) === $bedBefore, 'publishing a changed profile preserves an existing physical bed');
         $db->createCommand()->update('craft_equipment_instance',['durability'=>0],['inventory_id'=>$inventoryId])->execute();
         foreach (['classic-plank'=>3,'classic-rope'=>1,'classic-fibre'=>2] as $code=>$quantity)
             $inventory->change($freshUser,(new Query())->from('craft_item')->where(['code'=>$code])->one($db),$quantity);

@@ -105,6 +105,7 @@ class CraftCatalog
             $this->store->lock('craft_meta',['id'=>1]); StorageMaintenance::writable($this->store->db); $preview=$this->preview($patch);
             if (!hash_equals($preview['digest'],$digest)) throw new \yii\web\ConflictHttpException('Каталог изменился. Повторите предварительную проверку.');
             $data=$preview['catalog']; $s=$this->store; $maps=[];
+            $instances = new EquipmentInstances($s->db);
             $equipmentCodes = [];
             foreach ($data['stations'] as $entry) if (!empty($entry['item'])) $equipmentCodes[$entry['item']] = true;
             foreach ($data['recipes'] as $entry) foreach ($entry['tools'] as $code) $equipmentCodes[$code] = true;
@@ -120,8 +121,8 @@ class CraftCatalog
             foreach($data['items'] as $r) {
                 $old=(new \yii\db\Query())->from('craft_item')->where(['code'=>$r['code']])->one($s->db);
                 if ($s->isCanonical() && $old && (new \yii\db\Query())->from('craft_inventory')->where(['item_id' => $old['id']])->andWhere(['>', 'item_quantity', 0])->exists($s->db)) {
-                    $tracked = ($r['storage_kind'] ?? 'none') !== 'chest' && ($r['code'] === \common\modules\world\models\domain\ShelterCatalog::CODE || in_array($r['kind'], ['tool', 'station'], true) || isset($equipmentCodes[$r['code']]));
-                    if ($tracked !== (new EquipmentInstances($s->db))->tracked($old)) $this->fail('Изменение учёта экземпляров требует отдельного переноса данных.');
+                    $tracked = $instances->tracked($r, isset($equipmentCodes[$r['code']]));
+                    if ($tracked !== $instances->tracked($old)) $this->fail('Изменение учёта экземпляров требует отдельного переноса данных.');
                 }
                 if($old&&($old['storage_kind']??'none')!==($r['storage_kind']??'none')&&(new \yii\db\Query())->from('craft_inventory')->where(['item_id'=>$old['id']])->andWhere(['>','item_quantity',0])->exists($s->db))$this->fail('Нельзя менять назначение хранилища у предметов в инвентарях. Создайте новый предмет.');
                 if($old&&$old['kind']!==$r['kind']&&(new \yii\db\Query())->from('craft_inventory')->where(['item_id'=>$old['id']])->andWhere(['>','item_quantity',0])->exists($s->db))$this->fail('Нельзя менять тип предмета с существующими экземплярами. Создайте новый предмет.');
