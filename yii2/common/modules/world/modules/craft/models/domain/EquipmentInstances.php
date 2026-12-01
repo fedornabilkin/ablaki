@@ -11,12 +11,13 @@ class EquipmentInstances
 {
     private $db;
     public function __construct(Connection $db) { $this->db = $db; }
-    public function tracked(array $item): bool
+    public function tracked(array $item, ?bool $usedByCatalog = null): bool
     {
         if (($item['storage_kind'] ?? 'none') === 'chest') return false;
         if (($item['code'] ?? '') === 'classic-bed' && $this->db->getTableSchema('world_automation')) return true;
-        return ($item['code'] ?? '') === \common\modules\world\models\domain\ShelterCatalog::CODE || in_array($item['kind'], ['tool', 'station'], true)
-            || (new Query())->from('craft_station')->where(['item_id' => $item['id']])->exists($this->db)
+        if (($item['code'] ?? '') === \common\modules\world\models\domain\ShelterCatalog::CODE || in_array($item['kind'], ['tool', 'station'], true)) return true;
+        if ($usedByCatalog !== null) return $usedByCatalog;
+        return (new Query())->from('craft_station')->where(['item_id' => $item['id']])->exists($this->db)
             || (new Query())->from('craft_recipe_tool')->where(['item_id' => $item['id']])->exists($this->db);
     }
     public function units(int $inventory): array
