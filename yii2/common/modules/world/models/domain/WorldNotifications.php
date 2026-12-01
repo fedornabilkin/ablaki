@@ -48,17 +48,9 @@ class WorldNotifications
     }
     public function listing(int $user, int $page, string $search, string $status, string $type): array
     {
-        $types = array_unique(self::EVENTS);
-        if ($page < 1 || $page > 1000000 || mb_strlen($search, 'UTF-8') > 120 || !in_array($status, ['all', 'read', 'unread'], true) || ($type !== '' && !in_array($type, $types, true))) throw new GameError('INVALID_FILTER', 'Некорректный фильтр уведомлений.', 422);
         return (new FinanceReadSnapshot($this->db))->run(function () use ($user, $page, $search, $status, $type) {
             $this->flags->requireFlag('world_read');
-            $query = WorldNotificationView::forUser($user, $search);
-            if ($status === 'unread') $query->andWhere(['read_at' => null]);
-            if ($status === 'read') $query->andWhere(['not', ['read_at' => null]]);
-            if ($type !== '') $query->andWhere(['notification_type' => $type]);
-            $total = (int)(clone $query)->count('*', $this->db); $items = [];
-            foreach ($query->orderBy(['n.id' => SORT_DESC])->offset(($page - 1) * 20)->limit(20)->all($this->db) as $row) $items[] = WorldNotificationView::present($row);
-            return ['items' => $items, 'unread_count' => (int)(new Query())->from('game_notification')->where(['user_id' => $user, 'read_at' => null])->count('*', $this->db), '_meta' => ['totalCount' => $total, 'pageCount' => (int)ceil($total / 20), 'currentPage' => $page, 'perPage' => 20], 'server_time' => time()];
+            return WorldNotificationView::page($this->db, $user, $page, $search, $status, $type, [WorldNotificationView::class, 'present']);
         });
     }
     public function read(int $user, int $id): array

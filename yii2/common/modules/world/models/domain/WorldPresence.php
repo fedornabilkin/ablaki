@@ -1,12 +1,13 @@
 <?php
 namespace common\modules\world\models\domain;
 
-use common\modules\world\support\{GameError, Locks, RealtimeWake};
+use common\modules\world\support\{GameError, JobQueue, Locks, RealtimeWake};
 use yii\db\{Connection, Expression, Query};
 
 /** Location persists after disconnect. Only a recent lease at an arrived node counts as online. */
 final class WorldPresence
 {
+    public const ARRIVAL_JOB = 'world.presence.arrive';
     public const TTL = 90;
     public function __construct(private readonly Connection $db) {}
     public function ready(): bool { return $this->db->getTableSchema('world_presence') !== null; }
@@ -69,11 +70,11 @@ final class WorldPresence
     }
 
     /** Replays run through Command. A request with an old revision cannot change the route. */
-    public function visit(int $user, int $node, int $revision, bool $heartbeat, bool $offline = false): array
+    public function visit(int $user, int $node, int $revision, bool $heartbeat, bool $offline = false, ?string $operation = null): array
     {
         if (!$this->ready()) throw new GameError('PRESENCE_NOT_READY', 'Перемещение пока недоступно.', 503);
         if (!$this->db->getTransaction()) throw new \LogicException('Presence requires a command transaction.');
-        (new Locks($this->db))->row('user', ['id' => $user]);
+        $character = (new Locks($this->db))->row('user', ['id' => $user]);
         $place = (new WorldQuery($this->db, new WorldAccessPolicy($user)))->record($node);
         if ($place['status'] !== 'active') throw new GameError('NODE_UNAVAILABLE', 'Войти можно только в действующий объект.', 409);
         $now = time();
@@ -104,8 +105,38 @@ final class WorldPresence
         if (!$revision) $this->db->createCommand()->insert('world_presence', ['user_id' => $user] + $values)->execute();
         else $this->db->createCommand()->update('world_presence', $values, ['user_id' => $user, 'revision' => $revision])->execute();
         if ($newDestination && isset($route)) (new WorldFinds($this->db))->walk($user, $current, $route, $now);
+        if (!$heartbeat && !$sameJourney && (!$revision || $current['node_id'] !== $node)) {
+            if ($current['journey'] ?? null) {
+                // A redirected walk never reached its former destination.
+                $this->db->createCommand()->update('game_job', ['status' => 'done', 'finished_at' => $now, 'lease_until' => null], [
+                    'type' => self::ARRIVAL_JOB, 'owner_user_id' => $user, 'available_at' => $current['journey']['arrives_at'],
+                    'status' => ['pending', 'running'],
+                ])->execute();
+            }
+            if ($operation === null) {
+                $operation = bin2hex(random_bytes(16));
+                $this->db->createCommand()->insert('game_operation', ['id' => $operation, 'user_id' => $user,
+                    'type' => 'world.presence.visit', 'created_at' => $now] + EconomyRuntime::operationContext($this->db, ['node_id' => $node]))->execute();
+            }
+            $actor = ['id' => $user, 'name' => (string)$character['username']];
+            if ($current['node_id'] !== null && $current['node_id'] !== $node) {
+                WorldActivity::record($this->db, $operation, $user, $current['node_id'], 'world.character.departed', ['actor' => $actor]);
+            }
+            $arrival = ['operation' => $operation, 'actor' => $actor, 'node' => $node, 'at' => $values['walk_arrives_at'] ?? $now];
+            if ($arrival['at'] > $now) {
+                (new JobQueue($this->db))->enqueue(self::ARRIVAL_JOB, $operation, $arrival, $user, $arrival['at']);
+            } else {
+                $this->arrive($arrival);
+            }
+        }
         if ($newDestination) RealtimeWake::afterCommit($this->db);
         return ['current' => $this->current($user, $now)];
+    }
+
+    public function arrive(array $arrival): void
+    {
+        WorldActivity::record($this->db, $arrival['operation'], $arrival['actor']['id'], $arrival['node'],
+            'world.character.arrived', ['actor' => $arrival['actor']], $arrival['at']);
     }
 
     private function working(int $user, int $now): bool

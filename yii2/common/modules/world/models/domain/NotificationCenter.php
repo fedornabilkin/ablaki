@@ -2,6 +2,7 @@
 namespace common\modules\world\models\domain;
 
 use common\modules\world\models\Node;
+use common\modules\world\modules\economy\models\domain\FinanceReadSnapshot;
 use common\modules\world\support\GameError;
 use common\modules\world\support\Locks;
 use yii\db\Connection;
@@ -29,6 +30,12 @@ class NotificationCenter
         $last = $rows ? (int)end($rows)['id'] : 0;
         return ['items' => $items, 'next_cursor' => $more ? "$high:$last" : null] + $this->count($user);
     }
+    public function page(int $user, int $page, string $search, string $status, string $type): array
+    {
+        return (new FinanceReadSnapshot($this->db))->run(fn() => WorldNotificationView::page($this->db, $user, $page, $search, $status, $type,
+            fn(array $row) => $this->present($row, $user)));
+    }
+
     private function present(array $row, int $user): array
     {
         $target = null;

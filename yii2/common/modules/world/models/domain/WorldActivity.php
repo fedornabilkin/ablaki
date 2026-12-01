@@ -14,7 +14,8 @@ class WorldActivity
 {
     public const TYPES = ['world.source.completed', 'world.mining.completed', 'world.construction.started', 'world.construction.finished',
         'world.repair.started', 'world.building.repaired', 'world.crop.dig', 'world.crop.sow', 'world.crop.harvested',
-        'world.build.hiring', 'world.repair.hiring', 'world.mine.stock-arrived', 'world.sale.listed', 'world.canteen.serving', 'world.dump.scavenged'];
+        'world.build.hiring', 'world.repair.hiring', 'world.mine.stock-arrived', 'world.sale.listed', 'world.canteen.serving', 'world.dump.scavenged',
+        'world.character.arrived', 'world.character.departed'];
     public function __construct(private readonly Connection $db) {}
 
     public static function context(Connection $db, int $id): array
@@ -34,14 +35,14 @@ class WorldActivity
     }
 
     /** Source commands and inventory movements hold the write locks until commit. */
-    public static function record(Connection $db, string $operation, ?int $user, int $node, string $type, array $facts): void
+    public static function record(Connection $db, string $operation, ?int $user, int $node, string $type, array $facts, ?int $occurredAt = null): void
     {
         if (!$db->getTransaction()) throw new \LogicException('Activity requires a source transaction.');
         $context = self::context($db, $node);
         if ($context['audience_user_id'] !== null && in_array($type, ['world.build.hiring', 'world.repair.hiring', 'world.sale.listed', 'world.canteen.serving'], true)) return;
         $db->createCommand()->insert('game_outbox', [
             'id' => bin2hex(random_bytes(16)), 'operation_id' => $operation, 'user_id' => $user,
-            'event_type' => $type, 'event_version' => 1, 'created_at' => time(),
+            'event_type' => $type, 'event_version' => 1, 'created_at' => $occurredAt ?? time(),
             'payload_json' => json_encode(['activity' => $context] + $facts, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
         ])->execute();
     }
@@ -57,7 +58,8 @@ class WorldActivity
         $data = ['version' => 1, 'type' => $type, 'server_time' => (int)$event['created_at'],
             'node_id' => (int)$context['node_id'], 'world_id' => (int)$context['world_id'],
             'node_name' => (string)$context['node_name'],
-            'actor' => in_array($type, ['world.source.completed', 'world.dump.scavenged'], true) && isset($payload['actor']) ? array_intersect_key($payload['actor'], ['id' => true, 'name' => true]) : null,
+            'actor' => in_array($type, ['world.source.completed', 'world.dump.scavenged', 'world.character.arrived', 'world.character.departed'], true) && isset($payload['actor'])
+                ? array_intersect_key($payload['actor'], ['id' => true, 'name' => true]) : null,
             'items' => array_map(static fn(array $item) => array_intersect_key($item, ['code' => true, 'name' => true, 'quantity' => true]), $materials)];
         if (in_array($type, ['world.build.hiring', 'world.repair.hiring'], true)) $data['labor_budget'] = $payload['labor_budget'];
         if (in_array($type, ['world.mine.stock-arrived', 'world.sale.listed', 'world.canteen.serving'], true)) {

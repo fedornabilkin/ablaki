@@ -4,7 +4,7 @@ require __DIR__ . '/world-balance.php';
 set_exception_handler(static function (Throwable $e): void { fwrite(STDERR, (string)$e . PHP_EOL); exit(1); });
 
 use common\modules\world\models\{Command, Mining, Node, NodeFactory, NodeTemplate};
-use common\modules\world\models\domain\{EconomyQuota, WorldPresence, WorldAccessPolicy, WorldQuery};
+use common\modules\world\models\domain\{EconomyQuota, WorldActivity, WorldPresence, WorldAccessPolicy, WorldQuery};
 use common\modules\world\modules\economy\models\domain\{EconomyHierarchy, TreasuryAvailability, TreasuryLedger};
 use common\modules\world\modules\economy\value\Money;
 use yii\db\Query;
@@ -20,7 +20,7 @@ try {
     $presence = new WorldPresence($db);
     $visit = static function ($user, $node, $revision, $heartbeat = false, $key = null) use ($presence) {
         return Command::run($user, $key ?? bin2hex(random_bytes(16)), 'world.presence.visit', ['node_id' => $node, 'revision' => $revision, 'heartbeat' => $heartbeat],
-            static fn() => $presence->visit($user, $node, $revision, $heartbeat));
+            static fn($operation) => $presence->visit($user, $node, $revision, $heartbeat, operation: $operation));
     };
     $key = bin2hex(random_bytes(16));
     $first = $visit(9001, $siteId, 0, false, $key);
@@ -35,10 +35,15 @@ try {
     $visit($freshUser, $siteId, 1, true);
     economyCheck($presence->counts([$siteId])[$siteId] === 2, 'two characters share one node without altering population');
     $walk = $visit($freshUser, $forestId, 1);
+    $arrivals = (new Query())->from('game_outbox')->where(['event_type' => 'world.character.arrived', 'operation_id' => $walk['operation_id']]);
+    economyCheck(!$arrivals->exists($db), 'a walk does not publish an arrival at departure');
     $path = $walk['current']['journey'];
     economyCheck($walk['current']['node_id'] === null && $path['target_node_id'] === $forestId
         && !isset($presence->counts([$forestId])[$forestId]), 'walking characters do not occupy the destination before arrival');
     \WorldInteractionFixture\Clock::$at = $path['arrives_at'];
+    $arrivalJob = (new Query())->from('game_job')->where(['type' => WorldPresence::ARRIVAL_JOB, 'business_key' => $walk['operation_id']])->one($db);
+    economyCheck((int)$arrivalJob['available_at'] === $path['arrives_at'], 'the arrival is scheduled for the actual end of the walk');
+    $presence->arrive(json_decode($arrivalJob['payload_json'], true, 512, JSON_THROW_ON_ERROR));
     economyReject(static fn() => $visit($freshUser, $siteId, 1, true), 'PRESENCE_CHANGED');
     $visit(9001, $siteId, 1, true);
     $visit($freshUser, $forestId, 2, true);
@@ -48,6 +53,16 @@ try {
     economyCheck($before === (new Query())->from('world_presence')->orderBy('user_id')->all($db), 'GET presence never changes location or lease');
     $db->createCommand()->update('world_presence', ['seen_at' => time() - WorldPresence::TTL], ['user_id' => 9001])->execute();
     economyCheck(!isset($presence->counts([$siteId])[$siteId]) && $presence->current(9001)['node_id'] === $siteId, 'expired visitor is not counted but character location persists');
+    $visit(9001, $siteId, 1);
+    $movements = (new Query())->from('game_outbox')->where(['event_type' => ['world.character.arrived', 'world.character.departed']]);
+    $events = (clone $movements)->andWhere(['operation_id' => $walk['operation_id']])->indexBy('event_type')->all($db);
+    $actor = (new Query())->select('username')->from('user')->where(['id' => $freshUser])->scalar($db);
+    foreach (['world.character.departed' => $siteId, 'world.character.arrived' => $forestId] as $type => $place) {
+        $facts = json_decode($events[$type]['payload_json'], true, 512, JSON_THROW_ON_ERROR);
+        economyCheck($facts === ['activity' => WorldActivity::context($db, $place), 'actor' => ['id' => $freshUser, 'name' => $actor]],
+            'movement records the character and only its own endpoint');
+    }
+    economyCheck((int)(clone $movements)->andWhere(['operation_id' => $walk['operation_id']])->count('*', $db) === 2, 'movement records each endpoint once');
     $db->createCommand()->update('world_node', ['visibility' => 'private'], ['id' => $forestId])->execute();
     economyReject(static fn() => $db->transaction(static fn() => $presence->visit(9002, $forestId, 0, false)), 'NODE_NOT_FOUND');
 } finally { \WorldInteractionFixture\Clock::$at = $priorClock ?? null; $tx->rollBack(); }
@@ -87,6 +102,8 @@ try {
         && $visit(9001,$south,4)['current']['revision'] === 4, 'replaying departure or renewing an active route never restarts it');
     economyReject(static fn() => $visit(9001,$north,3), 'PRESENCE_CHANGED');
     $redirect = $visit(9001,$village,4)['current'];
+    economyCheck((new Query())->from('game_job')->select('status')->where(['type' => WorldPresence::ARRIVAL_JOB,
+        'business_key' => $receipt['operation_id']])->scalar($db) === 'done', 'redirecting cancels the arrival at the old destination');
     economyCheck($redirect['journey']['from'] == $point && $redirect['speed_mm_s'] === 3000 && $redirect['revision'] === 5, 'redirect starts from the actual position with the newly configured speed');
     \WorldInteractionFixture\Clock::$at = $redirect['journey']['arrives_at'] - 1;
     economyReject(static fn() => $presence->requireAt(9001,$village), 'TRAVEL_REQUIRED');
