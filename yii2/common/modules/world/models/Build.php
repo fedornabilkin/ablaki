@@ -64,6 +64,7 @@ class Build extends Record
         if ($build->hasAttribute('active_node_id')) $build->active_node_id = $node->id;
         if (!$build->save(false)) throw new \RuntimeException('Build write failed.');
         $build->publishActivity($operation, 'world.construction.started');
+        $build->announceHiringIfOpen($operation);
         return $build;
     }
     public function isRepair(): bool { return $this->getAttribute('job_kind') === 'repair'; }
@@ -113,6 +114,7 @@ class Build extends Record
         $form = new BuildSettingsForm(); $form->setAttributes(['name'=>$name,'labor_budget'=>$budgetValue,'top_up'=>$topUp]);
         $validated = $form->input(); $name = $validated['name'];
         $budget = Money::parse($budgetValue); $old = Money::parse((string)$this->labor_budget);
+        $mayOpenHiring = $budget->compare($old) > 0 && !$this->hasPaidOpening();
         if (!$budget->isZero() && $budget->compare(Money::parse($this->minimumLaborBudget())) < 0) throw new GameError('MINIMUM_BUILD_BUDGET', 'Для найма укажите принятый минимум или 0 для самостоятельной стройки.', 422);
         if ($budget->isNegative()) throw new GameError('INVALID_BUDGET', 'Бюджет не может быть отрицательным.', 422);
         if ($budget->compare($old) !== 0) {
@@ -138,6 +140,7 @@ class Build extends Record
         if ($this->isRepair()) { if (!$node->save(false)) throw new \RuntimeException('Repair settings write failed.'); }
         else $node->persist();
         $this->revision++; if (!$this->save(false)) throw new \RuntimeException('Build settings write failed.');
+        if ($mayOpenHiring) $this->announceHiringIfOpen($operation);
         return ['build' => $this->toArray(), 'node' => $node->toArray()];
     }
     public function fundingNode(): Node
@@ -197,15 +200,20 @@ class Build extends Record
             }
         }
     }
-    private function publishActivity(string $operation, string $type): void
+    private function hasPaidOpening(): bool
     {
-        $db = self::getDb();
-        $db->createCommand()->insert('game_outbox', [
-            'id' => bin2hex(random_bytes(16)), 'operation_id' => $operation, 'user_id' => (int)$this->owner_user_id,
-            'event_type' => $type, 'event_version' => 1, 'created_at' => time(),
-            'payload_json' => json_encode(['activity' => domain\WorldActivity::context($db, (int)$this->node_id),
-                'build_id' => (int)$this->id], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
-        ])->execute();
+        return $this->status === 'building' && $this->commitment_id && (int)$this->worked_seconds < (int)$this->required_seconds
+            && !Money::parse((string)$this->labor_budget)->isZero() && BuildWork::hasSlot($this);
+    }
+    public function announceHiringIfOpen(string $operation): void
+    {
+        if (!$this->hasPaidOpening()) return;
+        $this->publishActivity($operation, $this->isRepair() ? 'world.repair.hiring' : 'world.build.hiring',
+            ['labor_budget' => Money::parse((string)$this->labor_budget)->decimal()]);
+    }
+    private function publishActivity(string $operation, string $type, array $facts = []): void
+    {
+        domain\WorldActivity::record(self::getDb(), $operation, (int)$this->owner_user_id, (int)$this->node_id, $type, ['build_id' => (int)$this->id] + $facts);
     }
     public static function listing(int $user, array $filter): \yii\data\ActiveDataProvider
     {

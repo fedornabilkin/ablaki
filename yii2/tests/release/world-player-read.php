@@ -186,4 +186,20 @@ $db->createCommand()->insert('notification_preference', ['user_id' => 1, 'notifi
 $unread = $center->count(1);
 $db->transaction(fn() => $notices->consume(['activity' => $feed::context($db, 7)], ['id' => 'muted-repair', 'event_type' => 'world.building.repaired', 'user_id' => 1]));
 $check($center->count(1) === $unread, 'muting construction also mutes repairs in the bell');
+$cursor = $feed->history(2, 'world', 1)['cursor'];
+foreach ([7, 9] as $node) {
+    foreach (['world.build.hiring', 'world.repair.hiring', 'world.mine.stock-arrived', 'world.sale.listed'] as $type) {
+        $facts = ['activity' => $feed::context($db, $node), 'labor_budget' => '6.0000', 'unit_price' => '2.5000',
+            'resource' => ['code' => 'ore', 'name' => 'Руда', 'inventory_id' => 999], 'balance' => 99];
+        $source = ['id' => "$node/$type", 'event_type' => $type, 'created_at' => time()];
+        $db->transaction(fn() => $feed->consume($facts, $source));
+    }
+}
+$world = $feed->history(2, 'world', 1, null, $cursor)['items'];
+$check(array_column($world, 'type') === ['world.build.hiring', 'world.repair.hiring'] && $world[0]['labor_budget'] === '6.0000'
+    && !isset($world[0]['unit_price']) && !isset($world[0]['resource']) && !isset($world[0]['balance']), 'world shows public work terms without private finances');
+$settlement = $feed->history(2, 'object', 3, null, $cursor)['items'];
+$check(count($settlement) === 4 && $settlement[2]['resource'] === ['code' => 'ore', 'name' => 'Руда']
+    && !isset($settlement[2]['unit_price']) && $settlement[3]['unit_price'] === '2.5000'
+    && array_unique(array_column($settlement, 'node_id')) === [7], 'stock and trade reach settlement observers with separate facts and exclude private branches');
 echo "World player read: $checks checks passed.\n";

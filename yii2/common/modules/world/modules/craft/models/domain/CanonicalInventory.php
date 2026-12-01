@@ -2,6 +2,8 @@
 namespace common\modules\world\modules\craft\models\domain;
 
 use common\modules\world\modules\craft\domain\InventoryPlacement;
+use common\modules\world\models\domain\MiniStorage;
+use common\modules\world\models\domain\WorldActivity;
 use yii\db\Expression;
 use yii\db\Query;
 use yii\web\ConflictHttpException;
@@ -344,6 +346,7 @@ class CanonicalInventory
         $this->transaction();
         if (!$plan['output_fits']) throw new ConflictHttpException('Недостаточно места для результата.');
         foreach ($plan['materials'] as $material) if (!$material['available']) throw new ConflictHttpException('Не хватает материалов.');
+        $arrival = $plan['grant'] && MiniStorage::missingMineResource($this->db, $target, $output);
         $changed = [(int)$target['id']];
         foreach ($plan['consume'] as $take) {
             $row = (new Query())->from('craft_inventory')->where(['id' => $take['inventory_id'], 'user_id' => $user, 'storage_id' => $take['storage_id'], 'item_id' => $take['item_id']])->one($this->db);
@@ -373,6 +376,12 @@ class CanonicalInventory
             if ($wear) $this->db->createCommand()->update('craft_container', ['durability' => max(0, (int)$container['durability'] - $wear)], ['id' => $container['id']])->execute();
         }
         $this->touch($changed);
+        if ($arrival) $this->recordMineArrival($target, $output);
+    }
+    private function recordMineArrival(array $target, array $item): void
+    {
+        WorldActivity::record($this->db, $this->s->operationId, null, (int)$target['node_id'], 'world.mine.stock-arrived',
+            ['resource' => ['code' => $item['code'], 'name' => $item['name']]]);
     }
     /** Preview and commit share this validation; commit repeats it under the write locks. */
     public function inspectTransfer(int $user, int $inventory, int $destination, int $position, int $quantity, ?int $instance = null, bool $partial = false): array
@@ -412,6 +421,7 @@ class CanonicalInventory
     {
         $this->transaction(); $p = $this->inspectTransfer($user, $inventory, $destination, $position, $quantity, $instance, $partial);
         $row = $p['row']; $target = $p['target']; $source = $p['source']; $item = $p['item']; $quantity = $p['quantity']; $out = $p['occupied'];
+        $arrival = (int)$source['id'] !== $destination && MiniStorage::missingMineResource($this->db, $target, $item);
         (new EquipmentExposure($this->db))->location($p['unit_ids'], $target, $position);
         if (($item['storage_kind'] ?? '') === 'chest') {
             $this->write($inventory, ['storage_id' => $destination, 'slot' => $position, 'container_id' => null]); $out = $row;
@@ -441,6 +451,7 @@ class CanonicalInventory
         }
         \common\modules\world\models\domain\FurnishingPlacement::synchronize($this->db, [$source['node_id'], $target['node_id']], $this->s->operationId);
         $this->touch([(int)$source['id'], $destination]);
+        if ($arrival) $this->recordMineArrival($target, $item);
         return ['quantity' => $quantity, 'inventory_id' => (int)$out['id'], 'instance_ids' => $p['unit_ids'], 'changed_storage_ids' => array_values(array_unique([(int)$source['id'], $destination]))];
     }
     /** StorageRecovery validates the authoritative loss of access under the same locks. */

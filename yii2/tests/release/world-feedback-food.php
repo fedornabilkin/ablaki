@@ -331,6 +331,8 @@ try {
         return $run($workerUser, 'world.mining.heartbeat', ['mining_node_id' => (int)$mine->id], static function ($op) use ($mine, $workerUser) { return \common\modules\world\models\Mining::heartbeat((int)$mine->id, $workerUser, $op); }, $key);
     };
     $db->createCommand()->update('craft_storage', ['capacity' => 0], ['id' => $stockId])->execute();
+    $arrivals = (new Query())->from('game_outbox')->where(['event_type' => 'world.mine.stock-arrived']);
+    $arrivalsBefore = (int)$arrivals->count('*', $db);
     for ($i = 0; $i < 10; $i++) {
         $db->createCommand()->update('world_mining_worker', ['accounted_at' => time() - 60, 'last_seen_at' => time()], ['user_id' => $workerUser])->execute();
         $delivered = $heartbeat(); if ($delivered['pending_quantity']) break;
@@ -346,11 +348,29 @@ try {
     } catch (\RuntimeException $error) { if ($error->getMessage() !== 'Injected failure after wage') throw $error; }
     economyCheck((float)(new Query())->select('credit')->from('persone')->where(['user_id' => $workerUser])->scalar($db) === 0.0 && !(new Query())->from('craft_inventory')->where(['storage_id' => $stockId])->exists($db)
         && !(new Query())->from('game_command')->where(['user_id' => $workerUser, 'request_key' => $failedKey])->exists($db), 'failure after inventory and wage rolls both back with the idempotency record');
+    economyCheck((int)$arrivals->count('*', $db) === $arrivalsBefore, 'blocked and rolled-back deliveries never announce stock');
     $payKey = bin2hex(random_bytes(16)); $result = $heartbeat($payKey);
     $stoneId = (int)(new Query())->select('id')->from('craft_item')->where(['code' => 'classic-stone'])->scalar($db);
     economyCheck($result['produced_quantity'] === 1 && (int)(new Query())->from('craft_inventory')->where(['storage_id' => $stockId, 'item_id' => $stoneId])->sum('item_quantity', $db) > 0
         && \common\modules\world\modules\economy\value\Money::parse((string)(new Query())->select('credit')->from('persone')->where(['user_id' => $workerUser])->scalar($db))->decimal() === '2.0000', 'delivery pays the accepted wage after hiring was disabled and the next wage changed');
     economyCheck($heartbeat($payKey) === $result && $total() === $initialTotal && ($workerStock->quantities($workerUser)[$stoneId] ?? 0) === $workerStoneBefore, 'paid batch replay preserves credits and resources remain solely in employer stock');
+    economyCheck((int)$arrivals->count('*', $db) === $arrivalsBefore + 1, 'first committed stone delivery and replay announce the resource once');
+    $stockFixture = $db->beginTransaction();
+    try {
+        $store = new \common\modules\world\modules\craft\models\domain\CraftStorage($db);
+        $store->operationId = $joined['operation_id'];
+        $inventory = new \common\modules\world\modules\craft\models\domain\CanonicalInventory($store);
+        $stone = (new Query())->from('craft_item')->where(['id' => $stoneId])->one($db);
+        $store->move($finiteUser, $stone, 2);
+        $fromPack = (new Query())->from('craft_inventory')->where(['storage_id' => $inventory->backpack($finiteUser)['id'], 'item_id' => $stoneId])->andWhere(['>', 'item_quantity', 0]);
+        $inventory->transfer($finiteUser, (int)$fromPack->select('id')->scalar($db), $stockId, 2, 1);
+        economyCheck((int)$arrivals->count('*', $db) === $arrivalsBefore + 1, 'a deposit into a second slot is still the same resource');
+        foreach ($inventory->rows($stockId) as $row) {
+            if ((int)$row['item_id'] === $stoneId) $inventory->consumeHarvest($finiteUser, (int)$row['id'], (int)$row['item_quantity'], 'harvest.withdrawn');
+        }
+        $inventory->transfer($finiteUser, (int)$fromPack->scalar($db), $stockId, 1, 1);
+        economyCheck((int)$arrivals->count('*', $db) === $arrivalsBefore + 2, 'a manual delivery announces a resource again after its last stack is gone');
+    } finally { $stockFixture->rollBack(); }
     $helper = 9012;
     $db->createCommand()->insert('user', ['id' => $helper, 'username' => 'BuilderCapFixture'])->execute();
     $db->createCommand()->insert('persone', ['id' => $helper, 'user_id' => $helper, 'credit' => '0.0000', 'balance' => '0.0000'])->execute();
@@ -446,10 +466,24 @@ try {
     economyCheck($spending->available((int)$source['id'])->decimal() === $available->subtract(\common\modules\world\modules\economy\value\Money::parse('2'))->decimal(), 'decreasing a vacant helper budget reserves only the new amount');
     $edit('0');
     economyCheck($spending->available((int)$source['id'])->decimal() === $available->decimal(), 'clearing a vacant helper budget releases every reserved credit');
-    $edit('2'); $project = \common\modules\world\models\Build::requireOne($limitedBuild->id);
+    $hiring = (new Query())->from('game_outbox')->where(['event_type' => 'world.build.hiring']);
+    $hiringBefore = (int)$hiring->count('*', $db);
+    $edit('2'); $edit('2'); $project = \common\modules\world\models\Build::requireOne($limitedBuild->id);
+    economyCheck((int)$hiring->count('*', $db) === $hiringBefore + 1, 'funding an existing unpaid job announces the opening once');
     Command::run($workerUser, bin2hex(random_bytes(16)), 'world.build.start', ['build_id' => (int)$project->id], static function () use ($project, $workerUser) { return \common\modules\world\models\BuildWork::start($project, $workerUser); });
     economyReject(static function () use ($edit) { $edit('0'); }, 'BUILD_BUDGET_DECREASE');
     $edit('4');
+    economyCheck((int)$hiring->count('*', $db) === $hiringBefore + 2, 'funding an extra place when the only place is occupied announces a new opening');
+    $slotFixture = $db->beginTransaction();
+    try {
+        $project->refresh();
+        Command::run($helper, bin2hex(random_bytes(16)), 'world.build.start', ['build_id' => (int)$project->id],
+            static fn() => \common\modules\world\models\BuildWork::start($project, $helper));
+        $leaveKey = bin2hex(random_bytes(16));
+        $leave = static fn($op) => \common\modules\world\models\BuildWork::heartbeat($project, $helper, $op, true);
+        foreach ([1, 2] as $_) Command::run($helper, $leaveKey, 'world.build.stop', ['build_id' => (int)$project->id], $leave);
+        economyCheck((int)$hiring->count('*', $db) === $hiringBefore + 3, 'leaving a full paid job advertises the reopened place once on replay');
+    } finally { $slotFixture->rollBack(); }
     economyCheck(\common\modules\world\models\Build::requireOne($limitedBuild->id)->toArray()['can_reduce_budget'] === false, 'accepted helpers prevent a wage decrease while an increase remains possible');
     $desired = $available->add(\common\modules\world\modules\economy\value\Money::parse('1'))->decimal();
     economyReject(static function () use ($edit, $desired) { $edit($desired); }, 'INSUFFICIENT_BUDGET');
@@ -563,6 +597,8 @@ try {
         $input = ['parent_id' => $siteId, 'template_id' => (int)$definition->id, 'name' => 'Joint project ' . $i, 'labor_budget' => '10', 'top_up' => true, 'terms_digest' => \common\modules\world\models\domain\EconomyConstruction::terms($definition)['terms_digest']] + $cell;
         $result = Command::run($freshUser, bin2hex(random_bytes(16)), 'world.build.create', $input, static function ($op) use ($freshUser, $input) { return ['build' => \common\modules\world\models\Build::begin($freshUser, $input, $op)->toArray()]; });
         $projects[] = \common\modules\world\models\Build::requireOne($result['build']['id']);
+        $offer = (new Query())->select('payload_json')->from('game_outbox')->where(['event_type' => 'world.build.hiring', 'operation_id' => $result['operation_id']])->scalar($db);
+        economyCheck((json_decode($offer, true)['labor_budget'] ?? null) === '10.0000', 'a newly placed funded site publishes the exact shared labor fund');
     }
     economyCheck(count($projects) === 3 && array_reduce($projects, static function ($ok, $build) { return $ok && $build->status === 'building'; }, true)
         && \common\modules\world\models\BuildRequirements::availability($freshUser, $siteId, $definition)['available'], 'three pending placements and the catalog remain available before any project is completed');

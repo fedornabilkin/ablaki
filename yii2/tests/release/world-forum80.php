@@ -237,6 +237,10 @@ rejectsMarket(function () use ($market, $gardenId, $lotId) { $market->preview(90
 marketCommand($market, 9001, $gardenId, 'price', ['inventory_id' => $lotId, 'price' => '2.5000']);
 $stale = $market->preview(9002, $gardenId, 'buy', ['inventory_id' => $lotId, 'quantity' => 1]);
 marketCommand($market, 9001, $gardenId, 'price', ['inventory_id' => $lotId, 'price' => '3.0000']);
+$offers = (new yii\db\Query())->select('payload_json')->from('game_outbox')->where(['event_type' => 'world.sale.listed'])->column($db);
+$offer = count($offers) === 1 ? json_decode($offers[0], true) : [];
+checkCraft(($offer['unit_price'] ?? null) === '2.5000' && $offer['activity']['node_id'] === $gardenId && isset($offer['resource']['code']),
+    'a public lot advertises its opening unit price once across repricing and retries');
 rejectsMarket(function () use ($market, $gardenId, $lotId, $stale) { $market->execute(9002, $gardenId, 'buy', ['inventory_id' => $lotId, 'quantity' => 1], bin2hex(random_bytes(16)), $stale['quote_id'], (array)$stale['expected_revisions']); }, 'changed sale price invalidates buyer quote');
 for ($pos = 1; $pos <= 100; $pos++) $db->createCommand()->insert('craft_inventory', ['user_id' => 9002, 'storage_id' => $buyerPack, 'slot' => $pos, 'item_id' => $draft['seed_item_id'], 'item_quantity' => 1])->execute();
 rejectsMarket(function () use ($market, $gardenId, $lotId) { marketCommand($market, 9002, $gardenId, 'buy', ['inventory_id' => $lotId, 'quantity' => 1]); }, 'full backpack rejects purchase');
