@@ -48,7 +48,8 @@
   },
   "daily": {
     "fixed_items": {
-      "world-carrot": 1
+      "world-carrot": 1,
+      "world-automation-elixir": 1
     },
     "claim_limit": 5,
     "initial_multiplier": 7,
@@ -720,6 +721,14 @@
       "backpack_restore_hp": 6,
       "repeat_limit": 3,
       "repeat_seconds": 43200
+    },
+    "world-automation-elixir": {
+      "name": "Эликсир автоматизации",
+      "kind": "consumable",
+      "change": "new",
+      "reference_price_cr": "12.0000",
+      "sale_price_cr": "6.0000",
+      "stack_size": 100
     }
   },
   "objects": {
@@ -2129,6 +2138,23 @@
       "experience": 8,
       "min_level": 1,
       "work_seconds": 0
+    },
+    "world-automation-elixir": {
+      "output": "world-automation-elixir",
+      "quantity": 1,
+      "ingredients": {
+        "classic-bottle": 1,
+        "world-magic-herb": 2,
+        "classic-water": 1
+      },
+      "tools": [],
+      "requires": [],
+      "station": null,
+      "context": null,
+      "fee_cr": "0.0000",
+      "experience": 20,
+      "min_level": 1,
+      "work_seconds": 0
     }
   },
   "goals": {
@@ -2264,5 +2290,14 @@
     "max_quantity": 10,
     "buy_daily_operations": 20,
     "buy_daily_cr": "1000.0000"
+  },
+  "automation": {
+    "dose_seconds": 14400,
+    "absence_seconds": 300,
+    "labor_divisor": 3,
+    "shift_start_hour": 6,
+    "shift_end_hour": 22,
+    "lunch_minutes": 30,
+    "source_places": 2
   }
 }

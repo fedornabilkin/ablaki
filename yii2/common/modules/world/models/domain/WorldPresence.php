@@ -1,68 +1,119 @@
 <?php
 namespace common\modules\world\models\domain;
 
-use common\modules\world\support\GameError;
-use common\modules\world\support\Locks;
-use yii\db\Connection;
-use yii\db\Expression;
-use yii\db\Query;
+use common\modules\world\support\{GameError, Locks, RealtimeWake};
+use yii\db\{Connection, Expression, Query};
 
-/** Persistent character position and short-lived, direct (not population) occupancy. */
+/** Location persists after disconnect. Only a recent lease at an arrived node counts as online. */
 final class WorldPresence
 {
     public const TTL = 90;
     public function __construct(private readonly Connection $db) {}
-    public function ready(): bool { return $this->db->schema->getTableSchema('world_presence') !== null; }
+    public function ready(): bool { return $this->db->getTableSchema('world_presence') !== null; }
+    public function timed(): bool { return isset($this->db->getTableSchema('world_presence')->columns['walk_speed_mm_s']); }
 
-    public function current(int $user): array
+    public function current(int $user, ?int $now = null): array
     {
-        $row = $this->ready() ? (new Query())->from('world_presence')->where(['user_id' => $user])->one($this->db) : false;
-        return ['node_id' => $row ? (int)$row['node_id'] : null, 'revision' => $row ? (int)$row['revision'] : 0];
+        $row = $this->ready() && $user > 0 ? (new Query())->from('world_presence')->where(['user_id' => $user])->one($this->db) : null;
+        if (!$this->timed()) return ['node_id' => $row ? (int)$row['node_id'] : null, 'revision' => $row ? (int)$row['revision'] : 0];
+        $initial = null;
+        if (!$row && $user > 0) {
+            $initial = (new Query())->select(new Expression('COALESCE(m.starter_site_id, r.active_world_id)'))->from(['r' => 'world_registry'])
+                ->leftJoin(['m' => 'world_membership'], 'm.world_id=r.active_world_id AND m.user_id=:user', [':user' => $user])
+                ->where(['r.id' => 1])->scalar($this->db);
+        }
+        return (new WorldWalk($this->db))->location($row ?: null, $initial ? (int)$initial : null, $now ?? time());
     }
 
-    /** Caller supplies only nodes already filtered for visibility. No identities are disclosed. */
+    public function occupancy(): Query
+    {
+        $now = time();
+        $query = (new Query())->select(['node_id', 'count' => new Expression('COUNT(*)')])->from('world_presence')
+            ->where(['>', 'seen_at', $now - self::TTL])->groupBy('node_id')->orderBy('node_id');
+        if ($this->timed()) $query->andWhere(['or', ['walk_arrives_at' => null], ['<=', 'walk_arrives_at', $now]]);
+        return $query;
+    }
+
     public function counts(array $ids): array
     {
         if (!$ids || !$this->ready()) return [];
-        $rows = (new Query())->select(['node_id', 'amount' => new Expression('COUNT(*)')])->from('world_presence')
-            ->where(['node_id' => $ids])->andWhere(['>', 'seen_at', time() - self::TTL])->groupBy('node_id')->all($this->db);
         $result = [];
-        foreach ($rows as $row) $result[(int)$row['node_id']] = (int)$row['amount'];
+        foreach ($this->occupancy()->andWhere(['node_id' => $ids])->all($this->db) as $row) {
+            $result[(int)$row['node_id']] = (int)$row['count'];
+        }
         return $result;
     }
 
     public function state(int $user, int $node): array
     {
+        $now = time();
         $policy = new WorldAccessPolicy($user);
-        (new WorldQuery($this->db, $policy))->record($node);
+        $place = (new WorldQuery($this->db, $policy))->record($node);
         $ids = $policy->filter((new Query())->select('n.id')->from(['n' => 'world_node']))
             ->andWhere(['or', ['n.id' => $node], ['n.parent_id' => $node]])->column($this->db);
-        $counts = $this->counts($ids); $items = [];
+        $counts = $this->counts($ids);
+        $items = [];
         foreach ($ids as $id) $items[] = ['node_id' => (int)$id, 'count' => $counts[$id] ?? 0];
-        return ['enabled' => $this->ready(), 'current' => $this->current($user), 'items' => $items, 'ttl' => self::TTL, 'server_time' => time()];
+        $current = $this->current($user, $now);
+        $state = ['enabled' => $this->ready(), 'current' => $current, 'items' => $items, 'ttl' => self::TTL, 'server_time' => $now];
+        if ($this->timed() && $place['status'] === 'active') {
+            $sameJourney = ($current['journey']['target_node_id'] ?? null) === $node;
+            $to = $sameJourney ? $current['journey']['to'] : (new WorldWalk($this->db))->anchor($node);
+            $state['destination'] = WorldWalk::route($current['position'], $to, $node, $current['node_id'] === $node);
+            if ($sameJourney) {
+                $state['destination']['duration_seconds'] = $current['journey']['arrives_at'] - $now;
+                $state['destination']['speed_mm_s'] = $current['speed_mm_s'];
+            }
+        }
+        return $state;
     }
 
-    /** Runs inside the world command transaction; stale tabs cannot undo a later move. */
-    public function visit(int $user, int $node, int $revision, bool $heartbeat): array
+    /** Replays run through Command. A request with an old revision cannot change the route. */
+    public function visit(int $user, int $node, int $revision, bool $heartbeat, bool $offline = false): array
     {
         if (!$this->ready()) throw new GameError('PRESENCE_NOT_READY', 'Перемещение пока недоступно.', 503);
         if (!$this->db->getTransaction()) throw new \LogicException('Presence requires a command transaction.');
         (new Locks($this->db))->row('user', ['id' => $user]);
         $place = (new WorldQuery($this->db, new WorldAccessPolicy($user)))->record($node);
         if ($place['status'] !== 'active') throw new GameError('NODE_UNAVAILABLE', 'Войти можно только в действующий объект.', 409);
-        $current = $this->current($user);
-        if ($current['revision'] !== $revision || ($heartbeat && $current['node_id'] !== $node))
-            throw new GameError('PRESENCE_CHANGED', 'Персонаж уже переместился. Обновите местоположение.', 409, $current);
-        $next = $revision + ($heartbeat ? 0 : 1);
-        $position = ['node_id' => $node, 'revision' => $next, 'seen_at' => time()];
-        if ($revision === 0) $this->db->createCommand()->insert('world_presence', ['user_id' => $user] + $position)->execute();
-        else {
-            $updated = $this->db->createCommand()->update('world_presence', $position, ['user_id' => $user, 'revision' => $revision])->execute();
-            // MySQL may report zero changed rows for two heartbeats within the same second.
-            if ($updated !== 1 && !(new Query())->from('world_presence')->where(['user_id' => $user] + $position)->exists($this->db))
-                throw new \RuntimeException('Presence update failed.');
+        $now = time();
+        $current = $this->current($user, $now);
+        $sameJourney = ($current['journey']['target_node_id'] ?? null) === $node;
+        if ($revision !== $current['revision'] || ($heartbeat && $current['node_id'] !== $node && !$sameJourney)) {
+            throw new GameError('PRESENCE_CHANGED', 'Положение персонажа изменилось. Обновите маршрут.', 409, $current);
         }
-        if (!$heartbeat) \common\modules\world\support\RealtimeWake::afterCommit($this->db);
-        return ['current' => ['node_id' => $node, 'revision' => $next]];
+        $values = ['seen_at' => $offline ? 0 : $now];
+        $newDestination = !$heartbeat && !$sameJourney && (!$this->timed() || $current['node_id'] !== $node);
+        if (!$revision || $newDestination) {
+            $values += ['node_id' => $node, 'revision' => $revision + 1];
+            if ($this->timed()) {
+                $target = (new WorldWalk($this->db))->anchor($node);
+                $from = $current['position'] ?? $target;
+                $route = WorldWalk::route($current['position'], $target, $node, $current['node_id'] === $node);
+                if ($route['duration_seconds'] && !$offline && $this->working($user, $now)) {
+                    throw new GameError('WORK_IN_PROGRESS', 'Перед выходом завершите работу или поставьте её на паузу.', 409);
+                }
+                $values += ['walk_world_id' => $target['world_id'], 'walk_from_x_mm' => $from['x_mm'], 'walk_from_y_mm' => $from['y_mm'],
+                    'walk_to_x_mm' => $target['x_mm'], 'walk_to_y_mm' => $target['y_mm'], 'walk_started_at' => $now, 'walk_arrives_at' => $now + $route['duration_seconds'],
+                    'walk_speed_mm_s' => $route['speed_mm_s']];
+            }
+        }
+        if (!$revision) $this->db->createCommand()->insert('world_presence', ['user_id' => $user] + $values)->execute();
+        else $this->db->createCommand()->update('world_presence', $values, ['user_id' => $user, 'revision' => $revision])->execute();
+        if ($newDestination) RealtimeWake::afterCommit($this->db);
+        return ['current' => $this->current($user, $now)];
+    }
+
+    private function working(int $user, int $now): bool
+    {
+        return (new Query())->from('world_mining_worker')->where(['user_id' => $user])->andWhere(['>', 'last_seen_at', $now - 60])->exists($this->db)
+            || (new Query())->from('world_build_work')->where(['user_id' => $user, 'ended_at' => null])->andWhere(['>', 'last_seen_at', $now - 60])->exists($this->db);
+    }
+
+    public function requireAt(int $user, int $node): void
+    {
+        if (!$this->timed()) return;
+        $current = $this->current($user);
+        if ($current['node_id'] !== $node) throw new GameError('TRAVEL_REQUIRED', 'Для этого действия персонажу нужно дойти до объекта.', 409);
     }
 }

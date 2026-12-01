@@ -12,6 +12,9 @@ use yii\db\Query;
 require_once dirname(__DIR__, 2) . '/console/world-migrations/m261031_120000_world_presence.php';
 $migration = new m261031_120000_world_presence(['db' => $db]);
 $migration->up(); $migration->up();
+require_once dirname(__DIR__, 2) . '/console/world-migrations/m261201_150000_world_travel.php';
+$travelMigration = new m261201_150000_world_travel(['db' => $db]);
+$travelMigration->up(); $travelMigration->up();
 $tx = $db->beginTransaction();
 try {
     $presence = new WorldPresence($db);
@@ -25,10 +28,20 @@ try {
     $visit(9001, $siteId, 1, true);
     $visit(9001, $siteId, 1, true);
     economyCheck($presence->current(9001)['revision'] === 1, 'independent heartbeats within one second keep the movement revision');
-    $visit($freshUser, $siteId, 0);
+    $other = $visit($freshUser, $siteId, 0);
+    $priorClock = \WorldInteractionFixture\Clock::$at;
+    \WorldInteractionFixture\Clock::$at = max(time(), $first['current']['journey']['arrives_at'] ?? 0, $other['current']['journey']['arrives_at'] ?? 0);
+    $visit(9001, $siteId, 1, true);
+    $visit($freshUser, $siteId, 1, true);
     economyCheck($presence->counts([$siteId])[$siteId] === 2, 'two characters share one node without altering population');
-    $visit($freshUser, $forestId, 1);
+    $walk = $visit($freshUser, $forestId, 1);
+    $path = $walk['current']['journey'];
+    economyCheck($walk['current']['node_id'] === null && $path['target_node_id'] === $forestId
+        && !isset($presence->counts([$forestId])[$forestId]), 'walking characters do not occupy the destination before arrival');
+    \WorldInteractionFixture\Clock::$at = $path['arrives_at'];
     economyReject(static fn() => $visit($freshUser, $siteId, 1, true), 'PRESENCE_CHANGED');
+    $visit(9001, $siteId, 1, true);
+    $visit($freshUser, $forestId, 2, true);
     economyCheck($presence->counts([$siteId, $forestId]) === [$siteId => 1, $forestId => 1], 'moving removes presence from the previous place');
     $before = (new Query())->from('world_presence')->orderBy('user_id')->all($db);
     $presence->state($freshUser, $siteId);
@@ -37,7 +50,56 @@ try {
     economyCheck(!isset($presence->counts([$siteId])[$siteId]) && $presence->current(9001)['node_id'] === $siteId, 'expired visitor is not counted but character location persists');
     $db->createCommand()->update('world_node', ['visibility' => 'private'], ['id' => $forestId])->execute();
     economyReject(static fn() => $db->transaction(static fn() => $presence->visit(9002, $forestId, 0, false)), 'NODE_NOT_FOUND');
-} finally { $tx->rollBack(); }
+} finally { \WorldInteractionFixture\Clock::$at = $priorClock ?? null; $tx->rollBack(); }
+
+$tx = $db->beginTransaction();
+$priorClock = \WorldInteractionFixture\Clock::$at;
+$module = Yii::$app->getModule('world');
+$priorSpeed = $module->walkingSpeedMmPerSecond;
+try {
+    $north = (int)Node::requireOne(['code'=>'north-city'])->id;
+    $south = (int)Node::requireOne(['code'=>'south-city'])->id;
+    $village = (int)Node::requireOne(['code'=>'north-village'])->id;
+    $started = time();
+    \WorldInteractionFixture\Clock::$at = $started;
+    $db->createCommand()->insert('world_presence',['user_id'=>9001,'node_id'=>$north,'revision'=>3,'seen_at'=>$started])->execute();
+    $home = $presence->current(9001);
+    economyCheck($home['node_id'] === $north && $home['position']['x_mm'] === 0 && $home['position']['y_mm'] === 0, 'legacy stationary location projects onto the world without a new visit');
+    $short = $presence->state(9001,$village)['destination'];
+    $long = $presence->state(9001,$south)['destination'];
+    economyCheck($short['distance_mm'] === 4242641 && $short['duration_seconds'] === 2829
+        && $long['distance_mm'] === 50000000 && $long['duration_seconds'] === 33334, 'settlements and regions contribute their own map scale and real walking time');
+    $db->createCommand()->insert('world_mining_worker',['user_id'=>9001,'node_id'=>$north,'last_seen_at'=>$started,'accounted_at'=>$started])->execute();
+    economyReject(static fn() => $visit(9001,$south,3), 'WORK_IN_PROGRESS');
+    economyCheck($presence->current(9001) === $home, 'a rejected departure during work leaves the location and revision intact');
+    $db->createCommand()->delete('world_mining_worker',['user_id'=>9001])->execute();
+    $key = bin2hex(random_bytes(16));
+    $receipt = $visit(9001,$south,3,false,$key);
+    $end = $receipt['current']['journey']['arrives_at'];
+    \WorldInteractionFixture\Clock::$at = $started + 16667;
+    $module->walkingSpeedMmPerSecond = 3000;
+    $half = $presence->state(9001,$south);
+    $point = $half['current']['position'];
+    economyCheck($point['x_mm'] === 20000000 && $point['y_mm'] === 15000000 && $half['current']['node_id'] === null
+        && $half['destination']['speed_mm_s'] === 1500 && $half['destination']['duration_seconds'] === 16667, 'reload uses the accepted speed and the interpolated position halfway between two cities');
+    economyReject(static fn() => $presence->requireAt(9001,$south), 'TRAVEL_REQUIRED');
+    economyCheck($visit(9001,$south,3,false,$key) === $receipt && $visit(9001,$south,4,true)['current']['journey']['arrives_at'] === $end
+        && $visit(9001,$south,4)['current']['revision'] === 4, 'replaying departure or renewing an active route never restarts it');
+    economyReject(static fn() => $visit(9001,$north,3), 'PRESENCE_CHANGED');
+    $redirect = $visit(9001,$village,4)['current'];
+    economyCheck($redirect['journey']['from'] == $point && $redirect['speed_mm_s'] === 3000 && $redirect['revision'] === 5, 'redirect starts from the actual position with the newly configured speed');
+    \WorldInteractionFixture\Clock::$at = $redirect['journey']['arrives_at'] - 1;
+    economyReject(static fn() => $presence->requireAt(9001,$village), 'TRAVEL_REQUIRED');
+    ++\WorldInteractionFixture\Clock::$at;
+    $arrived = $presence->current(9001);
+    $presence->requireAt(9001,$village);
+    economyCheck($arrived['position'] == $redirect['journey']['to'] && $arrived['node_id'] === $village && $arrived['journey'] === null
+        && !isset($presence->counts([$village])[$village]), 'offline arrival is exact, enables local actions and does not create an online visitor');
+} finally {
+    $module->walkingSpeedMmPerSecond = $priorSpeed;
+    \WorldInteractionFixture\Clock::$at = $priorClock;
+    $tx->rollBack();
+}
 
 $tx = $db->beginTransaction();
 try {

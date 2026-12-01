@@ -92,11 +92,11 @@ async function refresh(c, s) {
       const data = await rpc(s.channel, { token: c.token, node: s.node, after: s.after });
       if (c.subs.get(s.key) !== s) return;
       if (s.channel === 'presence') {
-        s.revision = data.enabled && data.current.node_id === s.node ? data.current.revision : null;
-        delete data.server_time;
+        s.revision = data.enabled && (data.current.node_id === s.node || data.current.journey?.target_node_id === s.node) ? data.current.revision : null;
+        // Keep server time in the message so a browser can interpolate an accepted route.
       }
       const history = s.channel === 'world' || s.channel === 'object';
-      const fingerprint = history ? null : JSON.stringify(data);
+      const fingerprint = history ? null : JSON.stringify(s.channel === 'presence' ? { ...data, server_time: undefined } : data);
       if (history ? (!s.sent || data.items.length || data.reset) : fingerprint !== s.last) {
         send(c, { key: s.key, data }); deliveries++; s.last = fingerprint;
         s.sent = true;

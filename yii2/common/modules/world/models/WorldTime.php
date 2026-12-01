@@ -54,7 +54,10 @@ final class WorldTime
                 elseif (is_int($value) && $value > 0 && substr((string)$key, -8) === '_seconds') $value = max(1, self::realSeconds($value, $rate));
             } unset($value); return $values;
         };
-        return $scale($profile);
+        $scaled = $scale($profile);
+        // Presence and elixir expiry use wall time, even when the game calendar accelerates.
+        if (isset($profile['automation'])) $scaled['automation'] = $profile['automation'];
+        return $scaled;
     }
     /** Called under the standard administrative catalog/registry locks and transaction. */
     public static function change(Node $node, array $old, array $settings): array
