@@ -20,7 +20,7 @@ final class CharacterAutomation
     private function members(int $world): Query
     {
         $query = (new Query())->from(['m'=>'world_membership'])->innerJoin(['u'=>'user'],'u.id=m.user_id')
-            ->innerJoin(['a'=>'game_actor'],'a.user_id=m.user_id')->where(['m.world_id'=>$world,'a.kind'=>'player'])->andWhere(['<>','u.username','bot']);
+            ->innerJoin(['a'=>'game_actor'],'a.user_id=m.user_id')->where(['m.world_id'=>$world,'a.kind'=>'player']);
         if (isset($this->db->getTableSchema('user')->columns['blocked_at'])) $query->andWhere(['u.blocked_at'=>null]);
         return $query;
     }
@@ -163,7 +163,7 @@ final class CharacterAutomation
         $user = (int)$payload['user']; $world = (int)$payload['world']; $now = time();
         $rules = EconomyRuntime::current($db)['profile']['automation'] ?? null;
         if (!$rules || $world !== EconomyRuntime::world($db) || $user !== (int)$job['owner_user_id'] || !UserActivity::available($db)) return;
-        $member = $this->members($world)->select(['m.*','actor'=>'a.id','u.latest_activity'])->andWhere(['m.user_id'=>$user])->one($db);
+        $member = $this->members($world)->select(['m.*','actor'=>'a.id','u.username','u.latest_activity'])->andWhere(['m.user_id'=>$user])->one($db);
         if (!$member) return;
         $key = ['user_id'=>$user,'world_id'=>$world];
         $state = (new Query())->from('world_automation')->where($key)->one($db);
@@ -175,7 +175,8 @@ final class CharacterAutomation
         $seen = max((int)$member['joined_at'],UserActivity::timestamp($member['latest_activity']) ?? 0);
         $until = (int)$state['until_at']; $carry = 0; $next = $now + self::PERIOD;
         $node = null; $step = null; $facts = [];
-        if (!EconomyRuntime::admission($db,$user)['allowed']) { $phase='paused'; $until=0; $next=$now+600; }
+        $resident = $member['username'] === 'bot' ? (new NpcElixirSupply($db))->resident($world, $user) : null;
+        if (!$resident && !EconomyRuntime::admission($db,$user)['allowed']) { $phase='paused'; $until=0; $next=$now+600; }
         elseif ($seen+$rules['absence_seconds'] > $now) {
             $phase='manual'; $next=max($next,$seen+$rules['absence_seconds']);
             if ($until <= $now) $until=0;
@@ -189,6 +190,9 @@ final class CharacterAutomation
             // A visit between worker runs ends the former offline interval, even if the player already left again.
             if ($seen >= (int)$state['tick_at'] && $seen+$rules['absence_seconds'] >= $until) $until=0;
             $stock = AutomationElixir::count($db,$user);
+            // A dose granted on a later visit cannot retroactively extend an expired shift.
+            // Settle the prior shift and its return home first. The next tick sees the new dose.
+            if ($until > 0 && $until <= $now && (int)($resident['elixir_supplied_at'] ?? 0) > $until) $stock = 0;
             $op = null;
             $units = 0;
             if ($until && $state['step_id'] && $seen < (int)$state['tick_at']) {

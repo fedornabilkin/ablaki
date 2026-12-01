@@ -7425,7 +7425,7 @@
       "created": 1791009594237,
       "url": "{{ _.baseUrl }}/v1/users/heartbeat",
       "name": "heartbeat",
-      "description": "",
+      "description": "Необязательный JSON {\"visit\":true} при видимом входе или взаимодействии игрока проверяет выдачу одной дозы персонажу bot после двух суток. Периодическое обновление онлайна отправляется без этого признака.",
       "method": "POST",
       "body": {
         "mimeType": "application/json",

@@ -1,0 +1,66 @@
+<?php
+require __DIR__ . '/world-absence.php';
+
+use common\modules\world\models\domain\{AutomationElixir, CharacterAutomation, EconomyRuntime, NpcElixirSupply, WorldPresence};
+use common\services\user\UserActivity;
+use WorldInteractionFixture\Clock;
+use yii\db\Query;
+
+$tx = $db->beginTransaction();
+try {
+    $world = EconomyRuntime::world($db);
+    $policy = (new Query())->from('world_npc_policy')->where(['world_id' => $world])->one($db);
+    $bot = (int)$policy['bot_user_id'];
+    $key = ['user_id' => $bot, 'world_id' => $world];
+    $start = (new DateTimeImmutable('tomorrow 08:00', new DateTimeZone('Europe/Moscow')))->getTimestamp();
+    Clock::$at = $start;
+    $db->createCommand()->update('world_node', ['settings_json' => '{}'], ['id' => $world])->execute();
+    $db->createCommand()->update('world_night_policy', ['activated_at' => $start + 86400], ['world_id' => $world])->execute();
+    $db->createCommand()->update('user', ['latest_activity' => UserActivity::date($start - 1000)], ['id' => $bot])->execute();
+    $supply = new NpcElixirSupply($db);
+    $engine = new CharacterAutomation($db);
+    $count = static fn() => AutomationElixir::count($db, $bot);
+    $jobs = static fn() => (new Query())->from('game_job')->where(['type' => CharacterAutomation::JOB, 'owner_user_id' => $bot])->count('*', $db);
+    $engine->discover();
+    economyCheck($count() === 0 && !$supply->deliver($bot, true, $start), 'worker discovery and the NPC itself never grant elixirs');
+    economyCheck($supply->deliver($freshUser, false, $start) && $count() === 1, 'a visible human visit grants the first ordinary dose');
+    economyCheck(!$supply->deliver(9001, true, $start) && !$supply->deliver($freshUser, false, $start + 3*86400) && $count() === 1, 'another browser or a long gap cannot stockpile a second dose');
+    $site = (new Query())->select('starter_site_id')->from('world_membership')->where($key)->scalar($db);
+    economyCheck((int)$site === (int)$policy['site_node_id'] && !EconomyRuntime::admission($db, $bot)['allowed'], 'NPC enrolls at its existing site without interactive permissions');
+    Clock::$at += 600;
+    $engine->discover();
+    economyCheck($jobs() > 0, 'the ordinary queue discovers the offline bot');
+    $tick = static fn() => $engine->perform(['world' => $world, 'user' => $bot], ['owner_user_id' => $bot]);
+    $tick();
+    $state = $engine->view($bot);
+    $travel = (new WorldPresence($db))->current($bot);
+    economyCheck($state['phase'] === 'travel' && !empty($travel['journey']) && $count() === 0 && $state['until_at'] > Clock::$at,
+        'the bot consumes its dose and walks to a real job under normal travel rules');
+    Clock::$at = $travel['journey']['arrives_at'] + 30;
+    $tick();
+    economyCheck(in_array($engine->view($bot)['phase'], ['source','build','repair'], true), 'the arrived bot can actually begin work');
+    $trial = $db->beginTransaction();
+    try {
+        $db->createCommand()->update('world_npc_policy', ['elixir_supplied_at' => $start - 172800], ['id' => $policy['id']])->execute();
+        economyCheck(!$supply->deliver($freshUser, false, $state['until_at'] - 1)
+            && !$supply->deliver($freshUser, false, $state['until_at'] + 3599)
+            && $supply->deliver($freshUser, false, $state['until_at'] + 3600), 'even an overdue delivery preserves an hour off after the actual dose');
+    } finally { $trial->rollBack(); }
+    economyCheck(!$supply->deliver($freshUser, true, $start + 86399), 'interactive actions respect the daily cooldown');
+    Clock::$at = $start + 86400;
+    economyCheck(!$supply->deliver($freshUser, false, Clock::$at) && $supply->deliver($freshUser, true, Clock::$at), 'a real game action can supply a dose after one day');
+    $tick();
+    economyCheck($engine->view($bot)['phase'] === 'no_elixir' && $count() === 1, 'a newly granted dose cannot pay for time before the triggering visit');
+    AutomationElixir::move($db, $bot, -1, CharacterAutomation::operation($db, $bot));
+    Clock::$at += 172799;
+    $engine->discover();
+    economyCheck($count() === 0 && !$supply->deliver($freshUser, false, Clock::$at), 'an unattended world and an early passive visit award nothing');
+    Clock::$at++;
+    economyCheck($supply->deliver($freshUser, false, Clock::$at) && $count() === 1, 'first human visit at 48 hours awards one dose');
+    $db->createCommand()->update('world_npc_policy', ['enabled' => 0], ['id' => $policy['id']])->execute();
+    economyCheck(!$supply->deliver($freshUser, true, Clock::$at + 172800), 'disabled NPC infrastructure suppresses supply');
+    echo "World bot automation checks passed.\n";
+} finally {
+    Clock::$at = null;
+    $tx->rollBack();
+}
