@@ -149,6 +149,13 @@ $check($search['_meta']['totalCount'] === 1 && $search['items'][0]['title'] === 
 $check($notices->listing(1, 1, 'Сохранённое', 'all', '')['items'][0]['body'] === $legacy['body'], 'legacy wording stays searchable');
 $read = $center->read(1, $items[1]['id']);
 $check($read['item']['body'] === $items[1]['body'] && $read['item']['read_at'] !== null && $read['unread_count'] === 1, 'marking a fact-based notice read returns the same text');
+$filtered = $center->page(1, 1, 'ГОТОВА', 'read', 'construction');
+$check($filtered['items'] === [$read['item']] && $filtered['_meta']['totalCount'] === 1 && $filtered['unread_count'] === 1,
+    'full inbox combines text, status and category and keeps the global badge count');
+$check($center->page(2, 1, '', 'all', '')['items'] === [] && $center->page(1, 1, '', 'all', 'quest')['items'] === [],
+    'full inbox isolates the recipient and category');
+$check($center->page(1, 2, '', 'all', '')['items'] === [] && $center->page(1, 1, 'ГОТОВА', 'unread', '')['items'] === [],
+    'full inbox paginates filtered rows and removes read notices from unread results');
 $db->createCommand()->update('game_outbox', ['event_type' => 'world.future'], ['id' => $event['id']])->execute();
 $fallback = $notices->listing(1, 1, 'новое уведомление', 'read', '')['items'];
 $check(count($fallback) === 1 && $fallback[0]['title'] === 'Событие мира', 'the fallback for an unknown event is searchable');
@@ -175,6 +182,20 @@ $check(array_column($feed->history(2, 'object', 5, null, $cursor)['items'], 'typ
 $check(array_column($feed->history(2, 'object', 3, null, $cursor)['items'], 'id') === ['7/world.construction.started:object']
     && $feed->history(2, 'world', 1, null, $cursor)['items'] === [], 'settlement hides private works and world hides routine activity');
 $check(count($feed->history(1, 'object', 9, null, $cursor)['items']) === 6, 'the owner sees work on a private branch');
+$cursor = $feed->history(2, 'object', 7)['cursor'];
+foreach (['world.character.departed' => 9, 'world.character.arrived' => 7] as $type => $node) {
+    $event = ['id' => $type, 'event_type' => $type, 'created_at' => time()];
+    $facts = ['activity' => $feed::context($db, $node)] + $payload;
+    $db->transaction(fn() => $feed->consume($facts, $event));
+    $db->transaction(fn() => $feed->consume($facts, $event));
+    $rows = $feed->history(1, 'object', $node, null, $cursor)['items'];
+    $check(count($rows) === 1 && $rows[0]['type'] === $type && $rows[0]['rank'] === 4
+        && $rows[0]['actor'] === ['id' => 1, 'name' => 'demix'] && $rows[0]['items'] === [], 'movement replays once with the public character name');
+}
+$db->createCommand()->update('world_node', ['visibility' => 'public'], ['id' => 8])->execute();
+$check($feed->history(2, 'object', 9, null, $cursor)['items'] === []
+    && $feed->history(2, 'object', 6, null, $cursor)['items'] === [], 'private departures stay private and arrivals stay local');
+$db->createCommand()->update('world_node', ['visibility' => 'private'], ['id' => 8])->execute();
 $repair = ['id' => 'notice-repair', 'event_type' => 'world.building.repaired'];
 $db->createCommand()->insert('game_outbox', $repair)->execute();
 $db->transaction(fn() => $notices->consume([], $repair + ['user_id' => 1]));

@@ -2,6 +2,8 @@
 namespace common\modules\world\models\domain;
 
 use yii\db\Query;
+use yii\db\Connection;
+use common\modules\world\support\GameError;
 
 /** Read-side copy for the private inbox. Older notices may have their own wording. */
 final class WorldNotificationView
@@ -40,6 +42,20 @@ final class WorldNotificationView
     private static function matches(array $copy, string $search): bool
     {
         return mb_stripos($copy[0], $search) !== false || mb_stripos($copy[1], $search) !== false;
+    }
+
+    public static function page(Connection $db, int $user, int $page, string $search, string $status, string $type, callable $present): array
+    {
+        if ($page < 1 || $page > 1000000 || mb_strlen($search, 'UTF-8') > 120 || !in_array($status, ['all', 'read', 'unread'], true)
+            || ($type !== '' && !in_array($type, WorldNotifications::EVENTS, true))) throw new GameError('INVALID_FILTER', 'Некорректный фильтр уведомлений.', 422);
+        $query = self::forUser($user, $search);
+        if ($status === 'unread') $query->andWhere(['n.read_at' => null]);
+        if ($status === 'read') $query->andWhere(['not', ['n.read_at' => null]]);
+        if ($type !== '') $query->andWhere(['n.notification_type' => $type]);
+        $total = (int)(clone $query)->count('*', $db);
+        $rows = $query->orderBy(['n.id' => SORT_DESC])->offset(($page - 1) * 20)->limit(20)->all($db);
+        return ['items' => array_map($present, $rows), 'unread_count' => (int)(new Query())->from('game_notification')->where(['user_id' => $user, 'read_at' => null])->count('*', $db),
+            '_meta' => ['totalCount' => $total, 'pageCount' => (int)ceil($total / 20), 'currentPage' => $page, 'perPage' => 20], 'server_time' => time()];
     }
 
     public static function present(array $row): array

@@ -21,6 +21,14 @@ class NotificationCenterController extends \yii\rest\Controller
     private function service(): NotificationCenter { return new NotificationCenter(Yii::$app->db); }
     public function actionIndex(): array
     {
+        $request = Yii::$app->request;
+        if ($request->get('page') !== null) {
+            $page = filter_var($request->get('page'), FILTER_VALIDATE_INT);
+            $search = $request->get('q', ''); $status = $request->get('status', 'all'); $type = $request->get('type', '');
+            if ($page === false || !is_string($search) || !is_string($status) || !is_string($type) || $request->get('cursor') !== null)
+                throw new GameError('INVALID_FILTER', 'Некорректный фильтр уведомлений.', 422);
+            return $this->service()->page((int)Yii::$app->user->id, $page, trim($search), $status, $type);
+        }
         $cursor = Yii::$app->request->get('cursor');
         if ($cursor !== null && !is_string($cursor)) throw new GameError('INVALID_CURSOR', 'Некорректный курсор.', 422);
         return $this->service()->listing((int)Yii::$app->user->id, $cursor);

@@ -4,7 +4,7 @@ require __DIR__ . '/world-balance.php';
 set_exception_handler(static function (Throwable $e): void { fwrite(STDERR, (string)$e . PHP_EOL); exit(1); });
 
 use common\modules\world\models\{Command, Mining, Node, NodeFactory, NodeTemplate};
-use common\modules\world\models\domain\{EconomyQuota, WorldPresence, WorldAccessPolicy, WorldQuery};
+use common\modules\world\models\domain\{EconomyQuota, WorldActivity, WorldPresence, WorldAccessPolicy, WorldQuery};
 use common\modules\world\modules\economy\models\domain\{EconomyHierarchy, TreasuryAvailability, TreasuryLedger};
 use common\modules\world\modules\economy\value\Money;
 use yii\db\Query;
@@ -17,7 +17,7 @@ try {
     $presence = new WorldPresence($db);
     $visit = static function ($user, $node, $revision, $heartbeat = false, $key = null) use ($presence) {
         return Command::run($user, $key ?? bin2hex(random_bytes(16)), 'world.presence.visit', ['node_id' => $node, 'revision' => $revision, 'heartbeat' => $heartbeat],
-            static fn() => $presence->visit($user, $node, $revision, $heartbeat));
+            static fn($operation) => $presence->visit($user, $node, $revision, $heartbeat, $operation));
     };
     $key = bin2hex(random_bytes(16));
     $first = $visit(9001, $siteId, 0, false, $key);
@@ -27,7 +27,7 @@ try {
     economyCheck($presence->current(9001)['revision'] === 1, 'independent heartbeats within one second keep the movement revision');
     $visit($freshUser, $siteId, 0);
     economyCheck($presence->counts([$siteId])[$siteId] === 2, 'two characters share one node without altering population');
-    $visit($freshUser, $forestId, 1);
+    $move = $visit($freshUser, $forestId, 1);
     economyReject(static fn() => $visit($freshUser, $siteId, 1, true), 'PRESENCE_CHANGED');
     economyCheck($presence->counts([$siteId, $forestId]) === [$siteId => 1, $forestId => 1], 'moving removes presence from the previous place');
     $before = (new Query())->from('world_presence')->orderBy('user_id')->all($db);
@@ -35,8 +35,18 @@ try {
     economyCheck($before === (new Query())->from('world_presence')->orderBy('user_id')->all($db), 'GET presence never changes location or lease');
     $db->createCommand()->update('world_presence', ['seen_at' => time() - WorldPresence::TTL], ['user_id' => 9001])->execute();
     economyCheck(!isset($presence->counts([$siteId])[$siteId]) && $presence->current(9001)['node_id'] === $siteId, 'expired visitor is not counted but character location persists');
+    $visit(9001, $siteId, 1);
+    $movements = (new Query())->from('game_outbox')->where(['event_type' => ['world.character.arrived', 'world.character.departed']]);
+    $events = (clone $movements)->andWhere(['operation_id' => $move['operation_id']])->indexBy('event_type')->all($db);
+    $actor = (new Query())->select('username')->from('user')->where(['id' => $freshUser])->scalar($db);
+    foreach (['world.character.departed' => $siteId, 'world.character.arrived' => $forestId] as $type => $place) {
+        $facts = json_decode($events[$type]['payload_json'], true, 512, JSON_THROW_ON_ERROR);
+        economyCheck($facts === ['activity' => WorldActivity::context($db, $place), 'actor' => ['id' => $freshUser, 'name' => $actor]],
+            'movement records the character and only its own endpoint');
+    }
     $db->createCommand()->update('world_node', ['visibility' => 'private'], ['id' => $forestId])->execute();
     economyReject(static fn() => $db->transaction(static fn() => $presence->visit(9002, $forestId, 0, false)), 'NODE_NOT_FOUND');
+    economyCheck((int)$movements->count('*', $db) === 4, 'only initial arrivals and actual transitions create movement facts');
 } finally { $tx->rollBack(); }
 
 $tx = $db->beginTransaction();

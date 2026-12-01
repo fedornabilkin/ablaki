@@ -43,11 +43,11 @@ final class WorldPresence
     }
 
     /** Runs inside the world command transaction; stale tabs cannot undo a later move. */
-    public function visit(int $user, int $node, int $revision, bool $heartbeat): array
+    public function visit(int $user, int $node, int $revision, bool $heartbeat, ?string $operation = null): array
     {
         if (!$this->ready()) throw new GameError('PRESENCE_NOT_READY', 'Перемещение пока недоступно.', 503);
         if (!$this->db->getTransaction()) throw new \LogicException('Presence requires a command transaction.');
-        (new Locks($this->db))->row('user', ['id' => $user]);
+        $character = (new Locks($this->db))->row('user', ['id' => $user]);
         $place = (new WorldQuery($this->db, new WorldAccessPolicy($user)))->record($node);
         if ($place['status'] !== 'active') throw new GameError('NODE_UNAVAILABLE', 'Войти можно только в действующий объект.', 409);
         $current = $this->current($user);
@@ -61,6 +61,14 @@ final class WorldPresence
             // MySQL may report zero changed rows for two heartbeats within the same second.
             if ($updated !== 1 && !(new Query())->from('world_presence')->where(['user_id' => $user] + $position)->exists($this->db))
                 throw new \RuntimeException('Presence update failed.');
+        }
+        if ($current['node_id'] !== $node) {
+            if ($operation === null) throw new \LogicException('A movement requires a command operation.');
+            $facts = ['actor' => ['id' => $user, 'name' => (string)$character['username']]];
+            if ($current['node_id'] !== null) {
+                WorldActivity::record($this->db, $operation, $user, $current['node_id'], 'world.character.departed', $facts);
+            }
+            WorldActivity::record($this->db, $operation, $user, $node, 'world.character.arrived', $facts);
         }
         if (!$heartbeat) \common\modules\world\support\RealtimeWake::afterCommit($this->db);
         return ['current' => ['node_id' => $node, 'revision' => $next]];
