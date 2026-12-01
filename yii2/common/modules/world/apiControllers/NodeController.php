@@ -49,8 +49,10 @@ class NodeController extends LegacyController
             || !is_bool($input['heartbeat'] ?? null) || !is_string($input['request_key'] ?? null))
             throw new GameError('INVALID_COMMAND', 'Обновите данные местоположения.', 422);
         $payload = ['node_id' => $node, 'revision' => $input['revision'], 'heartbeat' => $input['heartbeat']];
-        return \common\modules\world\models\Command::run($user, $input['request_key'], 'world.presence.visit', $payload,
+        $result = \common\modules\world\models\Command::run($user, $input['request_key'], 'world.presence.visit', $payload,
             fn(string $operation) => $service->visit($user, $node, $input['revision'], $input['heartbeat'], operation: $operation));
+        $result['current'] = $service->withNames($user,$result['current']);
+        return $result;
     }
     public function actionIndex(): array
     {

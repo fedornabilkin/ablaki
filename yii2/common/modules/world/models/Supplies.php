@@ -23,7 +23,14 @@ final class Supplies
         if ($finite) {
             $finite['gather_can_claim'] = false; $finite['gather_reason'] = null;
             if ($finite['gather_available']) {
-                try { $plan = (new SupplyGrant(Node::getDb()))->plan($user, 'gather'); $finite['gather_can_claim'] = true; $finite['gather_items'] = $plan['items']; }
+                try {
+                    $plan = (new SupplyGrant(Node::getDb()))->plan($user, 'gather');
+                    $icons = array_column($finite['gather_items'], 'icon', 'item_id');
+                    $finite['gather_items'] = array_map(static function ($item) use ($icons) {
+                        return $item + ['icon' => $icons[$item['item_id']] ?? 'cube'];
+                    }, $plan['items']);
+                    $finite['gather_can_claim'] = true;
+                }
                 catch (GameError $error) { $finite['gather_reason'] = $error->getMessage(); }
             }
             return $finite;
@@ -34,9 +41,13 @@ final class Supplies
     }
     public static function gather(int $nodeId, int $user, string $operation): array
     {
-        $node = self::campsite($nodeId, $user);
+        self::campsite($nodeId, $user);
         $db = Node::getDb(); $store = new CraftStorage($db); $store->operationId = $operation;
         $grant = new SupplyGrant($db); $plan = $grant->plan($user, 'gather');
-        return ['message' => $grant->grant($store, $user, 'gather'), 'gathered_items' => $plan['items']] + self::state($nodeId, $user);
+        $message = $grant->grant($store, $user, 'gather', $plan);
+        if ($operation !== '' && $db->getTableSchema('world_activity')) {
+            domain\WorldActivity::record($db,$operation,$user,$nodeId,'world.supply.gathered',[],displayMode:'mute');
+        }
+        return ['message' => $message, 'gathered_items' => $plan['items']] + self::state($nodeId, $user);
     }
 }

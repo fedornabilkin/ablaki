@@ -16,19 +16,29 @@ final class WorldComposite implements WorldComponent
     public function accept(WorldVisitor $visitor): array { return $visitor->visit($this); }
     public static function tree(array $rows, int $root): self
     {
+        return self::trees($rows, [$root])[$root];
+    }
+
+    /** Build overlapping requested branches from a single set of rows. */
+    public static function trees(array $rows, array $roots): array
+    {
         $byId = []; $children = [];
         foreach ($rows as $row) {
             $id = (int)$row['id'];
             if ($id < 1 || isset($byId[$id])) throw new \LogicException('Invalid world tree: duplicate or invalid ID.');
             $byId[$id] = $row; $children[(int)$row['parent_id']][] = $id;
         }
-        $build = function (int $id, array $path) use (&$build, $byId, $children): self {
+        $built = [];
+        $build = function (int $id, array $path) use (&$build, &$built, $byId, $children): self {
             if (isset($path[$id]) || count($path) > 32) throw new \LogicException('Invalid world tree: cycle or depth limit.');
+            if (isset($built[$id])) return $built[$id];
             if (!isset($byId[$id])) throw new \LogicException('Missing world component.');
             $path[$id] = true; $nodes = [];
             foreach ($children[$id] ?? [] as $child) $nodes[] = $build($child, $path);
-            return new self($byId[$id], $nodes);
+            return $built[$id] = new self($byId[$id], $nodes);
         };
-        return $build($root, []);
+        $result = [];
+        foreach ($roots as $root) $result[$root] = $build($root, []);
+        return $result;
     }
 }

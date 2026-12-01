@@ -43,6 +43,10 @@ final class RealtimeController extends \yii\console\Controller
         $db = Yii::$app->db;
         $action = $request['action'];
         $presence = new WorldPresence($db);
+        if ($action === 'socket-users') {
+            PresenceService::publishSockets($request['users']);
+            return [];
+        }
         if ($action === 'changes') {
             $high = (int)(new Query())->select('value')->from('world_activity_clock')->where(['id' => 1])->scalar($db);
             $since = (int)$request['after'];
@@ -50,9 +54,13 @@ final class RealtimeController extends \yii\console\Controller
             $changed = $high > $since && $high - $since <= 500
                 ? (new Query())->select(['scope', 'user_id'])->distinct()->from('world_activity')
                     ->where(['between', 'id', $since + 1, $high])->all($db) : [];
-            $occupancy = $presence->ready() ? $presence->occupancy()->all($db) : [];
-            return ['high' => $high, 'changed' => $changed, 'occupancy' => $occupancy,
-                'online' => ['count' => count(PresenceService::onlineIds()), 'windowSeconds' => PresenceService::WINDOW_SECONDS]];
+            $occupancy = ($request['presence'] ?? true) && $presence->ready() ? $presence->occupancy()->all($db) : [];
+            return ['high' => $high, 'changed' => $changed, 'occupancy' => $occupancy];
+        }
+        $flags = new WorldFlags($db, Yii::$app->getModule('world'));
+        if ($action === 'chronicle') {
+            $flags->requireFlag('world_read');
+            return (new WorldActivity($db))->history(0, 'chronicle', null, null, $request['after']);
         }
         $token = $request['token'] ?? null;
         $identity = is_string($token) && $token !== '' ? User::findIdentityByAccessToken($token) : null;
@@ -62,13 +70,14 @@ final class RealtimeController extends \yii\console\Controller
         if ($action === 'inbox') return (new NotificationCenter($db))->listing($user, null);
         if ($action === 'touch') {
             PresenceService::recordActivity($user);
+            if (($request['visit'] ?? false) === true) \common\modules\world\models\domain\NpcElixirSupply::onVisit($db, $user, false);
             return [];
         }
-        $flags = new WorldFlags($db, Yii::$app->getModule('world'));
         // Yii's RBAC manager caches assignments for one request. Each bridge call is a new request.
         Yii::$app->set('authManager', Yii::$app->getComponents()['authManager']);
         EconomyRuntime::requireAccess($db, $user);
         $flags->requireFlag('world_read');
+        if ($action === 'personal') return (new WorldActivity($db))->history($user, 'personal', null, null, $request['after']);
         $node = (int)$request['node'];
         if ($action === 'presence') return $presence->state($user, $node);
         if ($action === 'lease') {

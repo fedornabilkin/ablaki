@@ -723,7 +723,7 @@
       "repeat_seconds": 43200
     },
     "world-automation-elixir": {
-      "name": "Эликсир автоматизации",
+      "name": "Эликсир самостоятельности",
       "kind": "consumable",
       "change": "new",
       "reference_price_cr": "12.0000",

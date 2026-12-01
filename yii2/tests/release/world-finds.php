@@ -52,7 +52,7 @@ try {
     $lookup = static fn($rev) => (clone $jobs)->andWhere(['business_key' => 'walk:' . $freshUser . ':' . $rev])->one($db);
     $job = $lookup(101);
     $fact = json_decode($job['payload_json'], true);
-    economyCheck(in_array($fact['code'], ['classic-water','classic-herb','classic-log'], true) && $job['available_at'] === $ticket['current']['journey']['arrives_at'], 'camp roll waits for arrival and uses only camp resources');
+    economyCheck(in_array($fact['code'], ['classic-water','classic-herb','classic-log'], true) && (int)$job['available_at'] === $ticket['current']['journey']['arrives_at'], 'camp roll waits for arrival and uses only camp resources');
     $presence->visit($freshUser, $forest, 101, true);
     economyCheck($lookup(101) === $job, 'heartbeat never rerolls the result');
     $presence->visit($freshUser, $dump, 101, false);

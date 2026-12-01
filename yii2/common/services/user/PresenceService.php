@@ -45,14 +45,15 @@ class PresenceService
     }
 
     /** @return int[] */
-    public static function onlineIds(int $now = null): array
+    public static function onlineIds(): array
     {
-        $now = $now ?? time();
-        if (UserActivity::available(Yii::$app->db)) {
-            return array_map('intval', (new \yii\db\Query())->select('id')->from('{{%user}}')
-                ->where(['between', 'latest_activity', UserActivity::date($now - self::WINDOW_SECONDS), UserActivity::date($now)])->column());
-        }
-        return array_map('intval', array_keys((new self())->active($now ?? time())));
+        return (new self())->cache->get('socket-users') ?: [];
+    }
+
+    /** Only the local WebSocket gateway writes this snapshot. Expire it if the process dies. */
+    public static function publishSockets(array $ids): void
+    {
+        if (!(new self())->cache->set('socket-users', $ids, 75)) throw new RuntimeException('Unable to publish online users.');
     }
 
     /** Visits today survive expiry of the five-minute online window. */
@@ -91,13 +92,6 @@ class PresenceService
         return is_array($active) ? array_filter($active, static function ($seen) use ($start) {
             return is_int($seen) && $seen >= $start;
         }) : [];
-    }
-
-    private function active(int $now): array
-    {
-        return array_filter($this->recent($now), function ($seen) use ($now) {
-            return $seen >= $now - self::WINDOW_SECONDS;
-        });
     }
 
     /** Presence is ancillary: a storage failure must not invalidate a valid session. */

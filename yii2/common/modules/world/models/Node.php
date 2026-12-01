@@ -142,9 +142,10 @@ class Node extends LockedRecord
     }
     public static function visibleTo(int $user)
     {
+        $private = ['n.visibility' => 'private'];
+        if ($user > 0) $private = ['and', $private, ['or', ['n.owner_user_id' => null], ['<>', 'n.owner_user_id', $user]]];
         $hidden = (new \yii\db\Query())->select('c.descendant_id')->from(['c' => 'world_node_closure'])
-            ->innerJoin(['n' => 'world_node'], 'n.id=c.ancestor_id')->where(['or', ['n.status' => 'archived'],
-                ['and', ['n.visibility' => 'private'], ['or', ['n.owner_user_id' => null], ['<>', 'n.owner_user_id', $user]]]]);
+            ->innerJoin(['n' => 'world_node'], 'n.id=c.ancestor_id')->where(['or', ['n.status' => 'archived'], $private]);
         return self::find()->where(['not in', 'id', $hidden])->andWhere(['<>', 'status', 'archived']);
     }
     public function validateArchive(): void

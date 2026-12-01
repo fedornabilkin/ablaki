@@ -15,6 +15,10 @@ if (!UserActivity::available($db)) {
     $db->createCommand()->addColumn('user','latest_activity',$db->getSchema()->createColumnSchemaBuilder('datetime'))->execute();
 }
 $db->schema->refresh();
+if (!$db->getTableSchema('user')->getColumn('auth_key')) {
+    $db->createCommand()->addColumn('user','auth_key',$db->getSchema()->createColumnSchemaBuilder('string',64))->execute();
+    $db->schema->refresh();
+}
 $tx = $db->beginTransaction();
 try {
     $world = EconomyRuntime::world($db);
@@ -39,6 +43,119 @@ try {
     $store = new CraftStorage($db); $store->operationId = $op;
     $inventory = new CanonicalInventory($store);
     $backpack = $inventory->backpack($freshUser);
+    $manualPickup = static function () use ($db,$siteId,$freshUser,$store) {
+        $op = CharacterAutomation::operation($db,$freshUser,$siteId);
+        $kit = \common\modules\world\models\Supplies::gather($siteId,$freshUser,$op);
+        foreach ($kit['gathered_items'] as $entry) {
+            $item = (new Query())->from('craft_item')->where(['id'=>$entry['item_id']])->one($db);
+            $store->move($freshUser,$item,-$entry['quantity']);
+        }
+    };
+    $pickup = $db->beginTransaction();
+    try {
+        $travel = new \common\modules\world\models\domain\WorldPresence($db);
+        $away = $travel->visit($freshUser,$forestId,$travel->current($freshUser)['revision'],false)['current'];
+        Clock::$at = $away['journey']['arrives_at'];
+        $firstPickup = $tick();
+        $return = $travel->withNames($freshUser,$travel->current($freshUser))['journey'];
+        economyCheck($firstPickup['phase']==='supply_travel' && $firstPickup['doses']===0 && $return['target_node_id']===$siteId
+            && $return['target_node_name']===Node::requireOne($siteId)->name,'walking to the named campsite for unclaimed supplies needs no elixir');
+        Clock::$at = $return['arrives_at'];
+        $firstPickup = $tick();
+        economyCheck($firstPickup['phase']==='gather' && $firstPickup['doses']===1,'offline pickup uses the daily kit and preserves its dose');
+        economyReject($manualPickup,'SUPPLIES_ALREADY_CLAIMED');
+        economyCheck($tick()===$firstPickup,'retrying the same pickup does not issue another kit');
+    } finally { $pickup->rollBack(); Clock::$at=$start; }
+    $survival = $db->beginTransaction();
+    $previousIdentity = $app->user->identity;
+    try {
+        $site = Node::requireOne($siteId);
+        $manualPickup();
+        $create = static function (string $code, Node $parent) use ($db,$freshUser) {
+            $node = \common\modules\world\models\NodeFactory::create(\common\modules\world\models\NodeTemplate::requireOne(['code'=>$code]),
+                $parent,$freshUser,$code,'offline-test-'.$code,null,'constructing');
+            $db->createCommand()->update('world_node',['status'=>'active','condition'=>$node->max_condition,'unlocked'=>1],['id'=>$node->id])->execute();
+            $node->refresh();
+            return $node;
+        };
+        $shelter = $create('starter-shelter',$site);
+        $actor = (int)(new Query())->select('id')->from('game_actor')->where(['user_id'=>$freshUser])->scalar($db);
+        $db->createCommand()->insert('world_housing_place',['room_id'=>$shelter->id,'plot_id'=>$siteId,'operation_id'=>$op,'created_at'=>$start])->execute();
+        $place = (int)$db->getLastInsertID();
+        $db->createCommand()->update('world_housing_interval',['active_actor_id'=>null,'active_place_id'=>null,'ended_at'=>$start],['active_actor_id'=>$actor])->execute();
+        $db->createCommand()->insert('world_housing_interval',['place_id'=>$place,'actor_id'=>$actor,'active_place_id'=>$place,'active_actor_id'=>$actor,'started_at'=>$start,'operation_id'=>$op])->execute();
+        $db->createCommand()->update('user',['auth_key'=>'before-logout','latest_activity'=>UserActivity::date($start)],['id'=>$freshUser])->execute();
+        $app->user->setIdentity(\common\models\user\User::findOne($freshUser));
+        economyCheck(Yii::createObject(\api\models\LoginForm::class)->logout() && $app->user->isGuest, 'production logout ends the player session');
+        Clock::$at += $rules['absence_seconds'] + 1;
+        $engine->discover();
+        $queue = new \common\modules\world\support\JobQueue($db);
+        do {
+            $job = $queue->claim([CharacterAutomation::JOB]);
+            economyCheck($job && $queue->perform($job,[$engine,'perform']), 'a background worker advances the unattended world');
+        } while ((int)$job['owner_user_id'] !== $freshUser);
+        $presence = new \common\modules\world\models\domain\WorldPresence($db);
+        $journey = $presence->current($freshUser)['journey'];
+        economyCheck($engine->view($freshUser)['phase']==='no_elixir' && $journey && $journey['target_node_id']===(int)$shelter->id,
+            'without an elixir an offline player starts walking to their assigned bed');
+        Clock::$at = $journey['arrives_at']+31;
+        $tick();
+        $alerts = (new Query())->from('game_outbox')->where(['user_id'=>$freshUser,'event_type'=>'world.automation.stuck']);
+        economyCheck($presence->current($freshUser)['node_id']===(int)$shelter->id && (int)$alerts->count('*',$db)===1,
+            'arrival requires no browser heartbeat and a persistent shortage sends one alert');
+
+        $garden = $create('garden',$site);
+        $bed = $create('garden-bed',$garden);
+        $fire = $create('cookfire',$site);
+        $mini = $create('mini-storage-level-'.((int)$garden->hierarchy_level+1),$garden);
+        $db->createCommand()->insert('craft_storage',['identity_key'=>'stockpile:offline-garden','kind'=>'stockpile','node_id'=>$mini->id,
+            'owner_user_id'=>$freshUser,'capacity'=>5])->execute();
+        $db->createCommand()->insert('world_build',['node_id'=>$bed->id,'parent_id'=>$garden->id,'owner_user_id'=>$freshUser,'status'=>'completed',
+            'required_seconds'=>30,'worked_seconds'=>30,'labor_budget'=>'0.0000','materials_json'=>'{}','revision'=>1,'created_at'=>$start,'finished_at'=>$start])->execute();
+        $edibles = array_column(WorldFood::state($db,$freshUser)['foods'],'code');
+        $items = (new Query())->select('id')->from('craft_item')->where(['code'=>array_merge($edibles,['world-carrot'])]);
+        $db->createCommand()->update('craft_inventory',['item_quantity'=>0,'item_id'=>null,'slot'=>null],['storage_id'=>$backpack['id'],'item_id'=>$items])->execute();
+        foreach (['world-shovel'=>1,'world-carrot-seed'=>2,'classic-water'=>4] as $code=>$quantity)
+            $store->move($freshUser,(new Query())->from('craft_item')->where(['code'=>$code])->one($db),$quantity);
+        $db->createCommand()->update('world_crop_revision',['grow_seconds'=>600,'water_window_seconds'=>180,'water_interval_seconds'=>300,'config_json'=>'{}'],
+            ['status'=>'published'])->execute();
+        $db->createCommand()->update('world_player_health',['hp'=>35],$key)->execute();
+        AutomationElixir::move($db,$freshUser,1,$op);
+        $noKitchen = $db->beginTransaction();
+        $beforeTest = Clock::$at;
+        try {
+            $db->createCommand()->update('world_node',['condition'=>0],['template_id'=>$fire->template_id,'owner_user_id'=>$freshUser])->execute();
+            Clock::$at += 30;
+            $blocked = $tick();
+            Clock::$at += 30;
+            $tick();
+            economyCheck($blocked['phase']==='waiting_food' && (int)$alerts->count('*',$db)===2,
+                'a missing cookfire reports the food deadlock once instead of farming indefinitely');
+        } finally { $noKitchen->rollBack(); Clock::$at=$beforeTest; }
+        $actions = [];
+        for ($i=0;$i<55;$i++) {
+            Clock::$at += 30;
+            $phase = $tick()['phase'];
+            $actions[] = $phase;
+            if ($phase==='sow') {
+                Clock::$at++;
+                $engine->discover();
+                do {
+                    $job = $queue->claim([CharacterAutomation::JOB]);
+                    if (!$job || !$queue->perform($job,[$engine,'perform'])) throw new RuntimeException('Immediate watering job failed.');
+                } while ((int)$job['owner_user_id'] !== $freshUser);
+                $actions[] = $engine->view($freshUser)['phase'];
+                economyCheck(end($actions)==='water','first watering runs as soon as it is due');
+            }
+            if ($phase==='eating') break;
+            $travel = $presence->current($freshUser)['journey'] ?? null;
+            if ($travel) Clock::$at = max(Clock::$at,$travel['arrives_at']-30);
+        }
+        $steps = array_values(array_unique(array_intersect($actions,['dig','sow','water','harvest','fetch_harvest','cook','eating'])));
+        economyCheck($steps===['dig','sow','water','harvest','fetch_harvest','cook','eating'], 'unattended food chain: '.implode(', ',array_unique($actions)));
+        economyCheck(WorldFood::state($db,$freshUser)['hp']>35 && UserActivity::timestamp((new Query())->select('latest_activity')->from('user')->where(['id'=>$freshUser])->scalar($db))===$start,
+            'a real portion restores health without refreshing the logged-out player session');
+    } finally { $app->user->setIdentity($previousIdentity); $survival->rollBack(); Clock::$at=$start; }
     $supplies = new SupplyGrant($db);
     $plan = $supplies->plan($freshUser,'gather');
     $daily = array_column($plan['items'],null,'code');
@@ -49,6 +166,7 @@ try {
         economyCheck(AutomationElixir::count($db,$freshUser)===1,'collecting the daily supply places the dose in the backpack');
         economyReject(static fn()=>$supplies->grant($store,$freshUser,'gather'),'SUPPLIES_ALREADY_CLAIMED');
     } finally { $testGrant->rollBack(); }
+    $manualPickup();
     $testCraft=$db->beginTransaction();
     try {
         foreach (['classic-bottle'=>1,'world-magic-herb'=>2,'classic-water'=>1] as $code=>$quantity)
@@ -131,10 +249,11 @@ try {
     $db->createCommand()->update('world_player_health',['hp'=>35],$key)->execute();
     Clock::$at += 30;
     $need=$tick();
-    economyCheck(in_array($need['phase'],['waiting_food','eating'],true),'personal nutrition preempts an active repair');
+    $nutritionPhases = ['waiting_food','eating','food_travel','dig','sow','water','harvest','cook','make_seeds','fetch_harvest','crop_growing','food_recovery'];
+    economyCheck(in_array($need['phase'],$nutritionPhases,true),'personal nutrition preempts an active repair: '.$need['phase']);
     Clock::$at = $start+14400;
     $renewed=$tick();
-    economyCheck($renewed['doses']===0 && $renewed['until_at']===$start+28800 && in_array($renewed['phase'],['eating','lunch','waiting_food'],true),'next dose starts at expiry during lunch without performing work');
+    economyCheck($renewed['doses']===0 && $renewed['until_at']===$start+28800 && in_array($renewed['phase'],array_merge($nutritionPhases,['lunch']),true),'next dose starts at expiry during lunch: '.$renewed['phase']);
     Clock::$at = $start+28800;
     $empty=$tick();
     economyCheck($empty['phase']==='no_elixir' && $empty['until_at']===0,'last dose ends automation and selects lodging');
@@ -143,6 +262,7 @@ try {
     $manual=$tick();
     economyCheck($manual['phase']==='manual' && $manual['doses']===1,'activity in any session prevents automated spending and work');
     Clock::$at = $start + 86400;
+    $manualPickup();
     $db->createCommand()->update('world_night_policy',['activated_at'=>Clock::$at+86400],['world_id'=>$world])->execute();
     $db->createCommand()->update('world_player_health',['hp'=>100],$key)->execute();
     $water=Node::requireOne(['code'=>'npc-bot-water']);

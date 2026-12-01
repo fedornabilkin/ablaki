@@ -16,6 +16,8 @@ class WorldWorkerController extends \yii\console\Controller
         $handlers = $module->params['jobHandlers'] ?? [];
         $flags = new \common\modules\world\models\domain\WorldFlags(Yii::$app->db, $module);
         if ($flags->capabilities()['world_read']) {
+            $digest = new \common\modules\world\models\domain\AbsenceSummary(Yii::$app->db);
+            $handlers[$digest::JOB] = [$digest, 'notify'];
             $presence = new \common\modules\world\models\domain\WorldPresence(Yii::$app->db);
             $handlers[$presence::ARRIVAL_JOB] = [$presence, 'arrive'];
             $activity = new \common\modules\world\models\domain\WorldActivity(Yii::$app->db);

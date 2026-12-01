@@ -15,11 +15,13 @@ class WorldActivity
     public const TYPES = ['world.source.completed', 'world.mining.completed', 'world.construction.started', 'world.construction.finished',
         'world.repair.started', 'world.building.repaired', 'world.crop.dig', 'world.crop.sow', 'world.crop.harvested',
         'world.build.hiring', 'world.repair.hiring', 'world.mine.stock-arrived', 'world.sale.listed', 'world.canteen.serving', 'world.dump.scavenged',
-        'world.character.arrived', 'world.character.departed'];
+        'world.character.arrived', 'world.character.departed', 'world.supply.gathered'];
+    private const MODES = ['ranked', 'force', 'local', 'mute'];
     public function __construct(private readonly Connection $db) {}
 
-    public static function context(Connection $db, int $id): array
+    public static function context(Connection $db, int $id, string $displayMode = 'ranked'): array
     {
+        if (!in_array($displayMode, self::MODES, true)) throw new \InvalidArgumentException('Invalid chronicle display mode.');
         $node = (new Query())->from('world_node')->where(['id' => $id])->one($db);
         if (!$node) throw new \LogicException('Activity node missing.');
         $path = (new Query())->select(['n.id', 'n.owner_user_id', 'n.visibility', 'c.distance'])->from(['c' => 'world_node_closure'])
@@ -30,15 +32,16 @@ class WorldActivity
         }
         // A private path with multiple owners has no common player audience.
         return ['node_id' => $id, 'world_id' => (int)$node['root_id'], 'node_name' => (string)$node['name'],
+            'display_mode' => $displayMode, 'owner_user_id' => $node['owner_user_id'] === null ? null : (int)$node['owner_user_id'],
             'source_parent' => $path[1]['id'] ?? null, 'source_grandparent' => $path[2]['id'] ?? null,
             'audience_user_id' => $owners ? (count($owners) === 1 ? array_key_first($owners) : 0) : null];
     }
 
     /** Source commands and inventory movements hold the write locks until commit. */
-    public static function record(Connection $db, string $operation, ?int $user, int $node, string $type, array $facts, ?int $occurredAt = null): void
+    public static function record(Connection $db, string $operation, ?int $user, int $node, string $type, array $facts, ?int $occurredAt = null, string $displayMode = 'ranked'): void
     {
         if (!$db->getTransaction()) throw new \LogicException('Activity requires a source transaction.');
-        $context = self::context($db, $node);
+        $context = self::context($db, $node, $displayMode);
         if ($context['audience_user_id'] !== null && in_array($type, ['world.build.hiring', 'world.repair.hiring', 'world.sale.listed', 'world.canteen.serving'], true)) return;
         $db->createCommand()->insert('game_outbox', [
             'id' => bin2hex(random_bytes(16)), 'operation_id' => $operation, 'user_id' => $user,
@@ -53,6 +56,14 @@ class WorldActivity
         // Events without a publication-time audience snapshot cannot enter the chronicle.
         $context = $payload['activity'] ?? null;
         if (!is_array($context) || empty($context['node_id']) || !array_key_exists('audience_user_id', $context)) return;
+        $mode = $context['display_mode'] ?? 'ranked';
+        if (!in_array($mode, self::MODES, true)) return;
+        $audience = $context['audience_user_id'];
+        if ($mode === 'mute') {
+            $owner = (int)($context['owner_user_id'] ?? 0);
+            if (!$owner || ($audience !== null && (int)$audience !== $owner)) return;
+            $audience = $owner;
+        }
         $type = $event['event_type'];
         $materials = in_array($type, ['world.source.completed', 'world.mining.completed', 'world.dump.scavenged'], true) ? ($payload['items'] ?? []) : [];
         $data = ['version' => 1, 'type' => $type, 'server_time' => (int)$event['created_at'],
@@ -67,7 +78,7 @@ class WorldActivity
         }
         if (in_array($type, ['world.sale.listed', 'world.canteen.serving'], true)) $data['unit_price'] = $payload['unit_price'];
         if ($type === 'world.canteen.serving') $data += array_intersect_key($payload, array_flip(['meal_code', 'starts_at', 'ends_at']));
-        $this->append((string)$event['id'], 'object', $data, $context['audience_user_id'], $context);
+        $this->append((string)$event['id'], 'object', $data, $audience, $context);
     }
 
     public function append(string $source, string $scope, array $data, ?int $user, array $context = []): void
@@ -79,8 +90,10 @@ class WorldActivity
         $id = (int)$clock['value'] + 1;
         $this->db->createCommand()->update('world_activity_clock', ['value' => $id], ['id' => 1])->execute();
         $location = [];
+        if ($this->hasModes()) $location['display_mode'] = $context['display_mode'] ?? 'ranked';
+        elseif (($context['display_mode'] ?? 'ranked') !== 'ranked') throw new GameError('FEATURE_DISABLED','Требуется обновление журнала.',503);
         if (isset($this->db->getTableSchema('world_activity')->columns['diary_user'])) {
-            $location = ['diary_user' => $context['diary_user'] ?? null, 'occurred_at' => $data['server_time'] ?? time(), 'source_parent' => $context['source_parent'] ?? null,
+            $location += ['diary_user' => $context['diary_user'] ?? null, 'occurred_at' => $data['server_time'] ?? time(), 'source_parent' => $context['source_parent'] ?? null,
                 'source_grandparent' => $context['source_grandparent'] ?? null];
         }
         $this->db->createCommand()->insert('world_activity', $location + [
@@ -99,44 +112,91 @@ class WorldActivity
         }
     }
 
-    private function objectHistoryQuery(Node $place, int $user): Query
+    private function hasModes(): bool
     {
-        $maxChildRank = match ((int)$place->hierarchy_level) {
-            1, 2 => 1,
-            3, 4 => 2,
-            default => 3,
-        };
+        return isset($this->db->getTableSchema('world_activity')->columns['display_mode']);
+    }
+
+    private function subtree(Node $place, int $user): Query
+    {
         $rank = new Expression("CASE
             WHEN a.event_type IN ('world.build.hiring', 'world.repair.hiring') THEN 1
             WHEN a.event_type = 'world.construction.finished' AND origin.hierarchy_level <= 4 THEN 1
             WHEN a.event_type IN ('world.construction.started', 'world.construction.finished', 'world.mine.stock-arrived', 'world.sale.listed', 'world.canteen.serving') THEN 2
             WHEN a.event_type IN ('world.source.completed', 'world.building.repaired', 'world.crop.harvested') THEN 3
             ELSE 4 END");
-        $visibleNodes = Node::visibleTo($user)->select(['id', 'hierarchy_level']);
+        $visibleNodes = Node::visibleTo($user)->select(['id', 'hierarchy_level', 'owner_user_id']);
         $subtree = (new Query())->select('descendant_id')->from('world_node_closure')
             ->where(['ancestor_id' => $place->id]);
-        $ranked = (new Query())->select(['a.*', 'event_rank' => $rank])->from(['a' => 'world_activity'])
+        $hasModes = $this->hasModes();
+        $mode = $hasModes ? 'a.display_mode' : new Expression("'ranked'");
+        $ranked = (new Query())->select(['a.*', 'event_rank' => $rank, 'mode' => $mode])->from(['a' => 'world_activity'])
             ->innerJoin(['origin' => $visibleNodes], 'origin.id = a.node_id')
             ->where(['a.scope' => 'object', 'a.node_id' => $subtree])
-            ->andWhere(['or', ['a.user_id' => null], ['a.user_id' => $user]]);
+            ->andWhere($user > 0 ? ['or', ['a.user_id' => null], ['a.user_id' => $user]] : ['a.user_id'=>null]);
+        if ($hasModes) {
+            $ranked->andWhere(['or', ['<>', 'a.display_mode', 'mute'], ['origin.owner_user_id' => $user, 'a.user_id' => $user]]);
+        }
+        return (new Query())->from(['ranked' => $ranked]);
+    }
 
-        return (new Query())->from(['ranked' => $ranked])
-            ->where(['or', ['node_id' => $place->id], ['<=', 'event_rank', $maxChildRank]]);
+    private function present(array $row): array
+    {
+        $data = json_decode($row['payload_json'],true,512,JSON_THROW_ON_ERROR);
+        if (isset($row['event_rank'])) $data['rank'] = (int)$row['event_rank'];
+        if ($row['scope'] === 'object') $data['display_mode'] = $row['display_mode'] ?? 'ranked';
+        $data['id'] = $row['source_id'].':'.$row['scope'];
+        $data['cursor'] = (int)$row['id'];
+        return $data;
+    }
+
+    private function spotlight(Query $subtree, int $node, int $rank, int $high): ?array
+    {
+        $candidates = (clone $subtree)->andWhere(['mode' => 'ranked'])->andWhere(['<>', 'node_id', $node])
+            ->andWhere(['>', 'event_rank', $rank])->andWhere(['<=', 'id', $high]);
+        $recent = (clone $candidates)->select(['id', 'source_id'])->orderBy(['id' => SORT_DESC])->limit(32)->all($this->db);
+        // A stable random priority keeps the same story across reads, pagination and reconnects.
+        $best = null;
+        $selected = null;
+        foreach ($recent as $row) {
+            $score = hash('sha256', $node.':'.$row['source_id']);
+            if ($best === null || strcmp($score, $best) < 0) {
+                $best = $score;
+                $selected = $row['id'];
+            }
+        }
+        $row = $selected === null ? null : $candidates->andWhere(['id' => $selected])->one($this->db);
+        return $row ? $this->present($row) : null;
     }
 
     public function history(int $user, string $scope, ?int $node, ?string $cursor = null, ?int $after = null): array
     {
-        if (!in_array($scope, ['object', 'world', 'personal'], true)) throw new GameError('INVALID_SCOPE', 'Некорректная область событий.', 422);
-        if ($scope === 'personal') {
-            $query = (new Query())->from('world_activity')->where(['scope' => 'personal', 'user_id' => $user]);
+        if (!in_array($scope, ['object', 'world', 'personal', 'chronicle'], true)) throw new GameError('INVALID_SCOPE', 'Некорректная область событий.', 422);
+        $sample = null;
+        if ($scope === 'chronicle') {
+            $world = EconomyRuntime::world($this->db);
+            $query = $this->subtree(Node::readable($world, 0), 0)
+                ->andWhere(['world_id' => $world, 'mode' => ['ranked', 'force']]);
+        } elseif ($scope === 'personal') {
+            $scopes = ['scope'=>'personal'];
+            if ($user > 0 && $this->hasModes()) {
+                $ownedNodes = Node::visibleTo($user)->select('id')->andWhere(['owner_user_id' => $user]);
+                $scopes = ['or', $scopes, ['scope' => 'object', 'display_mode' => 'mute', 'node_id' => $ownedNodes]];
+            }
+            $query = (new Query())->from('world_activity')->where(['user_id'=>$user])->andWhere($scopes);
         } else {
             if (!$node) throw new GameError('INVALID_SCOPE', 'Выберите объект.', 422);
             $place = Node::readable($node, $user);
             if ($scope === 'world' && (int)$place->hierarchy_level !== 1) throw new GameError('INVALID_SCOPE', 'Выберите мир.', 422);
-            $query = $this->objectHistoryQuery($place, $user);
+            $level = (int)$place->hierarchy_level;
+            $maxRank = $level <= 2 ? 1 : ($level <= 4 ? 2 : 3);
+            $subtree = $this->subtree($place, $user);
+            $query = (clone $subtree)->andWhere(['or', ['node_id' => $node], ['mode' => 'force'],
+                ['and', ['mode' => 'ranked'], ['<=', 'event_rank', $maxRank]]]);
         }
         $high = (int)(new Query())->select('value')->from('world_activity_clock')->where(['id' => 1])->scalar($this->db);
         $before = $high + 1; $snapshot = $high;
+        if (isset($level) && $level <= 3 && $cursor === null) $sample = $this->spotlight($subtree,$node,$maxRank,$high);
         if ($cursor !== null) {
             if (!preg_match('/^([0-9]+):([0-9]+)$/D', $cursor, $m) || strlen($cursor) > 33) throw new GameError('INVALID_CURSOR', 'Некорректный курсор.', 422);
             $snapshot = (int)$m[1]; $before = (int)$m[2];
@@ -152,15 +212,9 @@ class WorldActivity
             $query->andWhere(['>', 'id', $reset ? $high : $after])->orderBy(['id' => SORT_ASC]);
         } else $query->andWhere(['<', 'id', $before])->orderBy(['id' => SORT_DESC]);
         $rows = $query->limit(31)->all($this->db); $more = count($rows) > 30; $rows = array_slice($rows, 0, 30);
-        $items = [];
-        foreach ($rows as $row) {
-            $data = json_decode($row['payload_json'], true, 512, JSON_THROW_ON_ERROR);
-            if (isset($row['event_rank'])) $data['rank'] = (int)$row['event_rank'];
-            $data['id'] = $row['source_id'] . ':' . $row['scope']; $data['cursor'] = (int)$row['id'];
-            $items[] = $data;
-        }
+        $items = array_map([$this,'present'],$rows);
         $last = $rows ? (int)end($rows)['id'] : $high;
-        return ['items' => $items, 'next_cursor' => $after === null && $more ? "$snapshot:$last" : null,
+        return ['items' => $items, 'spotlight'=>$sample, 'next_cursor' => $after === null && $more ? "$snapshot:$last" : null,
             'cursor' => $after !== null && $more ? $last : $high, 'reset' => $reset,
             'stream_enabled' => getenv($scope === 'personal' ? 'WORLD_NOTIFICATION_STREAM' : 'WORLD_ACTIVITY_STREAM') === '1',
             'server_time' => time()];

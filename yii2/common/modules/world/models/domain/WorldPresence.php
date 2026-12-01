@@ -4,7 +4,7 @@ namespace common\modules\world\models\domain;
 use common\modules\world\support\{GameError, JobQueue, Locks, RealtimeWake};
 use yii\db\{Connection, Expression, Query};
 
-/** Location persists after disconnect. Only a recent lease at an arrived node counts as online. */
+/** A character's physical location persists after the player's socket disconnects. */
 final class WorldPresence
 {
     public const ARRIVAL_JOB = 'world.presence.arrive';
@@ -26,22 +26,44 @@ final class WorldPresence
         return (new WorldWalk($this->db))->location($row ?: null, $initial ? (int)$initial : null, $now ?? time());
     }
 
+    public function withNames(int $user, array $current): array
+    {
+        $target = $current['journey']['target_node_id'] ?? null;
+        $names = (new WorldAccessPolicy($user))->nodeNames($this->db,[$current['node_id'],$target]);
+        $current['node_name'] = $names[$current['node_id']] ?? null;
+        if ($target) $current['journey']['target_node_name'] = $names[$target] ?? null;
+        return $current;
+    }
+
     public function occupancy(): Query
     {
         $now = time();
-        $query = (new Query())->select(['node_id', 'count' => new Expression('COUNT(*)')])->from('world_presence')
-            ->where(['>', 'seen_at', $now - self::TTL])->groupBy('node_id')->orderBy('node_id');
-        if ($this->timed()) $query->andWhere(['or', ['walk_arrives_at' => null], ['<=', 'walk_arrives_at', $now]]);
-        return $query;
+        $locations = (new Query())->select('node_id')->from('world_presence');
+        if ($this->timed()) {
+            $locations->andWhere(['or', ['walk_arrives_at' => null], ['<=', 'walk_arrives_at', $now]]);
+            // Until the first visit a member occupies their campsite, just as in current().
+            if ($this->db->getTableSchema('world_membership')) {
+                $initial = (new Query())->select('m.starter_site_id')->from(['m' => 'world_membership'])
+                    ->innerJoin(['r' => 'world_registry'], 'r.id=1 AND r.active_world_id=m.world_id')
+                    ->leftJoin(['p' => 'world_presence'], 'p.user_id=m.user_id')->where(['p.user_id' => null]);
+                $locations->union($initial, true);
+            }
+        }
+        return (new Query())->select(['node_id', 'count' => new Expression('COUNT(*)')])->from(['locations' => $locations])
+            ->groupBy('node_id')->orderBy('node_id');
     }
 
-    public function counts(array $ids): array
+    public function counts(array $ids, WorldAccessPolicy $policy): array
     {
         if (!$ids || !$this->ready()) return [];
+        $descendants = (new Query())->select('descendant_id')->from('world_node_closure')->where(['ancestor_id' => $ids]);
+        $rows = $policy->filter((new Query())->select(['n.id', 'n.parent_id', 'direct_count' => 'p.count'])
+            ->from(['n' => 'world_node'])->leftJoin(['p' => $this->occupancy()], 'p.node_id=n.id'))
+            ->andWhere(['n.id' => $descendants])->all($this->db);
+        $roots = array_intersect($ids, array_column($rows, 'id'));
+        $visitor = new CharacterCountVisitor();
         $result = [];
-        foreach ($this->occupancy()->andWhere(['node_id' => $ids])->all($this->db) as $row) {
-            $result[(int)$row['node_id']] = (int)$row['count'];
-        }
+        foreach (WorldComposite::trees($rows, $roots) as $id => $tree) $result[$id] = $tree->accept($visitor)['count'];
         return $result;
     }
 
@@ -52,10 +74,10 @@ final class WorldPresence
         $place = (new WorldQuery($this->db, $policy))->record($node);
         $ids = $policy->filter((new Query())->select('n.id')->from(['n' => 'world_node']))
             ->andWhere(['or', ['n.id' => $node], ['n.parent_id' => $node]])->column($this->db);
-        $counts = $this->counts($ids);
+        $counts = $this->counts($ids, $policy);
         $items = [];
         foreach ($ids as $id) $items[] = ['node_id' => (int)$id, 'count' => $counts[$id] ?? 0];
-        $current = $this->current($user, $now);
+        $current = $this->withNames($user,$this->current($user, $now));
         $state = ['enabled' => $this->ready(), 'ground_enabled' => $this->db->getTableSchema('world_ground_item') !== null, 'current' => $current, 'items' => $items, 'ttl' => self::TTL, 'server_time' => $now];
         if ($this->timed() && $place['status'] === 'active') {
             $sameJourney = ($current['journey']['target_node_id'] ?? null) === $node;

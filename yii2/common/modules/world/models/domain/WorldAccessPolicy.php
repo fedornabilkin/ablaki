@@ -13,6 +13,13 @@ class WorldAccessPolicy
     public function owns(array $node): bool { return $this->admin || (int)$node['owner_user_id'] === $this->userId; }
     public function ownsItems(array $node): bool { return (int)$node['owner_user_id'] === $this->userId; }
     public function isAdmin(): bool { return $this->admin; }
+    public function nodeNames(\yii\db\Connection $db, array $ids): array
+    {
+        $ids = array_values(array_unique(array_filter($ids)));
+        if (!$ids) return [];
+        return $this->filter((new Query())->select(['n.name','n.id'])->from(['n'=>'world_node']))
+            ->andWhere(['n.id'=>$ids])->indexBy('id')->column($db);
+    }
     public function filter(Query $query, string $alias = 'n'): Query
     {
         if ($this->admin) {

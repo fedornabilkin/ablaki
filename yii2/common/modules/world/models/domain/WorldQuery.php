@@ -156,7 +156,7 @@ class WorldQuery
             $liveWork[$work['build_id']] = ($liveWork[$work['build_id']] ?? 0) + max(0, min(time(), (int)$work['last_seen_at'] + 60) - (int)$work['accounted_at']);
         $treasuries = (new \common\modules\world\modules\economy\models\domain\TreasuryAvailability($this->db))->forNodes($ids);
         $presence = new WorldPresence($this->db);
-        $present = $presence->counts($ids);
+        $present = $presence->counts($ids, $this->policy);
         $location = $presence->current($this->policy->userId());
         $result = [];
         foreach ($rows as $row) {

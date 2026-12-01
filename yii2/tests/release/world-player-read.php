@@ -45,6 +45,8 @@ $check($reader->activeConstruction(1) === null, 'completed work is not returned 
 require dirname(__DIR__, 2) . '/console/world-migrations/m261130_120000_world_activity.php';
 ob_start();
 (new m261130_120000_world_activity(['db' => $db]))->up();
+require dirname(__DIR__,2).'/console/world-migrations/m261202_020000_activity_display_mode.php';
+(new m261202_020000_activity_display_mode(['db'=>$db]))->safeUp();
 ob_end_clean();
 $feed = new common\modules\world\models\domain\WorldActivity($db);
 // A public chain through seven levels, a private sibling campsite, and a second world.
@@ -57,8 +59,8 @@ foreach ($paths as $id => $path) {
         $db->createCommand()->insert('world_node_closure', ['ancestor_id' => $ancestor, 'descendant_id' => $id, 'distance' => $distance])->execute();
     }
 }
-$publish = static function (int $node, string $type, string $id) use ($db, $feed) {
-    $payload = ['activity' => $feed::context($db, $node)];
+$publish = static function (int $node, string $type, string $id, string $mode = 'ranked') use ($db, $feed) {
+    $payload = ['activity' => $feed::context($db, $node, $mode)];
     $db->transaction(fn() => $feed->consume($payload, ['id' => $id, 'event_type' => $type, 'created_at' => time()]));
 };
 $publish(1, 'world.mining.completed', 'world-local');
@@ -69,6 +71,42 @@ $publish(7, 'world.mining.completed', 'batch');
 $publish(8, 'world.construction.finished', 'private-camp');
 $publish(9, 'world.construction.finished', 'private-building');
 $publish(11, 'world.construction.finished', 'other-world');
+$db->createCommand('CREATE TABLE world_registry (id INTEGER PRIMARY KEY, active_world_id INTEGER, schema_version INTEGER, world_read INTEGER)')->execute();
+$db->createCommand()->insert('world_registry', ['id' => 1, 'active_world_id' => 1, 'schema_version' => common\modules\world\models\domain\WorldFlags::SCHEMA_VERSION, 'world_read' => 1])->execute();
+$modes = $db->beginTransaction();
+try {
+    $publish(7,'world.mining.completed','forced','force');
+    $publish(9,'world.mining.completed','private-forced','force');
+    $publish(4,'world.construction.finished','local','local');
+    $publish(7,'world.mining.completed','secret','mute');
+    $public = $feed->history(0, 'chronicle', null);
+    $expected = ['forced:object','batch:object','source:object','room:object','camp:object','world-local:object'];
+    $check(array_column($public['items'], 'id') === $expected, 'guest chronicle includes all public ranks in the active world');
+    $check(array_column($feed->history(1, 'chronicle', 9)['items'], 'id') === $expected, 'signing in or supplying a private node does not widen the public feed');
+    $check(array_column($feed->history(0, 'chronicle', null, null, 0)['items'], 'id') === array_reverse($expected), 'socket replay uses the same public audience as guest history');
+    $db->createCommand()->update('world_node', ['visibility'=>'private'], ['id'=>6])->execute();
+    $check(array_column($feed->history(0,'chronicle',null)['items'], 'id') === ['camp:object','world-local:object'], 'hiding a parent hides its previously public descendants');
+    $db->createCommand()->update('world_node', ['visibility'=>'public'], ['id'=>6])->execute();
+    foreach ([1,2,3,4,5,6,7] as $node) {
+        $page = $feed->history(2,'object',$node);
+        $ids = array_column($page['items'],'id');
+        $check(in_array('forced:object',$ids,true) && !in_array('private-forced:object',$ids,true)
+            && !in_array('secret:object',$ids,true) && in_array('local:object',$ids,true) === ($node === 4),'per-event propagation at level '.$node);
+        if ($node <= 3) {
+            $sample = $page['spotlight'];
+            $check($sample && in_array($sample['id'],['room:object','source:object','batch:object'],true)
+                && !in_array($sample['id'],$ids,true) && $sample === $feed->history(2,'object',$node,null,$page['cursor'])['spotlight'],
+                'sample respects audience and rank, and reconnects consistently at level '.$node);
+        } else $check($page['spotlight'] === null,'no extra sample below city');
+    }
+    $check(in_array('secret:object',array_column($feed->history(1,'object',7)['items'],'id'),true)
+        && !in_array('secret:object',array_column($feed->history(1,'object',1)['items'],'id'),true)
+        && array_column($feed->history(1,'personal',null)['items'],'id') === ['secret:object']
+        && !$feed->history(2,'personal',null)['items'],'mute belongs to the owner at the source and in their personal feed');
+    $db->createCommand()->update('world_node',['owner_user_id'=>2],['id'=>7])->execute();
+    $check(!$feed->history(1,'personal',null)['items'] && !$feed->history(2,'personal',null)['items'],'transferring an object does not transfer private history');
+    $check($feed->history(2,'world',11)['spotlight'] === null && count($feed->history(2,'world',11)['items']) === 1,'no sample borrowed from another world');
+} finally { $modes->rollBack(); }
 $expected = [
     1 => ['camp' => 1, 'world-local' => 4],
     2 => ['camp' => 1],
@@ -120,13 +158,11 @@ $check($fact === ['version' => 1, 'type' => $source['event_type'], 'server_time'
 foreach ([
     'user (id INTEGER PRIMARY KEY, blocked_at INTEGER)',
     'persone (user_id INTEGER PRIMARY KEY)',
-    'world_registry (id INTEGER PRIMARY KEY, schema_version INTEGER, world_read INTEGER)',
     'game_outbox (id TEXT PRIMARY KEY, event_type TEXT)',
     'game_notification (id INTEGER PRIMARY KEY, user_id INTEGER, notification_type TEXT, source_event_id TEXT, title TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER, read_at INTEGER)',
     'notification_preference (user_id INTEGER, notification_type TEXT, channel TEXT, enabled INTEGER)',
 ] as $schema) $db->createCommand('CREATE TABLE ' . $schema)->execute();
 $db->createCommand()->insert('user', ['id' => 1])->execute();
-$db->createCommand()->insert('world_registry', ['id' => 1, 'schema_version' => common\modules\world\models\domain\WorldFlags::SCHEMA_VERSION, 'world_read' => 1])->execute();
 $module = new common\modules\world\Module('world', $app, ['flags' => ['world_read' => true]]);
 $flags = new common\modules\world\models\domain\WorldFlags($db, $module);
 $notices = new common\modules\world\models\domain\WorldNotifications($db, $flags);

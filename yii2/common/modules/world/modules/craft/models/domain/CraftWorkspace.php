@@ -154,19 +154,31 @@ class CraftWorkspace
     public function craft(int $user, string $key, array $payload, string $quote, array $revisions): array
     {
         $bus = new CommandBus($this->db, $this->flags);
-        return $bus->execute($user, $key, 'world.workspace.craft', $payload, $quote, $revisions, function (array $input, array $terms, string $operation) use ($user, $bus) {
-            $p = $this->prepare($user, $input);
-            if ($p['terms']['reasons']) throw new GameError('CRAFT_UNAVAILABLE', implode(' ', $p['terms']['reasons']));
-            // Natural wear can progress during the quote TTL; require fresh consent if visible terms changed.
-            if (CanonicalJson::encode($p['terms']) !== CanonicalJson::encode($terms)) throw new GameError('CRAFT_CHANGED', 'Условия изготовления изменились. Повторите расчёт.');
-            $p['store']->operationId = $operation;
-            foreach ($p['selected'] as $unit) (new EquipmentExposure($this->db))->use($unit['instance_id'], 0, $input['quantity'], $unit['is_station']);
-            (new CanonicalInventory($p['store']))->applyCraft($user, $p['plan'], $p['target'], $p['input']['items'], $p['input']['output']);
-            if (isset($terms['payment'])) \common\modules\world\models\domain\EconomyPayments::charge($this->db, $user, $terms['payment']['node_id'], \common\modules\world\modules\economy\value\Money::parse((string)$p['cost']), false, $operation, 'Изготовление: ' . $p['input']['output']['name']);
-            $message = (new Crafting($p['store']))->completeRecipe($user, $p['input']['recipe'], $p['input']['output'], $input['quantity'], isset($terms['payment']) ? 0 : $p['cost']);
-            $storages = array_merge(array_column($p['sources'], 'id'), [$p['target']['id']], array_column($p['selected'], 'storage_id'));
-            return ['message' => $message, 'craft_result' => ['output' => $terms['output'], 'materials' => array_map(static function ($material) { return array_intersect_key($material, array_flip(['item_id', 'name', 'quantity'])); }, $terms['materials']),
-                'price_cr' => $terms['price'], 'experience' => $terms['experience']], 'changed_node_ids' => [$input['node_id']], 'changed_storage_ids' => array_values(array_unique(array_map('intval', $storages)))];
-        });
+        return $bus->execute($user, $key, 'world.workspace.craft', $payload, $quote, $revisions, fn($input, $terms, $operation) =>
+            $this->apply($user, $input, $operation, $terms));
+    }
+
+    public function cook(int $user, array $input, string $operation): void
+    {
+        $this->apply($user, $input, $operation);
+    }
+
+    private function apply(int $user, array $input, string $operation, ?array $terms = null): array
+    {
+        if (!$this->db->getTransaction()) throw new \LogicException('A transaction is required.');
+        $this->flags->requireFlag('world_write');
+        $p = $this->prepare($user, $input);
+        $terms ??= $p['terms'];
+        if ($p['terms']['reasons']) throw new GameError('CRAFT_UNAVAILABLE', implode(' ', $p['terms']['reasons']));
+        // Natural wear can progress during the quote TTL; require fresh consent if visible terms changed.
+        if (CanonicalJson::encode($p['terms']) !== CanonicalJson::encode($terms)) throw new GameError('CRAFT_CHANGED', 'Условия изготовления изменились. Повторите расчёт.');
+        $p['store']->operationId = $operation;
+        foreach ($p['selected'] as $unit) (new EquipmentExposure($this->db))->use($unit['instance_id'], 0, $input['quantity'], $unit['is_station']);
+        (new CanonicalInventory($p['store']))->applyCraft($user, $p['plan'], $p['target'], $p['input']['items'], $p['input']['output']);
+        if (isset($terms['payment'])) \common\modules\world\models\domain\EconomyPayments::charge($this->db, $user, $terms['payment']['node_id'], \common\modules\world\modules\economy\value\Money::parse((string)$p['cost']), false, $operation, 'Изготовление: ' . $p['input']['output']['name']);
+        $message = (new Crafting($p['store']))->completeRecipe($user, $p['input']['recipe'], $p['input']['output'], $input['quantity'], isset($terms['payment']) ? 0 : $p['cost']);
+        $storages = array_merge(array_column($p['sources'], 'id'), [$p['target']['id']], array_column($p['selected'], 'storage_id'));
+        return ['message' => $message, 'craft_result' => ['output' => $terms['output'], 'materials' => array_map(static function ($material) { return array_intersect_key($material, array_flip(['item_id', 'name', 'quantity'])); }, $terms['materials']),
+            'price_cr' => $terms['price'], 'experience' => $terms['experience']], 'changed_node_ids' => [$input['node_id']], 'changed_storage_ids' => array_values(array_unique(array_map('intval', $storages)))];
     }
 }

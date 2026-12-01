@@ -54,7 +54,7 @@ final class AutomationElixir
         $wallet = (new Query())->select('credit')->from('persone')->where(['user_id' => $user])->scalar($db);
         if ($wallet === false || Money::parse((string)$wallet)->compare($amount) < 0) throw new GameError('INSUFFICIENT_CREDIT', 'Не хватает кредитов на эликсир.', 409);
         self::move($db, $user, 1, $operation);
-        (new TreasuryLedger($db))->receivePersonalPayment($user, $node, $amount, $operation, 'Эликсир автоматизации', 'elixir_purchase');
+        (new TreasuryLedger($db))->receivePersonalPayment($user, $node, $amount, $operation, 'Эликсир самостоятельности', 'elixir_purchase');
         return ['paid_cr' => $price, 'quantity' => 1, 'changed_node_ids' => [$node]];
     }
 }

@@ -2,6 +2,6 @@
   "name": "ablakin-realtime",
   "private": true,
   "type": "module",
-  "scripts": { "start": "node world-socket.mjs" },
+  "scripts": { "start": "node world-socket.mjs", "test": "node --test world-socket.test.mjs" },
   "dependencies": { "ws": "8.23.1" }
 }

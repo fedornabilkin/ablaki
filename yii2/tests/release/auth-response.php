@@ -151,7 +151,7 @@ try {
         authResponseCheck($app->response->statusCode === 401 && $app->user->isGuest
             && isset($response['errors']) && !isset($response['token']), 'bad password or unknown user never issues a token');
     }
-    authResponseCheck(in_array(1, \common\services\user\PresenceService::onlineIds(), true),
+    authResponseCheck(in_array(1, \common\services\user\PresenceService::todayIds(), true),
         'successful login records activity without a presence table');
     $db->pdo->exec("CREATE TRIGGER reject_token BEFORE UPDATE OF auth_key ON user BEGIN SELECT RAISE(IGNORE); END");
     $key = $db->createCommand('SELECT auth_key FROM user WHERE id=1')->queryScalar();

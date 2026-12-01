@@ -107,7 +107,7 @@ $app->user->setIdentity(null);
 $db->createCommand()->update('{{%user}}', ['latest_activity' => UserActivity::date($now - $day)], ['id' => 1])->execute();
 $app->user->login(new ActivityIdentity());
 checkActivity(UserActivity::timestamp(rowActivity(1)['latest_activity']) >= $now, 'session login records activity');
-checkActivity(in_array(1, PresenceService::onlineIds(), true) && in_array(1, PresenceService::todayIds(), true), 'online and daily visitors use durable database activity');
+checkActivity(!in_array(1, PresenceService::onlineIds(), true) && in_array(1, PresenceService::todayIds(), true), 'login records a daily visit without opening a socket');
 if ($dsn) {
     $children = [];
     for ($i = 0; $i < 5; $i++) {

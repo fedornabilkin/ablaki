@@ -49,6 +49,10 @@ class WorldHousing
     public function state(int $user, int $node): array
     {
         $c = $this->context($user, $node); $flags = $this->flags->capabilities();
+        if ($c['current']) {
+            $id = $c['current']['node_id'];
+            $c['current']['node_name'] = (new WorldAccessPolicy($user))->nodeNames($this->db,[$id])[$id] ?? null;
+        }
         return ['node_id' => $node, 'supported' => (bool)$c['place'], 'active' => $c['active'],
             'writable' => (bool)$c['place'] && $flags['world_write'] && $flags['storage_v2'],
             'place' => $c['place'] ? ['id' => (int)$c['place']['id'], 'plot_id' => (int)$c['place']['plot_id'], 'created_at' => (int)$c['place']['created_at']] : null,

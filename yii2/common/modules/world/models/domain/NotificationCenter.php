@@ -18,7 +18,8 @@ class NotificationCenter
     }
     public function listing(int $user, ?string $cursor): array
     {
-        $query = WorldNotificationView::forUser($user);
+        $query = WorldNotificationView::forUser($user)
+            ->andWhere(['or', ['<>', 'n.notification_type', 'absence'], ['n.read_at' => null]]);
         $high = (int)(clone $query)->max('n.id', $this->db); $before = $high + 1;
         if ($cursor !== null) {
             if (!preg_match('/^([0-9]{1,15}):([0-9]{1,15})$/D', $cursor, $m)) throw new GameError('INVALID_CURSOR', 'Некорректный курсор.', 422);

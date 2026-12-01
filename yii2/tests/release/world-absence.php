@@ -57,6 +57,28 @@ try {
     UserActivity::touch($db, $user, $end);
     $page = $summary->page($user);
     $id = $page['period']['id'];
+    require_once $yiiRoot.'/console/world-migrations/m261202_000000_absence_notifications.php';
+    $db->createCommand()->delete('game_job',['type'=>AbsenceSummary::JOB,'business_key'=>(string)$id])->execute();
+    $backfill = new m261202_000000_absence_notifications(['db'=>$db]);
+    $backfill->safeUp();
+    $backfill->safeUp();
+    $queue = new \common\modules\world\support\JobQueue($db);
+    $digestJob = $queue->claim([AbsenceSummary::JOB]);
+    economyCheck($digestJob && $queue->perform($digestJob, [$summary, 'notify']), 'return queues and completes a private digest');
+    $events = (new Query())->from('game_outbox')->where(['event_type'=>'world.absence.summary','user_id'=>$user]);
+    $digest = $events->one($db);
+    $notifications = new \common\modules\world\models\domain\WorldNotifications($db,new \common\modules\world\models\domain\WorldFlags($db,$app->getModule('world')));
+    $payload = json_decode($digest['payload_json'],true);
+    $notifications->consume($payload,$digest);
+    $notifications->consume($payload,$digest);
+    $center = new \common\modules\world\models\domain\NotificationCenter($db);
+    $digestItems = static fn()=>array_values(array_filter($center->listing($user,null)['items'],static fn($item)=>$item['type']==='absence'));
+    $items = $digestItems();
+    economyCheck(count($items)===1 && str_contains($items[0]['body'],'Завершённые работы — 1') && str_contains($items[0]['body'],'События поблизости — 4'), 'one compact notice contains only visible totals, even on redelivery');
+    $center->read($user,$items[0]['id']);
+    $archive = \common\modules\world\models\domain\WorldNotificationView::page($db,$user,1,'','read','absence',
+        [\common\modules\world\models\domain\WorldNotificationView::class,'present']);
+    economyCheck(!$digestItems() && count($archive['items'])===1, 'read digest leaves the bell and stays in the archive');
     economyCheck($page['period']['start'] === $start && $page['period']['end'] === $end && $page['total'] === 5, 'one fixed absence across tabs with only visible facts');
     $sections = array_count_values(array_column($page['items'], 'section'));
     economyCheck($sections['here'] === 2 && $sections['nearby'] === 2 && $sections['personal'] === 1, 'own place, adjacent site and its child follow the historical stay');
@@ -97,6 +119,9 @@ try {
     UserActivity::touch($db, $user, $end + 2002);
     $empty = $summary->page($user);
     economyCheck($empty['total'] === 0 && !$empty['period']['read'], 'empty absence can be opened and explicitly read');
+    $summary->notify(['period'=>$empty['period']['id']],['owner_user_id'=>$user]);
+    $summary->notify(['period'=>$id],['owner_user_id'=>9001]);
+    economyCheck((int)$events->count('*',$db)===1 && !$digestItems(), 'empty periods and cross-owner jobs never create another digest');
     $summary->acknowledge($user, $empty['period']['id'], $empty['version']);
     economyCheck($summary->page($user)['period']['read'], 'empty report receipt survives a second browser');
     echo "World absence checks passed.\n";

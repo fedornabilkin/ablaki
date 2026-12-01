@@ -108,9 +108,10 @@ try {
     $presence->touch(1, $now - 100);
     $presence->touch(2, $now - 400);
     $presence->touch(3, $now - 10);
-    checkList($users->actionOnlineCount()['count'] === 2, 'online count excludes stale activity');
+    PresenceService::publishSockets([1, 3]);
+    checkList($users->actionOnlineCount()['count'] === 2, 'online count reflects the socket roster');
     checkList((int)$db->createCommand('SELECT last_login_at FROM user WHERE id=1')->queryScalar() === 123, 'presence does not alter last login');
-    checkList(in_array(1, PresenceService::onlineIds($now + 300), true), 'older requests cannot regress presence');
+    checkList(in_array(1, PresenceService::onlineIds(), true), 'older requests cannot regress presence');
     params(['q' => 'Member3', 'envelope' => '1']);
     checkList(serialized($users->actionOnline())['_meta']['totalCount'] === 1, 'online list is searchable and paginated');
     $onlineUser = serialized($users->actionOnline())['items'][0];
@@ -182,7 +183,7 @@ try {
     $_SERVER['REQUEST_METHOD'] = 'POST';
     $app->request->setPathInfo('v1/users/heartbeat');
     checkList($routes->parseRequest($app->request)[0] === 'v1/user/heartbeat', 'heartbeat is a POST route');
-    for ($id = 1; $id <= 45; $id++) $presence->touch($id, time());
+    PresenceService::publishSockets(range(1, 45));
     params(['all' => '1']);
     $allOnline = serialized($users->actionOnline());
     checkList(count($allOnline) === 45 && $allOnline[0]['id'] === 45,

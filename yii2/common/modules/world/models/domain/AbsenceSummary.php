@@ -2,13 +2,52 @@
 namespace common\modules\world\models\domain;
 
 use common\modules\world\models\{Node, WorldTime};
-use common\modules\world\support\{GameError, Locks};
+use common\modules\world\support\{CommandBus, GameError, JobQueue, Locks};
 use yii\db\{Connection, Expression, Query};
 
 final class AbsenceSummary
 {
     private const PAGE = 30;
+    public const JOB = 'world.absence.digest';
     public function __construct(private readonly Connection $db) {}
+
+    public static function enqueue(Connection $db, int $user, int $period): void
+    {
+        (new JobQueue($db))->enqueue(self::JOB, (string)$period, ['period' => $period], $user);
+    }
+
+    public function notify(array $payload, array $job): void
+    {
+        $user = (int)$job['owner_user_id'];
+        $period = $this->periods($user)->andWhere(['id' => $payload['period']])->one($this->db);
+        if (!$period) return;
+        $facts = $this->facts($period);
+        if ($period['read_log'] !== null) {
+            $facts->andWhere(['or', ['and', ['lane' => 1], ['>', 'id', (int)$period['read_log']]],
+                ['and', ['lane' => 2], ['>', 'id', (int)$period['read_activity']]]]);
+        }
+        $rows = $facts->select(['section', 'kind', 'n' => new Expression('COUNT(*)')])->groupBy(['section', 'kind'])->all($this->db);
+        $work = $supplies = $meals = $garden = $finds = $lost = $near = 0;
+        foreach ($rows as $row) {
+            $n = (int)$row['n'];
+            if ($row['section'] !== 'personal') $near += $n;
+            elseif (in_array($row['kind'], ['source_completed', 'build_completed', 'tool_repaired', 'furnishing', 'chest'], true)) $work += $n;
+            elseif ($row['kind'] === 'eating') $meals += $n;
+            elseif ($row['kind'] === 'gather') $supplies += $n;
+            elseif (in_array($row['kind'], ['dig', 'sow', 'water', 'harvest', 'cook', 'make_seeds', 'fetch_harvest'], true)) $garden += $n;
+            elseif ($row['kind'] === 'world.item.found') $finds += $n;
+            elseif ($row['kind'] === 'world.item.lost') $lost += $n;
+        }
+        $parts = [];
+        foreach (['Завершённые работы' => $work, 'Собрано ежедневных наборов' => $supplies, 'Огород и готовка' => $garden, 'Приёмы пищи' => $meals,
+            'Находки' => $finds, 'Потери в пути' => $lost, 'События поблизости' => $near] as $label => $count) {
+            if ($count) $parts[] = "$label — $count";
+        }
+        if (!$parts) return;
+        $op = CharacterAutomation::operation($this->db, $user, null, 'world.absence.summary');
+        (new CommandBus($this->db, new WorldFlags($this->db, \Yii::$app->getModule('world'))))
+            ->emit($op, $user, 'world.absence.summary', ['body' => implode('. ', $parts) . '.']);
+    }
 
     private function periods(int $user): Query
     {
@@ -19,8 +58,8 @@ final class AbsenceSummary
     private function facts(array $period): Query
     {
         $user = (int)$period['user_id'];
-        $visible = Node::visibleTo($user)->select(['id', 'name', 'parent_id']);
-        $range = static fn(string $time) => ['and', ['>', $time, $period['started_at']], ['<=', $time, $period['ended_at']]];
+        $visible = Node::visibleTo($user)->select(['id', 'name', 'parent_id','owner_user_id']);
+        $range = static fn(string $time) => ['and', ['>', $time, (int)$period['started_at']], ['<=', $time, (int)$period['ended_at']]];
         $logs = (new Query())->select(['id' => 'l.id', 'lane' => new Expression('1'), 'section' => new Expression("'personal'"),
             'at' => 'l.created_at', 'kind' => 'l.kind', 'place_id' => 'n.id', 'place' => 'n.name', 'area_id' => 'n.id', 'area' => 'n.name', 'source' => new Expression('NULL'), 'facts' => 'l.facts_json'])
             ->from(['l' => 'world_automation_log'])->leftJoin(['n' => $visible], 'n.id=l.node_id')
@@ -51,6 +90,12 @@ final class AbsenceSummary
             ->andWhere(['or', ['a.user_id' => null], ['a.user_id' => $user]])->andWhere($range('a.occurred_at'))
             ->andWhere(['or', ['a.diary_user' => null], ['<>', 'a.diary_user', $user]])->andWhere("($here OR $near)");
         // Original activity tables inherit the database collation, newer world tables use unicode_ci.
+        if (isset($this->db->getTableSchema('world_activity')->columns['display_mode'])) {
+            $local->andWhere(['or',['a.display_mode'=>['ranked','force']],['and','a.node_id=s.node_id',
+                ['or',['a.display_mode'=>'local'],['a.display_mode'=>'mute','n.owner_user_id'=>$user,'a.user_id'=>$user]]]]);
+            // The private supply receipt and its automation diary describe the same collection.
+            $local->andWhere(['<>','a.event_type','world.supply.gathered']);
+        }
         if ($this->db->driverName === 'mysql') {
             foreach ([[$logs, 'l.kind', 'l.facts_json'], [$activity, 'a.event_type', 'a.payload_json'], [$local, 'a.event_type', 'a.payload_json']] as [$query, $kind, $facts]) {
                 $query->addSelect(['kind' => new Expression("CONVERT($kind USING utf8mb4) COLLATE utf8mb4_unicode_ci"),

@@ -18,6 +18,7 @@ $travelMigration->up(); $travelMigration->up();
 $tx = $db->beginTransaction();
 try {
     $presence = new WorldPresence($db);
+    $viewer = new WorldAccessPolicy($freshUser);
     $visit = static function ($user, $node, $revision, $heartbeat = false, $key = null) use ($presence) {
         return Command::run($user, $key ?? bin2hex(random_bytes(16)), 'world.presence.visit', ['node_id' => $node, 'revision' => $revision, 'heartbeat' => $heartbeat],
             static fn($operation) => $presence->visit($user, $node, $revision, $heartbeat, operation: $operation));
@@ -33,13 +34,13 @@ try {
     \WorldInteractionFixture\Clock::$at = max(time(), $first['current']['journey']['arrives_at'] ?? 0, $other['current']['journey']['arrives_at'] ?? 0);
     $visit(9001, $siteId, 1, true);
     $visit($freshUser, $siteId, 1, true);
-    economyCheck($presence->counts([$siteId])[$siteId] === 2, 'two characters share one node without altering population');
+    economyCheck($presence->counts([$siteId], $viewer)[$siteId] === 2, 'two characters share one node without altering population');
     $walk = $visit($freshUser, $forestId, 1);
     $arrivals = (new Query())->from('game_outbox')->where(['event_type' => 'world.character.arrived', 'operation_id' => $walk['operation_id']]);
     economyCheck(!$arrivals->exists($db), 'a walk does not publish an arrival at departure');
     $path = $walk['current']['journey'];
     economyCheck($walk['current']['node_id'] === null && $path['target_node_id'] === $forestId
-        && !isset($presence->counts([$forestId])[$forestId]), 'walking characters do not occupy the destination before arrival');
+        && $presence->counts([$forestId], $viewer)[$forestId] === 0, 'walking characters do not occupy the destination before arrival');
     \WorldInteractionFixture\Clock::$at = $path['arrives_at'];
     $arrivalJob = (new Query())->from('game_job')->where(['type' => WorldPresence::ARRIVAL_JOB, 'business_key' => $walk['operation_id']])->one($db);
     economyCheck((int)$arrivalJob['available_at'] === $path['arrives_at'], 'the arrival is scheduled for the actual end of the walk');
@@ -47,12 +48,12 @@ try {
     economyReject(static fn() => $visit($freshUser, $siteId, 1, true), 'PRESENCE_CHANGED');
     $visit(9001, $siteId, 1, true);
     $visit($freshUser, $forestId, 2, true);
-    economyCheck($presence->counts([$siteId, $forestId]) === [$siteId => 1, $forestId => 1], 'moving removes presence from the previous place');
+    economyCheck($presence->counts([$siteId, $forestId], $viewer) === [$siteId => 2, $forestId => 1], 'the campsite includes its forest and does not double count a moving character');
     $before = (new Query())->from('world_presence')->orderBy('user_id')->all($db);
     $presence->state($freshUser, $siteId);
     economyCheck($before === (new Query())->from('world_presence')->orderBy('user_id')->all($db), 'GET presence never changes location or lease');
     $db->createCommand()->update('world_presence', ['seen_at' => time() - WorldPresence::TTL], ['user_id' => 9001])->execute();
-    economyCheck(!isset($presence->counts([$siteId])[$siteId]) && $presence->current(9001)['node_id'] === $siteId, 'expired visitor is not counted but character location persists');
+    economyCheck($presence->counts([$siteId], $viewer)[$siteId] === 2 && $presence->current(9001)['node_id'] === $siteId, 'offline characters still count in the campsite subtree');
     $visit(9001, $siteId, 1);
     $movements = (new Query())->from('game_outbox')->where(['event_type' => ['world.character.arrived', 'world.character.departed']]);
     $events = (clone $movements)->andWhere(['operation_id' => $walk['operation_id']])->indexBy('event_type')->all($db);
@@ -64,6 +65,8 @@ try {
     }
     economyCheck((int)(clone $movements)->andWhere(['operation_id' => $walk['operation_id']])->count('*', $db) === 2, 'movement records each endpoint once');
     $db->createCommand()->update('world_node', ['visibility' => 'private'], ['id' => $forestId])->execute();
+    $public = $presence->counts([$siteId, $forestId], new WorldAccessPolicy(9002));
+    economyCheck(!isset($public[$forestId]) && ($public[$siteId] ?? 0) <= 1, 'a private child adds no characters to a public ancestor');
     economyReject(static fn() => $db->transaction(static fn() => $presence->visit(9002, $forestId, 0, false)), 'NODE_NOT_FOUND');
 } finally { \WorldInteractionFixture\Clock::$at = $priorClock ?? null; $tx->rollBack(); }
 
@@ -111,7 +114,7 @@ try {
     $arrived = $presence->current(9001);
     $presence->requireAt(9001,$village);
     economyCheck($arrived['position'] == $redirect['journey']['to'] && $arrived['node_id'] === $village && $arrived['journey'] === null
-        && !isset($presence->counts([$village])[$village]), 'offline arrival is exact, enables local actions and does not create an online visitor');
+        && $presence->counts([$village], $viewer)[$village] >= 1, 'offline arrival is exact, enables local actions and counts the character in the destination subtree');
 } finally {
     $module->walkingSpeedMmPerSecond = $priorSpeed;
     \WorldInteractionFixture\Clock::$at = $priorClock;

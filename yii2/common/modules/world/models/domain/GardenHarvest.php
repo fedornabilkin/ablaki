@@ -172,47 +172,61 @@ class GardenHarvest
     public function execute(int $user, int $garden, string $action, array $input, string $key, string $quote, array $revisions): array
     {
         $input = ['node_id' => $garden] + $this->input($input, $action); $bus = new CommandBus($this->db, $this->flags);
-        return $bus->execute($user, $key, 'world.harvest.' . $action, $input, $quote, $revisions, function ($payload, $terms, $operation) use ($user, $garden, $action, $bus) {
-            $p = $this->prepare($user, $garden, $action, $payload);
-            if (CanonicalJson::encode($p['terms']) !== CanonicalJson::encode($terms)) throw new GameError('HARVEST_CHANGED', 'Количество или цена изменились. Повторите действие.');
-            $store = new CraftStorage($this->db); $store->operationId = $operation; $inventory = new CanonicalInventory($store);
-            if ($terms['loss']) $inventory->consumeHarvest($p['owner'], $payload['inventory_id'], $terms['loss'], 'harvest.spoiled');
-            if ($p['lot']['spoiled_at'] === null && time() >= (int)$p['lot']['harvested_at'] + self::FRESH_SECONDS)
-                $this->db->createCommand()->update('world_harvest_lot', ['spoiled_at' => time()], ['inventory_id' => $payload['inventory_id'], 'spoiled_at' => null])->execute();
-            $changed = [(int)$p['storage']['id']];
-            if ($action === 'price') {
-                if (!$this->one('world_harvest_lot', ['inventory_id' => $payload['inventory_id']])) $this->db->createCommand()->insert('world_harvest_lot', ['inventory_id' => $payload['inventory_id'], 'harvested_at' => $p['lot']['harvested_at'], 'spoiled_at' => $p['lot']['spoiled_at'], 'operation_id' => $operation, 'price' => $payload['price']])->execute();
-                else $this->db->createCommand()->update('world_harvest_lot', ['price' => $payload['price']], ['inventory_id' => $payload['inventory_id']])->execute();
-                if ($p['lot']['price'] === null && $payload['price'] !== null && $terms['available'] > 0) {
-                    WorldActivity::record($this->db, $operation, $user, $garden, 'world.sale.listed',
-                        ['resource' => ['code' => $p['item']['code'], 'name' => $p['item']['name']], 'unit_price' => Money::parse($payload['price'])->decimal()]);
+        return $bus->execute($user, $key, 'world.harvest.' . $action, $input, $quote, $revisions, fn($payload, $terms, $operation) =>
+            $this->apply($user, $garden, $action, $payload, $operation, $terms));
+    }
+
+    public function withdraw(int $user, int $node, int $inventory, int $quantity, string $operation): void
+    {
+        $input = ['node_id' => $node] + $this->input(['inventory_id' => $inventory, 'quantity' => $quantity], 'withdraw');
+        $this->apply($user, $node, 'withdraw', $input, $operation);
+    }
+
+    private function apply(int $user, int $garden, string $action, array $payload, string $operation, ?array $terms = null): array
+    {
+        if (!$this->db->getTransaction()) throw new \LogicException('A transaction is required.');
+        $this->flags->requireFlag('world_write');
+        $bus = new CommandBus($this->db, $this->flags);
+        $p = $this->prepare($user, $garden, $action, $payload);
+        $terms ??= $p['terms'];
+        if (CanonicalJson::encode($p['terms']) !== CanonicalJson::encode($terms)) throw new GameError('HARVEST_CHANGED', 'Количество или цена изменились. Повторите действие.');
+        $store = new CraftStorage($this->db); $store->operationId = $operation; $inventory = new CanonicalInventory($store);
+        if ($terms['loss']) $inventory->consumeHarvest($p['owner'], $payload['inventory_id'], $terms['loss'], 'harvest.spoiled');
+        if ($p['lot']['spoiled_at'] === null && time() >= (int)$p['lot']['harvested_at'] + self::FRESH_SECONDS)
+            $this->db->createCommand()->update('world_harvest_lot', ['spoiled_at' => time()], ['inventory_id' => $payload['inventory_id'], 'spoiled_at' => null])->execute();
+        $changed = [(int)$p['storage']['id']];
+        if ($action === 'price') {
+            if (!$this->one('world_harvest_lot', ['inventory_id' => $payload['inventory_id']])) $this->db->createCommand()->insert('world_harvest_lot', ['inventory_id' => $payload['inventory_id'], 'harvested_at' => $p['lot']['harvested_at'], 'spoiled_at' => $p['lot']['spoiled_at'], 'operation_id' => $operation, 'price' => $payload['price']])->execute();
+            else $this->db->createCommand()->update('world_harvest_lot', ['price' => $payload['price']], ['inventory_id' => $payload['inventory_id']])->execute();
+            if ($p['lot']['price'] === null && $payload['price'] !== null && $terms['available'] > 0) {
+                WorldActivity::record($this->db, $operation, $user, $garden, 'world.sale.listed',
+                    ['resource' => ['code' => $p['item']['code'], 'name' => $p['item']['name']], 'unit_price' => Money::parse($payload['price'])->decimal()]);
+            }
+        }
+        else {
+            if (!$p['plan']['output_fits']) throw new GameError('BACKPACK_FULL', 'Освободите место в выбранном хранилище.');
+            if ($action === 'buy') {
+                $profile = EconomyRuntime::current($this->db);
+                if ($profile && $payload['quantity'] > $profile['profile']['limits']['sales_daily']['same_item_per_operation']) throw new GameError('SALE_QUANTITY_LIMIT', 'Превышен предел одинаковых предметов в одной продаже.', 422);
+                $seller = $this->one('world_node', ['id' => $garden]);
+                $npc = (new NpcInfrastructure($this->db))->managed($seller, ['store', 'warehouse']);
+                if (!$npc) EconomyQuota::consume($this->db, $p['owner'], 'sales_daily', 1, $operation, $terms['total']);
+                $funding = new NpcFunding($this->db);
+                if ($npc && $funding->ready()) {
+                    $policy = (new NpcInfrastructure($this->db))->policy((int)$seller['root_id']);
+                    (new MarketSettlement($this->db))->pay($user,(int)$policy['bot_user_id'],Money::parse($terms['total']),$operation,'source-'.$garden,'Покупка сырья NPC','world_npc_sale');
+                    $funding->record($policy,$user,$garden,Money::parse($terms['total']),$operation,NpcInfrastructure::role($seller) === 'warehouse' ? 'warehouse' : 'source');
+                } else {
+                    (new TreasuryLedger($this->db))->receivePersonalPayment($user, $garden, Money::parse($terms['total']), $operation, ($npc ? 'Покупка сырья: ' : 'Покупка урожая: ') . $terms['name']);
                 }
             }
-            else {
-                if (!$p['plan']['output_fits']) throw new GameError('BACKPACK_FULL', 'Освободите место в выбранном хранилище.');
-                if ($action === 'buy') {
-                    $profile = EconomyRuntime::current($this->db);
-                    if ($profile && $payload['quantity'] > $profile['profile']['limits']['sales_daily']['same_item_per_operation']) throw new GameError('SALE_QUANTITY_LIMIT', 'Превышен предел одинаковых предметов в одной продаже.', 422);
-                    $seller = $this->one('world_node', ['id' => $garden]);
-                    $npc = (new NpcInfrastructure($this->db))->managed($seller, ['store', 'warehouse']);
-                    if (!$npc) EconomyQuota::consume($this->db, $p['owner'], 'sales_daily', 1, $operation, $terms['total']);
-                    $funding = new NpcFunding($this->db);
-                    if ($npc && $funding->ready()) {
-                        $policy = (new NpcInfrastructure($this->db))->policy((int)$seller['root_id']);
-                        (new MarketSettlement($this->db))->pay($user,(int)$policy['bot_user_id'],Money::parse($terms['total']),$operation,'source-'.$garden,'Покупка сырья NPC','world_npc_sale');
-                        $funding->record($policy,$user,$garden,Money::parse($terms['total']),$operation,NpcInfrastructure::role($seller) === 'warehouse' ? 'warehouse' : 'source');
-                    } else {
-                        (new TreasuryLedger($this->db))->receivePersonalPayment($user, $garden, Money::parse($terms['total']), $operation, ($npc ? 'Покупка сырья: ' : 'Покупка урожая: ') . $terms['name']);
-                    }
-                }
-                $inventory->consumeHarvest($p['owner'], $payload['inventory_id'], $payload['quantity'], $action === 'buy' ? 'harvest.sold' : 'harvest.withdrawn');
-                $inventory->applyCraft($user, $p['plan'], $p['target'], [], $p['item'], 'harvest.' . $action);
-                $changed[] = (int)$p['target']['id'];
-            }
-            if ($this->db->createCommand()->update('world_node', ['revision' => new Expression('[[revision]]+1')], ['id' => $garden])->execute() !== 1) throw new \RuntimeException('Garden revision failed.');
-            $result = ['changed_node_ids' => array_values(array_unique([$garden, $terms['finance_node_id'] ?? $garden])), 'changed_storage_ids' => $changed];
-            $bus->emit($operation, $user, 'world.harvest.' . $action, $result); return $result;
-        });
+            $inventory->consumeHarvest($p['owner'], $payload['inventory_id'], $payload['quantity'], $action === 'buy' ? 'harvest.sold' : 'harvest.withdrawn');
+            $inventory->applyCraft($user, $p['plan'], $p['target'], [], $p['item'], 'harvest.' . $action);
+            $changed[] = (int)$p['target']['id'];
+        }
+        if ($this->db->createCommand()->update('world_node', ['revision' => new Expression('[[revision]]+1')], ['id' => $garden])->execute() !== 1) throw new \RuntimeException('Garden revision failed.');
+        $result = ['changed_node_ids' => array_values(array_unique([$garden, $terms['finance_node_id'] ?? $garden])), 'changed_storage_ids' => $changed];
+        $bus->emit($operation, $user, 'world.harvest.' . $action, $result); return $result;
     }
     public function recordHarvest(array $storage, array $plan, string $operation): void
     {

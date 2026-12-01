@@ -21,6 +21,7 @@ final class AbsencePeriods
         $this->db->createCommand()->insert('world_absence', [
             'world_id' => $member['world_id'], 'user_id' => $user, 'started_at' => $start, 'ended_at' => $now,
         ])->execute();
+        AbsenceSummary::enqueue($this->db, $user, (int)$this->db->getLastInsertID());
     }
 
     /** The old presence row retains the last accepted arrival even after its lease expires. */

@@ -210,11 +210,11 @@ class Build extends Record
     {
         if (!$this->hasPaidOpening()) return;
         $this->publishActivity($operation, $this->isRepair() ? 'world.repair.hiring' : 'world.build.hiring',
-            ['labor_budget' => Money::parse((string)$this->labor_budget)->decimal()]);
+            ['labor_budget' => Money::parse((string)$this->labor_budget)->decimal()], 'force');
     }
-    private function publishActivity(string $operation, string $type, array $facts = []): void
+    private function publishActivity(string $operation, string $type, array $facts = [], string $displayMode = 'ranked'): void
     {
-        domain\WorldActivity::record(self::getDb(), $operation, (int)$this->owner_user_id, (int)$this->node_id, $type, ['build_id' => (int)$this->id] + $facts);
+        domain\WorldActivity::record(self::getDb(), $operation, (int)$this->owner_user_id, (int)$this->node_id, $type, ['build_id' => (int)$this->id] + $facts, displayMode: $displayMode);
     }
     public static function listing(int $user, array $filter): \yii\data\ActiveDataProvider
     {

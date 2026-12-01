@@ -8,9 +8,11 @@ use Yii;
 
 class ActivityController extends CoreController
 {
+    public function authExceptAction(): array { return [...parent::authExceptAction(), 'chronicle']; }
+
     protected function verbs()
     {
-        return parent::verbs() + ['absence' => ['GET'], 'absence-read' => ['POST']];
+        return parent::verbs() + ['absence' => ['GET'], 'absence-read' => ['POST'], 'chronicle' => ['GET']];
     }
 
     public function actionAbsence(): array
@@ -36,13 +38,23 @@ class ActivityController extends CoreController
 
     public function actionIndex(): array
     {
-        Yii::$app->response->headers->set('Cache-Control', 'no-store');
         $scope = Yii::$app->request->get('scope', 'object');
+        if (!is_string($scope)) throw new GameError('INVALID_SCOPE', 'Некорректная область событий.', 422);
+        return $this->page((int)Yii::$app->user->id, $scope, $scope === 'personal' ? null : $this->id(Yii::$app->request->get('node_id')));
+    }
+
+    public function actionChronicle(): array
+    {
+        return $this->page(0, 'chronicle', null);
+    }
+
+    private function page(int $user, string $scope, ?int $node): array
+    {
+        Yii::$app->response->headers->set('Cache-Control', 'no-store');
         $cursor = Yii::$app->request->get('cursor');
         $after = Yii::$app->request->get('after');
-        if (!is_string($scope) || ($cursor !== null && !is_string($cursor))
+        if (($cursor !== null && !is_string($cursor))
             || ($after !== null && (!is_string($after) || !preg_match('/^[0-9]{1,15}$/D', $after)))) throw new GameError('INVALID_CURSOR', 'Некорректный запрос истории.', 422);
-        return (new WorldActivity(Yii::$app->db))->history((int)Yii::$app->user->id, $scope,
-            $scope === 'personal' ? null : $this->id(Yii::$app->request->get('node_id')), $cursor, $after === null ? null : (int)$after);
+        return (new WorldActivity(Yii::$app->db))->history($user, $scope, $node, $cursor, $after === null ? null : (int)$after);
     }
 }

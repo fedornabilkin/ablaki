@@ -95,20 +95,25 @@ class WorldCultivation
     }
     public function state(int $user, int $bed): array
     {
-        return (new FinanceReadSnapshot($this->db))->run(function () use ($user, $bed) {
-            $c = $this->context($user, $bed, true, true); $cycle = $c['cycle']; $result = null; $now = time();
-            if ($cycle) {
-                $rules = $this->one('world_crop_revision', ['id' => $cycle['crop_revision_id']]);
-                $environment = CultivationEnvironment::accepted($cycle); $rules = CultivationEnvironment::rules($rules, $environment);
-                $rules = $this->timedRules($rules, $cycle);
-                $cycle['event_loss_bps'] = CultivationEnvironment::damage($this->db, $cycle, $environment, $now)['loss_bps'];
-                $result = ['id' => (int)$cycle['id'], 'crop_revision_id' => (int)$cycle['crop_revision_id'], 'revision' => (int)$cycle['revision']];
-                $result = array_merge($result, CultivationClock::project($cycle, $rules, $now));
-                $result['name'] = $this->one('world_crop', ['id' => $rules['crop_id']])['name'];
-            }
-            $workAvailable = !$c['foreign'] || ($c['bed']['dug_at'] === null && !(new Query())->from('world_bed_active_cycle')->where(['bed_id' => $bed])->exists($this->db));
-            return ['bed_id' => $bed, 'owner' => !$c['foreign'], 'dug' => $c['bed']['dug_at'] !== null, 'cycle' => $result, 'writable' => $workAvailable && $this->flags->capabilities()['world_write'], 'server_time' => $now];
-        });
+        return (new FinanceReadSnapshot($this->db))->run(fn() => $this->inspect($user, $bed));
+    }
+
+    /** Inspect the same bed state under the worker's existing transaction. */
+    public function inspect(int $user, int $bed): array
+    {
+        if (!$this->db->getTransaction()) throw new \LogicException('A transaction is required.');
+        $c = $this->context($user, $bed, true, true); $cycle = $c['cycle']; $result = null; $now = time();
+        if ($cycle) {
+            $rules = $this->one('world_crop_revision', ['id' => $cycle['crop_revision_id']]);
+            $environment = CultivationEnvironment::accepted($cycle); $rules = CultivationEnvironment::rules($rules, $environment);
+            $rules = $this->timedRules($rules, $cycle);
+            $cycle['event_loss_bps'] = CultivationEnvironment::damage($this->db, $cycle, $environment, $now)['loss_bps'];
+            $result = ['id' => (int)$cycle['id'], 'crop_revision_id' => (int)$cycle['crop_revision_id'], 'revision' => (int)$cycle['revision']];
+            $result = array_merge($result, CultivationClock::project($cycle, $rules, $now));
+            $result['name'] = $this->one('world_crop', ['id' => $rules['crop_id']])['name'];
+        }
+        $workAvailable = !$c['foreign'] || ($c['bed']['dug_at'] === null && !(new Query())->from('world_bed_active_cycle')->where(['bed_id' => $bed])->exists($this->db));
+        return ['bed_id' => $bed, 'owner' => !$c['foreign'], 'dug' => $c['bed']['dug_at'] !== null, 'cycle' => $result, 'writable' => $workAvailable && $this->flags->capabilities()['world_write'], 'server_time' => $now];
     }
     private function prepare(int $user, string $action, array $input): array
     {
@@ -196,70 +201,85 @@ class WorldCultivation
     {
         if (!in_array($action, ['publish', 'withdraw', 'dig', 'sow', 'water', 'harvest', 'cancel'], true)) throw new GameError('INVALID_ACTION', 'Неизвестное действие.', 422);
         $bus = new CommandBus($this->db, $this->flags);
-        return $bus->execute($user, $key, 'world.crop.' . $action, $input, $quote, $revisions, function ($payload, $terms, $operation) use ($user, $action, $bus) {
-            $p = $this->prepare($user, $action, $payload);
-            if (CanonicalJson::encode($p['terms']) !== CanonicalJson::encode($terms)) throw new GameError('CROP_CHANGED', 'Условия выращивания изменились. Повторите расчёт.');
-            $now = time();
-            if (isset($terms['price_cr'])) EconomyPayments::charge($this->db, $user, $terms['payer_node_id'], \common\modules\world\modules\economy\value\Money::parse($terms['price_cr']), (bool)($payload['top_up'] ?? false), $operation, 'Огород: ' . $action);
-            if ($action === 'dig') {
-                if (!$terms['tool']['available']) throw new GameError('SHOVEL_REQUIRED', 'Для вскапывания нужна исправная лопата в рюкзаке.');
-                (new \common\modules\world\modules\craft\models\domain\EquipmentExposure($this->db))->use($terms['tool']['instance_id'], 1, 1, false);
-                if ($p['foreign']) {
-                    $accounts = (new \common\modules\world\modules\economy\models\domain\EconomyHierarchy($this->db))->accounts((int)$p['bed']['garden_node_id']);
-                    (new \common\modules\world\modules\economy\models\domain\BudgetDisbursement($this->db))->wage((int)$accounts['budget']['id'], $user,
-                        \common\modules\world\modules\economy\value\Money::parse($terms['worker_reward_cr']), $operation, 'dig-' . $payload['bed_id'], 'Вскапывание грядки #' . $payload['bed_id']);
-                }
-                $this->db->createCommand()->update('world_bed', ['dug_at' => $now], ['node_id' => $payload['bed_id']])->execute();
-                $this->db->createCommand()->update('world_node', ['revision' => new Expression('[[revision]]+1')], ['id' => $payload['bed_id']])->execute();
-                EconomyRuntime::fact($this->db, $user, 'bed_dug', 1, $operation);
-                $result = ['changed_node_ids' => [$payload['bed_id']], 'changed_storage_ids' => []];
-                $bus->emit($operation, $user, 'world.crop.dig', $result + ['activity' => WorldActivity::context($this->db, $payload['bed_id'])]);
-                return $result;
+        return $bus->execute($user, $key, 'world.crop.' . $action, $input, $quote, $revisions, fn($payload, $terms, $operation) =>
+            $this->apply($user, $action, $payload, $operation, $terms));
+    }
+
+    public function tend(int $user, string $action, array $input, string $operation): void
+    {
+        if (!in_array($action, ['dig', 'sow', 'water', 'harvest', 'cancel'], true)) throw new \InvalidArgumentException('Unsupported farming action.');
+        $this->apply($user, $action, $input, $operation);
+    }
+
+    private function apply(int $user, string $action, array $payload, string $operation, ?array $terms = null): array
+    {
+        if (!$this->db->getTransaction()) throw new \LogicException('A transaction is required.');
+        $this->flags->requireFlag('world_write');
+        $bus = new CommandBus($this->db, $this->flags);
+        $p = $this->prepare($user, $action, $payload);
+        $diary = $terms === null ? ['diary_user' => $user] : [];
+        $terms ??= $p['terms'];
+        if (CanonicalJson::encode($p['terms']) !== CanonicalJson::encode($terms)) throw new GameError('CROP_CHANGED', 'Условия выращивания изменились. Повторите расчёт.');
+        $now = time();
+        if (isset($terms['price_cr'])) EconomyPayments::charge($this->db, $user, $terms['payer_node_id'], \common\modules\world\modules\economy\value\Money::parse($terms['price_cr']), (bool)($payload['top_up'] ?? false), $operation, 'Огород: ' . $action);
+        if ($action === 'dig') {
+            if (!$terms['tool']['available']) throw new GameError('SHOVEL_REQUIRED', 'Для вскапывания нужна исправная лопата в рюкзаке.');
+            (new \common\modules\world\modules\craft\models\domain\EquipmentExposure($this->db))->use($terms['tool']['instance_id'], 1, 1, false);
+            if ($p['foreign']) {
+                $accounts = (new \common\modules\world\modules\economy\models\domain\EconomyHierarchy($this->db))->accounts((int)$p['bed']['garden_node_id']);
+                (new \common\modules\world\modules\economy\models\domain\BudgetDisbursement($this->db))->wage((int)$accounts['budget']['id'], $user,
+                    \common\modules\world\modules\economy\value\Money::parse($terms['worker_reward_cr']), $operation, 'dig-' . $payload['bed_id'], 'Вскапывание грядки #' . $payload['bed_id']);
             }
-            if ($action === 'withdraw') {
-                $this->db->createCommand()->update('world_crop_revision', ['status' => 'withdrawn'], ['id' => $terms['revision_id'], 'status' => 'published'])->execute();
-                $this->db->createCommand()->update('world_registry', ['content_revision' => new Expression('[[content_revision]]+1')], ['id' => 1])->execute();
-                $result = ['crop_id' => $terms['crop_id'], 'changed_node_ids' => []];
-                $bus->emit($operation, $user, 'world.crop.withdrawn', $result); return $result;
-            }
-            if ($action === 'publish') {
-                $crop = $this->one('world_crop', ['code' => $terms['code']]);
-                if (!$crop) { $this->db->createCommand()->insert('world_crop', ['code' => $terms['code'], 'name' => $terms['name']])->execute(); $crop = ['id' => (int)$this->db->getLastInsertID()]; }
-                else $this->db->createCommand()->update('world_crop', ['name' => $terms['name']], ['id' => $crop['id']])->execute();
-                $this->db->createCommand()->update('world_crop_revision', ['status' => 'superseded'], ['crop_id' => $crop['id'], 'status' => 'published'])->execute();
-                $values = array_intersect_key($terms, array_flip(['version', 'seed_item_id', 'yield_item_id', 'water_item_id', 'seed_quantity', 'yield_quantity', 'grow_seconds', 'water_quantity', 'water_interval_seconds', 'water_window_seconds', 'harvest_window_seconds']));
-                $this->db->createCommand()->insert('world_crop_revision', $values + ['crop_id' => $crop['id'], 'status' => 'published', 'author_user_id' => $user, 'published_at' => $now, 'config_json' => CanonicalJson::encode(['reason' => $terms['reason'], 'operation_id' => $operation])])->execute();
-                $result = ['crop_id' => (int)$crop['id'], 'crop_revision_id' => (int)$this->db->getLastInsertID(), 'changed_node_ids' => []];
-                $this->db->createCommand()->update('world_registry', ['content_revision' => new Expression('[[content_revision]]+1')], ['id' => 1])->execute();
-            } else {
-                if ($action !== 'cancel') { $p['store']->operationId = $operation; (new CanonicalInventory($p['store']))->applyCraft($user, $p['plan'], $p['target'], $p['items'], $p['output'], 'cultivation.' . $action); }
-                if ($action === 'harvest') (new GardenHarvest($this->db, $this->flags))->recordHarvest($p['target'], $p['plan'], $operation);
-                if ($action === 'sow' || $action === 'harvest') EconomyRuntime::fact($this->db, $user, $action === 'sow' ? 'carrot_sown' : 'carrot_harvested', 1, $operation);
-                if ($action === 'sow') {
-                    $this->db->createCommand()->insert('world_crop_cycle', ['bed_id' => $payload['bed_id'], 'owner_user_id' => $user, 'crop_revision_id' => $p['rules']['id'], 'operation_id' => $operation, 'status' => 'growing', 'planted_at' => $now, 'ready_at' => $now + (int)$p['rules']['grow_seconds'], 'water_due_at' => $p['rules']['water_item_id'] === null ? null : $now, 'terms_json' => CanonicalJson::encode($terms)])->execute();
-                    $cycleId = (int)$this->db->getLastInsertID();
-                    $this->db->createCommand()->update('world_bed', ['dug_at' => null], ['node_id' => $payload['bed_id']])->execute();
-                    $this->db->createCommand()->insert('world_bed_active_cycle', ['bed_id' => $payload['bed_id'], 'cycle_id' => $cycleId])->execute();
-                } else {
-                    $cycleId = (int)$p['cycle']['id'];
-                    if ($action === 'water') {
-                        $values = ['water_missed' => (int)$terms['water_missed'], 'water_due_at' => CultivationSchedule::nextWatering($p['cycle'], $p['rules'])];
-                    }
-                    else {
-                        $values = ['status' => $action === 'harvest' ? 'harvested' : 'cancelled', 'closed_at' => $now];
-                        if ($this->db->createCommand()->delete('world_bed_active_cycle', ['bed_id' => $payload['bed_id'], 'cycle_id' => $cycleId])->execute() !== 1) throw new \RuntimeException('Crop guard changed.');
-                        if ($action === 'harvest') $this->db->createCommand()->insert('world_harvest_result', ['cycle_id' => $cycleId, 'item_id' => $p['output']['id'], 'storage_id' => $p['target']['id'], 'operation_id' => $operation, 'quantity' => $terms['output']['quantity'], 'created_at' => $now])->execute();
-                    }
-                    if ($this->db->createCommand()->update('world_crop_cycle', $values + ['revision' => new Expression('[[revision]]+1')], ['id' => $cycleId, 'closed_at' => null, 'revision' => $p['cycle']['revision']])->execute() !== 1) throw new \RuntimeException('Crop cycle changed.');
-                }
-                $this->db->createCommand()->insert('world_crop_action', ['cycle_id' => $cycleId, 'operation_id' => $operation, 'kind' => $action, 'quantity' => $action === 'harvest' ? $terms['output']['quantity'] : 0, 'created_at' => $now])->execute();
-                if ($this->db->createCommand()->update('world_node', ['revision' => new Expression('[[revision]]+1')], ['id' => $payload['bed_id']])->execute() !== 1) throw new \RuntimeException('Bed revision update failed.');
-                $result = ['cycle_id' => $cycleId, 'changed_node_ids' => [$payload['bed_id'], (int)$p['bed']['garden_node_id']], 'changed_storage_ids' => $action === 'cancel' ? [] : [(int)$p['target']['id']]];
-            }
-            $event = $result;
-            if ($action === 'sow' || $action === 'harvest') $event['activity'] = WorldActivity::context($this->db, $payload['bed_id']);
-            $bus->emit($operation, $user, $action === 'harvest' ? 'world.crop.harvested' : 'world.crop.' . $action, $event);
+            $this->db->createCommand()->update('world_bed', ['dug_at' => $now], ['node_id' => $payload['bed_id']])->execute();
+            $this->db->createCommand()->update('world_node', ['revision' => new Expression('[[revision]]+1')], ['id' => $payload['bed_id']])->execute();
+            EconomyRuntime::fact($this->db, $user, 'bed_dug', 1, $operation);
+            $result = ['changed_node_ids' => [$payload['bed_id']], 'changed_storage_ids' => []];
+            $bus->emit($operation, $user, 'world.crop.dig', $result + ['activity' => WorldActivity::context($this->db, $payload['bed_id']) + $diary]);
             return $result;
-        });
+        }
+        if ($action === 'withdraw') {
+            $this->db->createCommand()->update('world_crop_revision', ['status' => 'withdrawn'], ['id' => $terms['revision_id'], 'status' => 'published'])->execute();
+            $this->db->createCommand()->update('world_registry', ['content_revision' => new Expression('[[content_revision]]+1')], ['id' => 1])->execute();
+            $result = ['crop_id' => $terms['crop_id'], 'changed_node_ids' => []];
+            $bus->emit($operation, $user, 'world.crop.withdrawn', $result); return $result;
+        }
+        if ($action === 'publish') {
+            $crop = $this->one('world_crop', ['code' => $terms['code']]);
+            if (!$crop) { $this->db->createCommand()->insert('world_crop', ['code' => $terms['code'], 'name' => $terms['name']])->execute(); $crop = ['id' => (int)$this->db->getLastInsertID()]; }
+            else $this->db->createCommand()->update('world_crop', ['name' => $terms['name']], ['id' => $crop['id']])->execute();
+            $this->db->createCommand()->update('world_crop_revision', ['status' => 'superseded'], ['crop_id' => $crop['id'], 'status' => 'published'])->execute();
+            $values = array_intersect_key($terms, array_flip(['version', 'seed_item_id', 'yield_item_id', 'water_item_id', 'seed_quantity', 'yield_quantity', 'grow_seconds', 'water_quantity', 'water_interval_seconds', 'water_window_seconds', 'harvest_window_seconds']));
+            $this->db->createCommand()->insert('world_crop_revision', $values + ['crop_id' => $crop['id'], 'status' => 'published', 'author_user_id' => $user, 'published_at' => $now, 'config_json' => CanonicalJson::encode(['reason' => $terms['reason'], 'operation_id' => $operation])])->execute();
+            $result = ['crop_id' => (int)$crop['id'], 'crop_revision_id' => (int)$this->db->getLastInsertID(), 'changed_node_ids' => []];
+            $this->db->createCommand()->update('world_registry', ['content_revision' => new Expression('[[content_revision]]+1')], ['id' => 1])->execute();
+        } else {
+            if ($action !== 'cancel') { $p['store']->operationId = $operation; (new CanonicalInventory($p['store']))->applyCraft($user, $p['plan'], $p['target'], $p['items'], $p['output'], 'cultivation.' . $action); }
+            if ($action === 'harvest') (new GardenHarvest($this->db, $this->flags))->recordHarvest($p['target'], $p['plan'], $operation);
+            if ($action === 'sow' || $action === 'harvest') EconomyRuntime::fact($this->db, $user, $action === 'sow' ? 'carrot_sown' : 'carrot_harvested', 1, $operation);
+            if ($action === 'sow') {
+                $this->db->createCommand()->insert('world_crop_cycle', ['bed_id' => $payload['bed_id'], 'owner_user_id' => $user, 'crop_revision_id' => $p['rules']['id'], 'operation_id' => $operation, 'status' => 'growing', 'planted_at' => $now, 'ready_at' => $now + (int)$p['rules']['grow_seconds'], 'water_due_at' => $p['rules']['water_item_id'] === null ? null : $now, 'terms_json' => CanonicalJson::encode($terms)])->execute();
+                $cycleId = (int)$this->db->getLastInsertID();
+                $this->db->createCommand()->update('world_bed', ['dug_at' => null], ['node_id' => $payload['bed_id']])->execute();
+                $this->db->createCommand()->insert('world_bed_active_cycle', ['bed_id' => $payload['bed_id'], 'cycle_id' => $cycleId])->execute();
+            } else {
+                $cycleId = (int)$p['cycle']['id'];
+                if ($action === 'water') {
+                    $values = ['water_missed' => (int)$terms['water_missed'], 'water_due_at' => CultivationSchedule::nextWatering($p['cycle'], $p['rules'])];
+                }
+                else {
+                    $values = ['status' => $action === 'harvest' ? 'harvested' : 'cancelled', 'closed_at' => $now];
+                    if ($this->db->createCommand()->delete('world_bed_active_cycle', ['bed_id' => $payload['bed_id'], 'cycle_id' => $cycleId])->execute() !== 1) throw new \RuntimeException('Crop guard changed.');
+                    if ($action === 'harvest') $this->db->createCommand()->insert('world_harvest_result', ['cycle_id' => $cycleId, 'item_id' => $p['output']['id'], 'storage_id' => $p['target']['id'], 'operation_id' => $operation, 'quantity' => $terms['output']['quantity'], 'created_at' => $now])->execute();
+                }
+                if ($this->db->createCommand()->update('world_crop_cycle', $values + ['revision' => new Expression('[[revision]]+1')], ['id' => $cycleId, 'closed_at' => null, 'revision' => $p['cycle']['revision']])->execute() !== 1) throw new \RuntimeException('Crop cycle changed.');
+            }
+            $this->db->createCommand()->insert('world_crop_action', ['cycle_id' => $cycleId, 'operation_id' => $operation, 'kind' => $action, 'quantity' => $action === 'harvest' ? $terms['output']['quantity'] : 0, 'created_at' => $now])->execute();
+            if ($this->db->createCommand()->update('world_node', ['revision' => new Expression('[[revision]]+1')], ['id' => $payload['bed_id']])->execute() !== 1) throw new \RuntimeException('Bed revision update failed.');
+            $result = ['cycle_id' => $cycleId, 'changed_node_ids' => [$payload['bed_id'], (int)$p['bed']['garden_node_id']], 'changed_storage_ids' => $action === 'cancel' ? [] : [(int)$p['target']['id']]];
+        }
+        $event = $result;
+        if ($action === 'sow' || $action === 'harvest') $event['activity'] = WorldActivity::context($this->db, $payload['bed_id']) + $diary;
+        $bus->emit($operation, $user, $action === 'harvest' ? 'world.crop.harvested' : 'world.crop.' . $action, $event);
+        return $result;
     }
 }

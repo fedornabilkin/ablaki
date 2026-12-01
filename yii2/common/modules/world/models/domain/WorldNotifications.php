@@ -19,6 +19,8 @@ class WorldNotifications
         'npc.training.finished' => 'npc',
         'world.quest.claimed' => 'quest',
         'world.profession.level-up' => 'progression',
+        'world.absence.summary' => 'absence',
+        'world.automation.stuck' => 'autonomy',
     ];
     private $db;
     private $flags;
@@ -28,6 +30,11 @@ class WorldNotifications
         if (!$this->db->getTransaction()) throw new \LogicException('Notification delivery requires the inbox transaction.');
         $this->flags->requireFlag('world_read');
         if ($event['user_id'] === null || !isset(self::EVENTS[$event['event_type']])) return;
+        if (($payload['activity']['display_mode'] ?? null) === 'mute') {
+            $context = $payload['activity'];
+            if ((int)($context['owner_user_id'] ?? 0) !== (int)$event['user_id']
+                || ($context['audience_user_id'] !== null && (int)$context['audience_user_id'] !== (int)$event['user_id'])) return;
+        }
         // Previously unconsumed repair events predate inbox delivery.
         if ($event['event_type'] === 'world.building.repaired' && !isset($payload['activity']['node_id'])) return;
         $type = self::EVENTS[$event['event_type']];
@@ -39,7 +46,15 @@ class WorldNotifications
         if ((new Query())->from('game_notification')->where($identity)->exists($this->db)) return;
         // A notification survives ownership changes; avoid persisting a private node link.
         // Legacy NOT NULL columns. Wording is resolved from the linked event on read.
-        $this->db->createCommand()->insert('game_notification', $identity + ['title' => '', 'body' => '', 'created_at' => time()])->execute();
+        $private = in_array($type, ['absence', 'autonomy'], true);
+        $this->db->createCommand()->insert('game_notification', $identity + [
+            'title' => $private ? ($type === 'absence' ? 'Пока вас не было' : 'Персонажу нужна помощь') : '',
+            'body' => $private ? $payload['body'] : '', 'created_at' => time(),
+        ])->execute();
+        if ($private) {
+            (new WorldActivity($this->db))->inboxChanged($user);
+            return;
+        }
         $id = (int)$this->db->getLastInsertID();
         (new WorldActivity($this->db))->append((string)$event['id'], 'personal', [
             'version' => 1, 'type' => 'notification.created', 'server_time' => time(), 'notification_id' => $id,

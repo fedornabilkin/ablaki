@@ -53,7 +53,7 @@ final class FiniteSupplies
             if (isset($fixed[$code])) { $quantity = $fixed[$code]; $reduced = false; }
             if ((!$left && !$minimum) || $quantity < 1) continue;
             $remaining = max($remaining, $left); $future = true;
-            $display[] = ['item_id' => $id, 'code' => $code, 'name' => trim($item['name']), 'quantity' => $quantity, 'production_reduction_bps' => $reduced ? 5000 : 0, 'remaining' => $left, 'limit' => $cap, 'minimum_only' => $left === 0];
+            $display[] = ['item_id' => $id, 'code' => $code, 'icon' => $item['icon'] ?? 'cube', 'name' => trim($item['name']), 'quantity' => $quantity, 'production_reduction_bps' => $reduced ? 5000 : 0, 'remaining' => $left, 'limit' => $cap, 'minimum_only' => $left === 0];
             if (isset($today[$id])) continue;
             $items[] = ['item_id' => (int)$item['id'], 'code' => $code, 'name' => trim($item['name']),
                 'quantity' => $quantity, 'production_reduction_bps' => $reduced ? 5000 : 0, 'base_quantity' => (int)$base, 'grant_limit' => $cap, 'initial_multiplier' => $initial, 'ordinal' => ($used[$id] ?? 0) + 1, 'remaining_after' => max(0, $left - 1), 'previous_quantity' => isset($accepted[$id]) ? (int)$accepted[$id]['quantity'] : null];

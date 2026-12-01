@@ -277,7 +277,8 @@ try {
     routeCheck($status === 200 && $gifts['items'][0]['username'] === 'Donor', 'public donor list resolves exact nested path');
     routeCheck(dispatch('OPTIONS', 'v1/forum-comment/1/gift')[0] === 200, 'gift preflight does not require credentials');
     routeCheck(dispatch('POST', 'v1/users/heartbeat')[0] === 401, 'heartbeat requires authentication');
-    routeCheck(dispatch('POST', 'v1/users/heartbeat', true)[1]['count'] === 1, 'heartbeat activity is visible in online count');
+    routeCheck(dispatch('POST', 'v1/users/heartbeat', true)[1]['count'] === 0, 'HTTP activity alone does not count as a socket');
+    \common\services\user\PresenceService::publishSockets([1]);
     routeCheck((int)$db->createCommand('SELECT COUNT(*) FROM history_balance')->queryScalar() === 2, 'full dispatch retry produced one exact gift history pair');
 
     $db->createCommand("INSERT INTO forum_theme (id,user_id,title,created_at,last_post,view) VALUES (2,1,'Own topic',2,2,0)")->execute();
@@ -294,17 +295,16 @@ try {
     $now = time();
     $presence = new \common\services\user\PresenceService();
     $presence->touch(2, $now - 300);
-    routeCheck(in_array(2, \common\services\user\PresenceService::onlineIds($now), true), 'activity at five-minute boundary is included');
-    routeCheck(!in_array(2, \common\services\user\PresenceService::onlineIds($now + 1), true), 'activity older than five minutes is excluded');
+    routeCheck(\common\services\user\PresenceService::onlineIds() === [1], 'a recent HTTP request does not put a disconnected user online');
     $presence->touch(1, $now - 400);
-    routeCheck(in_array(1, \common\services\user\PresenceService::onlineIds($now), true), 'older requests cannot regress cached presence');
+    routeCheck(\common\services\user\PresenceService::onlineIds() === [1], 'an idle open socket still counts');
     routeCheck(array_column(dispatch('GET', 'v1/users/online', false, ['q' => 'Donor', 'envelope' => '1'])[1]['items'], 'id') === [1],
         'legacy online list applies server search');
     list($dayStart, $dayEnd) = \common\services\user\PresenceService::dayBounds($now);
     $noon = $dayStart + 43200;
     $presence->touch(999, $noon - 600);
     routeCheck(in_array(999, \common\services\user\PresenceService::todayIds($noon), true)
-        && !in_array(999, \common\services\user\PresenceService::onlineIds($noon), true), 'daily visitors outlive the online window');
+        && !in_array(999, \common\services\user\PresenceService::onlineIds(), true), 'daily visitors outlive the online window');
     routeCheck(!in_array(999, \common\services\user\PresenceService::todayIds($dayEnd), true), 'daily visitors reset at Moscow midnight');
     $homeTransaction = $db->beginTransaction();
     try {

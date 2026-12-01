@@ -1,8 +1,8 @@
 <?php
 namespace common\modules\world\models\domain;
 
-use common\modules\world\models\{Node,WorldTime};
-use common\modules\world\support\{GameError,JobQueue,Locks};
+use common\modules\world\models\{Node,Supplies,WorldTime};
+use common\modules\world\support\{CommandBus,GameError,JobQueue,Locks};
 use common\services\user\UserActivity;
 use yii\db\{Connection,Expression,Query};
 use yii\web\HttpException;
@@ -12,6 +12,8 @@ final class CharacterAutomation
 {
     private const PERIOD = 30;
     public const JOB = 'world.automation.tick';
+    private const FOOD_ACTIONS = ['dig','sow','water','harvest','cancel','cook','make_seeds','fetch_harvest'];
+    private const WITHOUT_TASK = ['idle','rest','lunch','waiting_food','food_recovery','crop_growing','waiting_materials','missing_tool','blocked','no_elixir'];
     // An event type acquires a scope, predicate and priority when its handler is implemented.
     public const EVENT_RULES = ['fire'=>null,'flood'=>null,'conversation'=>null,'caravan'=>null,'festival'=>null];
 
@@ -33,22 +35,25 @@ final class CharacterAutomation
         $db->transaction(function () use ($db,$rules) {
             (new Locks($db))->row('world_registry',['id'=>1]);
             $world = EconomyRuntime::world($db);
-            $stock = AutomationElixir::stock()->select('i.user_id');
-            $rows = $this->members($world)->select('m.user_id')->leftJoin(['s'=>'world_automation'],'s.world_id=m.world_id AND s.user_id=m.user_id')
-                ->andWhere(['or',['m.user_id'=>$stock],['>','s.until_at',0],['not',['s.job_node'=>null]]])
-                ->andWhere(['or',['s.due_at'=>null],['<=','s.due_at',time()]])
+            $rows = $this->members($world)->select(['m.user_id','s.due_at','s.tick_at'])->leftJoin(['s'=>'world_automation'],'s.world_id=m.world_id AND s.user_id=m.user_id')
+                ->andWhere(['or',['s.due_at'=>null],['<=','s.due_at',time()],
+                    ['and',['s.phase'=>'no_elixir'],['m.user_id'=>AutomationElixir::stock()->select('i.user_id')]]])
                 ->andWhere(['or',['u.latest_activity'=>null],['<=','u.latest_activity',UserActivity::date(time()-$rules['absence_seconds'])],
                     ['and',['>','s.until_at',0],['<>','s.phase','manual']]])
-                ->orderBy(new Expression('COALESCE(s.due_at, 0), m.id'))->limit(100)->column($db);
+                ->orderBy(new Expression('COALESCE(s.due_at, 0), m.id'))->limit(100)->all($db);
             $queue = new JobQueue($db);
-            foreach ($rows as $user) $queue->enqueue(self::JOB,$world.':'.$user.':'.intdiv(time(),self::PERIOD),['world'=>$world,'user'=>(int)$user],(int)$user);
+            foreach ($rows as $row) {
+                $user = (int)$row['user_id'];
+                $key = implode(':',[$world,$user,'due',$row['tick_at'] ?? intdiv(time(),self::PERIOD),(int)$row['due_at']]);
+                $queue->enqueue(self::JOB,$key,['world'=>$world,'user'=>$user],$user);
+            }
         });
     }
 
-    public static function operation(Connection $db,int $user,?int $node=null): string
+    public static function operation(Connection $db,int $user,?int $node=null,string $type='world.automation.step'): string
     {
         $id = bin2hex(random_bytes(16));
-        $db->createCommand()->insert('game_operation',['id'=>$id,'user_id'=>$user,'type'=>'world.automation.step','created_at'=>time()]
+        $db->createCommand()->insert('game_operation',['id'=>$id,'user_id'=>$user,'type'=>$type,'created_at'=>time()]
             + EconomyRuntime::operationContext($db,['node_id'=>$node]))->execute();
         return $id;
     }
@@ -66,9 +71,10 @@ final class CharacterAutomation
         $key = ['world_id'=>EconomyRuntime::world($db),'user_id'=>$user];
         $state = (new Query())->from('world_automation')->where($key)->one($db);
         $entries = (new Query())->select(['kind','node_id','created_at','facts_json'])->from('world_automation_log')->where($key)->orderBy(['id'=>SORT_DESC])->limit(30)->all($db);
+        $names = (new WorldAccessPolicy($user))->nodeNames($db,[...array_column($entries,'node_id'),$state['job_node'] ?? null]);
         return ['enabled'=>true,'doses'=>AutomationElixir::count($db,$user),'dose_seconds'=>$rules['dose_seconds'],'until_at'=>(int)($state['until_at'] ?? 0),
-            'phase'=>$state['phase'] ?? 'idle','job_node'=>isset($state['job_node'])?(int)$state['job_node']:null,'diary'=>array_map(static fn($e)=>[
-                'kind'=>$e['kind'],'facts'=>isset($e['facts_json']) ? json_decode($e['facts_json'],true) : null,'created_at'=>(int)$e['created_at'],'node_id'=>$e['node_id']===null?null:(int)$e['node_id']],$entries),'server_time'=>time()];
+            'phase'=>$state['phase'] ?? 'idle','job_node'=>isset($state['job_node'])?(int)$state['job_node']:null,'job_name'=>$names[$state['job_node'] ?? null] ?? null,'diary'=>array_map(static fn($e)=>[
+                'kind'=>$e['kind'],'facts'=>isset($e['facts_json']) ? json_decode($e['facts_json'],true) : null,'created_at'=>(int)$e['created_at'],'node_id'=>$e['node_id']===null?null:(int)$e['node_id'],'node_name'=>$names[$e['node_id']] ?? null],$entries),'server_time'=>time()];
     }
 
     private function schedule(array $rules,int $world,int $now): array
@@ -97,6 +103,36 @@ final class CharacterAutomation
         $current = $presence->current($user);
         if ($current['node_id'] === $node || ($current['journey']['target_node_id'] ?? null) === $node) return $current;
         return $presence->visit($user,$node,$current['revision'],false,true)['current'];
+    }
+
+    private function dailySupplies(int $user,int $site): ?array
+    {
+        if (!$site || !NodeAvailability::activePath($this->db,$site)) return null;
+        try {
+            return $this->db->transaction(function () use ($user,$site) {
+                $current = (new WorldPresence($this->db))->current($user);
+                if (!empty($current['journey'])) return null;
+                $supply = Supplies::state($site,$user);
+                if (!($supply['gather_can_claim'] ?? $supply['gather_available'])) return null;
+                if ($current['node_id'] !== $site) {
+                    $current = $this->move($user,$site);
+                    if (!empty($current['journey'])) return ['supply_travel',['arrives_at'=>$current['journey']['arrives_at']]];
+                }
+                $op = self::operation($this->db,$user,$site);
+                $claim = Supplies::gather($site,$user,$op);
+                $facts = ['quantity'=>array_sum(array_column($claim['gathered_items'],'quantity'))];
+                foreach ($claim['gathered_items'] as $item) {
+                    if (!isset($item['code'])) continue;
+                    $facts['items'][$item['code']] = $item['quantity'];
+                    $facts['item_names'][$item['code']] = $item['name'];
+                }
+                return ['gather',$facts];
+            });
+        } catch (GameError $error) {
+            if (!in_array($error->reason,['SUPPLIES_ALREADY_CLAIMED','SUPPLIES_EXHAUSTED','BACKPACK_FULL','SUPPLIES_UNAVAILABLE',
+                'NODE_UNAVAILABLE','NODE_NOT_FOUND','OWNER_REQUIRED','NOT_A_SOURCE'],true)) throw $error;
+            return null;
+        }
     }
 
     /** Validate the same work rules before walking, but commit local effects only on arrival. */
@@ -129,11 +165,10 @@ final class CharacterAutomation
         }
     }
 
-    private function needs(int $user,array $member,array $state,string $schedule,string $op): ?array
+    private function needs(int $user,array $member,array $food,string $schedule,string $op): ?array
     {
         $db = $this->db;
-        if ($schedule === 'rest') return ['rest',$this->home($member)];
-        $food = WorldFood::state($db,$user);
+        if ($schedule === 'rest') return ['rest',null];
         $hungry = WorldFood::hungry($db,$user) || $food['hp'] < 60;
         $hasLunched = $food['last_food_at'] && (WorldFood::mealWindow($food['last_food_at'],$db)['current']['starts_at'] ?? 0) === (WorldFood::mealWindow(time(),$db)['current']['starts_at'] ?? -1);
         if ($hungry || ($schedule === 'lunch' && !$hasLunched)) {
@@ -143,9 +178,43 @@ final class CharacterAutomation
                     return ['eating',null];
                 } catch (GameError|HttpException $ignored) { /* Another available, unreserved portion may be edible. */ }
             }
+            $task = (new AutomationFood($db,$user,$op))->plan((int)$member['starter_site_id'],$food);
+            if ($task) return $task;
             if ($hungry) return ['waiting_food',null];
         }
+        if ($schedule === 'shift' && (new Query())->from('world_crop_cycle')->where(['owner_user_id'=>$user,'closed_at'=>null])->exists($db))
+            return (new AutomationFood($db,$user,$op))->plan((int)$member['starter_site_id'],$food,true);
         return $schedule === 'lunch' ? ['lunch',null] : null;
+    }
+
+    private function assistance(int $world,array $member,?string $reason,?int $node,?string $op): void
+    {
+        $db = $this->db;
+        $user = (int)$member['user_id'];
+        $last = (new Query())->from('world_automation_log')->where(['world_id'=>$world,'user_id'=>$user,'kind'=>['needs_help','resumed']])
+            ->orderBy(['id'=>SORT_DESC])->one($db);
+        $previous = $last && $last['kind'] === 'needs_help' ? json_decode($last['facts_json'],true)['reason'] : null;
+        $previousReasons = $previous ? explode('+',$previous) : [];
+        if (!$reason && in_array('no_lodging',$previousReasons,true) && !$this->home($member)) $reason = 'no_lodging';
+        if ($reason === $previous) return;
+        if (!$reason) {
+            self::log($db,$world,$user,'resumed',$node);
+            return;
+        }
+        $messages = [
+            'no_elixir'=>'Закончились эликсиры самостоятельности. Пополните запас в рюкзаке.',
+            'waiting_food'=>'Персонаж голоден. Положите порцию в рюкзак или проверьте грядку, лопату, семена, воду, бюджет огорода и костёр.',
+            'missing_tool'=>'Для доступной работы нужен исправный инструмент. Проверьте снаряжение.',
+            'waiting_materials'=>'Для ремонта не хватает материалов. Пополните запас на объекте.',
+            'blocked'=>'Персонаж исчерпал доступные варианты работы. Проверьте рабочее место и запасы.',
+            'no_lodging'=>'Назначьте доступное место ночлега, чтобы персонаж мог вернуться туда на отдых.',
+        ];
+        $new = array_diff(explode('+',$reason),$previousReasons);
+        self::log($db,$world,$user,'needs_help',$node,null,['reason'=>$reason]);
+        if (!$new) return;
+        $body = implode(' ',array_map(static fn($part)=>$messages[$part],explode('+',$reason)));
+        $op ??= self::operation($db,$user,$node);
+        (new CommandBus($db,new WorldFlags($db,\Yii::$app->getModule('world'))))->emit($op,$user,'world.automation.stuck',['body'=>$body]);
     }
 
     private function home(array $member): ?int
@@ -153,6 +222,17 @@ final class CharacterAutomation
         $lodging = (new LodgingAssignments($this->db))->current((int)$member['actor']);
         $id = $lodging['node_id'] ?? null;
         return $id && NodeAvailability::activePath($this->db,$id) && Node::visibleTo((int)$member['user_id'])->andWhere(['id'=>$id])->exists() ? $id : null;
+    }
+
+    private function waitForCrop(int $user,int $home,int $bed,int $due): bool
+    {
+        $presence = new WorldPresence($this->db);
+        if (!$presence->timed()) return false;
+        $current = $presence->current($user);
+        if ($current['node_id'] !== $bed) return false;
+        $target = (new WorldWalk($this->db))->anchor($home);
+        $route = WorldWalk::route($current['position'],$target,$home,$bed===$home);
+        return time()+2*$route['duration_seconds'] >= $due;
     }
 
     public function perform(array $payload,array $job): void
@@ -171,7 +251,7 @@ final class CharacterAutomation
             $db->createCommand()->insert('world_automation',$key)->execute();
             $state = (new Query())->from('world_automation')->where($key)->one($db);
         }
-        if ($state['due_at'] > $now) return;
+        if ($state['due_at'] > $now && ($state['phase'] !== 'no_elixir' || !AutomationElixir::count($db,$user))) return;
         $seen = max((int)$member['joined_at'],UserActivity::timestamp($member['latest_activity']) ?? 0);
         $until = (int)$state['until_at']; $carry = 0; $next = $now + self::PERIOD;
         $node = null; $step = null; $facts = [];
@@ -194,6 +274,7 @@ final class CharacterAutomation
             // Settle the prior shift and its return home first. The next tick sees the new dose.
             if ($until > 0 && $until <= $now && (int)($resident['elixir_supplied_at'] ?? 0) > $until) $stock = 0;
             $op = null;
+            $foodTask = null;
             $units = 0;
             if ($until && $state['step_id'] && $seen < (int)$state['tick_at']) {
                 [, $lastBoundary] = $this->schedule($rules,$world,(int)$state['tick_at']);
@@ -211,42 +292,67 @@ final class CharacterAutomation
                 self::log($db,$world,$user,'dose',null,$until);
                 $until += $rules['dose_seconds']; $stock--;
             }
-            if ($until <= $now && !$stock) {
+            [$schedule,$boundary] = $this->schedule($rules,$world,$now);
+            $supply = $schedule === 'shift' && $member['username'] !== 'bot' ? $this->dailySupplies($user,(int)$member['starter_site_id']) : null;
+            if ($supply) {
+                [$phase,$facts] = $supply;
+                $node = (int)$member['starter_site_id'];
+                if ($until <= $now) $until = 0;
+                $next = min($next,$boundary,$facts['arrives_at'] ?? PHP_INT_MAX,$until ?: PHP_INT_MAX);
+            } elseif ($until <= $now && !$stock) {
                 $phase = 'no_elixir';
-                if ($until) {
-                    $node = $this->home($member);
-                    if ($node) {
-                        $home = $this->move($user, $node);
-                        if (isset($home['journey']['arrives_at'])) $facts = ['home_eta' => (int)$home['journey']['arrives_at']];
-                        elseif ($home['node_id'] === $node) $facts = ['reason' => 'at_lodging'];
-                    }
-                } elseif ($state['phase'] === $phase) $node = $state['target_id'] === null ? null : (int)$state['target_id'];
                 $until = 0;
-                $next = $now+($state['job_node'] ? 300 : self::PERIOD);
+                $next = $now+300;
             } else {
-                [$schedule,$boundary] = $this->schedule($rules,$world,$now);
                 $next = min($next,$boundary);
                 $op ??= self::operation($db,$user);
-                $need = $this->needs($user,$member,$state,$schedule,$op);
-                if ($need) [$phase,$node] = $need;
+                $food = $schedule === 'rest' ? [] : WorldFood::state($db,$user);
+                $foodTask = $this->needs($user,$member,$food,$schedule,$op);
+                if ($foodTask) {
+                    [$phase,$node] = $foodTask;
+                    if (isset($foodTask[2])) $next = min($next,$foodTask[2]);
+                }
                 else {
                     [$phase,$node,$step] = $this->chooseWork($user,(int)$member['starter_site_id'],$state,$op);
+                    if (in_array($phase,self::WITHOUT_TASK,true) && !$food['can_eat']) {
+                        $foodTask = (new AutomationFood($db,$user,$op))->plan((int)$member['starter_site_id'],$food);
+                        if ($foodTask) {
+                            [$phase,$node] = $foodTask;
+                            if (isset($foodTask[2])) $next = min($next,$foodTask[2]);
+                        }
+                    }
                     if ($step && (int)$state['step_id'] === $step && $phase === $state['phase'])
                         $carry = $units % $rules['labor_divisor'];
                 }
-                if (!$until && in_array($phase,['travel','eating','tool_repaired','furnishing','chest','repair','build','source'],true)) {
+                if (!$until && (in_array($phase,self::FOOD_ACTIONS,true) || in_array($phase,['food_travel','travel','eating','tool_repaired','furnishing','chest','repair','build','source'],true))) {
                     AutomationElixir::move($db,$user,-1,$op); $until=$now+$rules['dose_seconds'];
                     self::log($db,$world,$user,'dose',null);
                 }
-                if ($until && $node && $phase === 'rest' && !empty($this->move($user,$node)['journey'])) $phase = 'travel';
-                if ($phase === 'travel') {
+                if (in_array($phase,['travel','food_travel'],true)) {
                     $arrival = (new WorldPresence($db))->current($user)['journey']['arrives_at'] ?? null;
                     if ($arrival) $next = min($next,$arrival);
                 }
                 if ($until) $next=min($next,$until);
             }
+            if (in_array($phase,self::WITHOUT_TASK,true)) {
+                $reasons = in_array($phase,['waiting_food','waiting_materials','missing_tool','blocked','no_elixir'],true) ? [$phase] : [];
+                $lodging = $this->home($member);
+                if ($phase === 'crop_growing' && $lodging && $this->waitForCrop($user,$lodging,$node,$foodTask[2])) {
+                    $facts['ready_at'] = $foodTask[2];
+                } elseif ($lodging) {
+                    $node = $lodging;
+                    $home = $this->move($user,$node);
+                    if (isset($home['journey']['arrives_at'])) {
+                        $facts['home_eta'] = (int)$home['journey']['arrives_at'];
+                        $next = min($next,$facts['home_eta']);
+                        if ($phase === 'rest') $phase = 'travel';
+                    } else $facts['reason'] = 'at_lodging';
+                } else $reasons[] = 'no_lodging';
+                if ($reasons) $this->assistance($world,$member,implode('+',$reasons),$node,$op);
+                elseif ($phase === 'idle') $this->assistance($world,$member,null,$node,$op);
+            } elseif (!in_array($phase,['travel','food_travel','supply_travel'],true)) $this->assistance($world,$member,null,$node,$op);
         }
-        if (in_array($phase,['eating','tool_repaired','chest','furnishing'],true) || $state['phase'] !== $phase || (int)$state['target_id'] !== (int)$node) self::log($db,$world,$user,$phase,$node,null,$facts);
+        if (in_array($phase,self::FOOD_ACTIONS,true) || in_array($phase,['gather','eating','tool_repaired','chest','furnishing'],true) || $state['phase'] !== $phase || (int)$state['target_id'] !== (int)$node) self::log($db,$world,$user,$phase,$node,null,$facts);
         $db->createCommand()->update('world_automation',['phase'=>$phase,'target_id'=>$node,'until_at'=>$until,'carry'=>$carry,'step_id'=>$step,'tick_at'=>$now,'due_at'=>max($now+1,$next)],$key)->execute();
     }
 }
