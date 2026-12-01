@@ -58,6 +58,9 @@ final class WorldEmergencyEdit
             foreach($foreign as $local=>$remote) { if($after[$local]===null){$complete=false;break;} $where[$remote]=$after[$local]; }
             if($complete && !(new Query())->from($table)->where($where)->exists($this->db)) throw new GameError('RELATED_RECORD_MISSING','Связанная запись не найдена: '.$table,422);
         }
+        if ($entity === 'world_find_policy' && (min($after['find_percent'], $after['loss_percent']) < 0
+            || max($after['find_percent'], $after['loss_percent']) > 100 || $after['long_walk_seconds'] < 1))
+            throw new GameError('INVALID_FIND_RULE', 'Вероятность должна быть от 0 до 100%, длительность — от одной секунды.', 422);
         if($entity==='world_npc_funding') {
             if($after['interval_seconds']<3600 || $after['interval_seconds']>604800 || $after['share_bps']<0 || $after['share_bps']>10000 || $after['carry']<0 || $after['carry']>=10000) throw new GameError('INVALID_FUNDING_RULE','Интервал — не меньше часа; доля — от 0 до 100%.',422);
             foreach(['daily_limit_cr','target_cr','eligible_cr','funded_cr','sales_cr','day_spent_cr'] as $field) if(Money::parse((string)$after[$field])->isNegative()) throw new GameError('NEGATIVE_AMOUNT','Суммы NPC не могут быть отрицательными.',422);

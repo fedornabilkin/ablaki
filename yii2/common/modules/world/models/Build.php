@@ -186,6 +186,7 @@ class Build extends Record
                 throw new \RuntimeException('Cancelled build parent update failed.');
         }
         if ($cancel) return;
+        if (!$this->isRepair()) (new domain\WorldFinds(self::getDb()))->construction($this);
         if ($this->isRepair()) {
             $this->publishActivity($operation, 'world.building.repaired');
         } else {

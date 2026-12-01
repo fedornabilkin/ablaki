@@ -24,6 +24,8 @@ class WorldWorkerController extends \yii\console\Controller
             $consumers['world.notifications.v1'] = function (array $payload, array $event) use ($notifications) { $notifications->consume($payload, $event); };
         }
         if ($flags->capabilities()['world_write'] && $flags->capabilities()['storage_v2']) {
+            $finds = new \common\modules\world\models\domain\WorldFinds(Yii::$app->db);
+            $handlers[$finds::JOB] = [$finds, 'perform'];
             \common\modules\world\models\Mining::discover();
             $automation = new \common\modules\world\models\domain\CharacterAutomation(Yii::$app->db);
             $automation->discover();

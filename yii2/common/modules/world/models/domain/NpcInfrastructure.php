@@ -51,6 +51,7 @@ final class NpcInfrastructure
     public function ready(?array $policy = null): bool
     {
         $policy = $policy ?? $this->policy(); if (!$policy || !$policy['site_node_id']) return false;
+        if ($this->db->getTableSchema('world_find_policy') && !Node::find()->where(['code' => 'npc-public-dump', 'parent_id' => $policy['city_node_id'], 'plot_kind' => 'dump', 'status' => 'active'])->exists()) return false;
         $nodes = array_column($this->nodes($policy), null, 'code');
         $codes = ['mine', 'forge', 'workshop', 'water', 'meadow', 'sand', 'clay', 'stone', 'forest', 'trap-1', 'trap-2', 'warehouse'];
         if (!isset($nodes['npc-bot-north-site'], $nodes['npc-bot-drilling']) || !NpcCanteen::place($this->db)) return false;
@@ -100,6 +101,9 @@ final class NpcInfrastructure
             $city->refresh();
             $site = $this->object('starter-site', $city, (int)$bot['id'], 'Стоянка бота', 'npc-bot-north-site', 'camp', $author, $operation);
             $this->db->createCommand()->update('world_npc_policy', ['site_node_id' => $site->id], ['id' => $policy['id']])->execute();
+            if ($this->db->getTableSchema('world_find_policy')) {
+                $this->dump($city, (int)$bot['id'], $author, $operation);
+            }
             $specs = [
                 ['mine', 'Шахта бота', 'mine', 'source'], ['forge', 'Кузница бота', 'forge', 'workshop'],
                 ['workshop-building', 'Мастерская бота', 'workshop', 'workshop'], ['water-source', 'Источник воды', 'water', 'source'],
@@ -143,6 +147,38 @@ final class NpcInfrastructure
             \Yii::warning(['node_id' => $site->id, 'reason' => $error->reason], 'world.npc.canteen');
         }
     }
+    /** Existing worlds gain the public dump on the next NPC maintenance pass. */
+    public function addMissingDump(array $policy, string $operation): void
+    {
+        if (!$this->db->getTableSchema('world_find_policy') || (int)$policy['world_id'] !== EconomyRuntime::world($this->db)
+            || Node::find()->where(['code' => 'npc-public-dump'])->exists()) return;
+        $city = Node::findOne(['id' => $policy['city_node_id'], 'status' => 'active', 'owner_user_id' => $policy['bot_user_id']]);
+        if (!$city) return;
+        try {
+            $this->db->transaction(function () use ($city, $policy, $operation) {
+                $bot = (int)$policy['bot_user_id'];
+                $this->dump($city, $bot, $bot, $operation);
+                $this->db->createCommand()->update('world_registry', ['content_revision' => new Expression('[[content_revision]]+1')], ['id' => 1])->execute();
+            });
+        } catch (GameError $error) {
+            if ($error->reason !== 'NPC_MAP_FULL') throw $error;
+            \Yii::warning(['node_id' => $city->id, 'reason' => $error->reason], 'world.npc.dump');
+        }
+    }
+
+    private function dump(Node $city, int $bot, int $author, string $operation): void
+    {
+        $where = ['code' => 'public-dump'];
+        if (!(new Query())->from('world_template')->where($where)->exists($this->db))
+            $this->db->createCommand()->insert('world_template', $where + ['name' => 'Общественная свалка', 'kind' => 'PLOT', 'hierarchy_level' => 4,
+                'build_seconds' => 1, 'materials_json' => '{}', 'defaults_json' => '{"plot_kind":"dump","allow_building":0}',
+                'enabled' => 1, 'player_buildable' => 0])->execute();
+        $id = fn($code) => (new Query())->select('id')->from('world_template')->where(['code' => $code])->scalar($this->db);
+        $pair = ['template_id' => $id('public-dump'), 'parent_template_id' => $id('city')];
+        if (!(new Query())->from('world_template_parent')->where($pair)->exists($this->db)) $this->db->createCommand()->insert('world_template_parent', $pair)->execute();
+        $this->object('public-dump', $city, $bot, 'Общественная свалка', 'npc-public-dump', 'dump', $author, $operation);
+    }
+
     private function canteen(Node $site, int $author, string $operation): Node
     {
         $existing = NpcCanteen::place($this->db);

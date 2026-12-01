@@ -12467,6 +12467,103 @@
       "_type": "request"
     },
     {
+      "_id": "req_world_ground",
+      "parentId": "fld_ea15edb61c8ffcbe49e62c342cd39e5c",
+      "modified": 1793398681253,
+      "created": 1793398681253,
+      "url": "{{ _.baseUrl }}/v1/world/nodes/{{ _.world_node_id }}/ground",
+      "name": "Предметы на земле",
+      "description": "Требует прибытия к объекту. На свалке ответ также содержит доступные стопки рюкзака.",
+      "method": "GET",
+      "body": {},
+      "parameters": [],
+      "headers": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.bearer }}",
+        "disabled": false
+      },
+      "metaSortKey": 215,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
+    },
+    {
+      "_id": "req_world_ground_drop",
+      "parentId": "fld_ea15edb61c8ffcbe49e62c342cd39e5c",
+      "modified": 1793398681253,
+      "created": 1793398681253,
+      "url": "{{ _.baseUrl }}/v1/world/nodes/{{ _.world_node_id }}/ground-drop",
+      "name": "Оставить на свалке",
+      "description": "Передайте id и revision выбранной стопки из backpack. Повторите тот же ключ при потере ответа.",
+      "method": "POST",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"inventory_id\": 1,\n  \"revision\": 1,\n  \"quantity\": 1,\n  \"request_key\": \"ground-drop-example-000001\"\n}"
+      },
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.bearer }}",
+        "disabled": false
+      },
+      "metaSortKey": 215,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
+    },
+    {
+      "_id": "req_world_ground_pick",
+      "parentId": "fld_ea15edb61c8ffcbe49e62c342cd39e5c",
+      "modified": 1793398681253,
+      "created": 1793398681253,
+      "url": "{{ _.baseUrl }}/v1/world/nodes/{{ _.world_node_id }}/ground-pick",
+      "name": "Подобрать с земли",
+      "description": "Передайте id и revision из items в текущем объекте. На свалке успешный подбор создаёт событие хроники.",
+      "method": "POST",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"inventory_id\": 1,\n  \"revision\": 1,\n  \"quantity\": 1,\n  \"request_key\": \"ground-pick-example-000001\"\n}"
+      },
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.bearer }}",
+        "disabled": false
+      },
+      "metaSortKey": 215,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
+    },
+    {
       "_id": "req_world_presence_read",
       "parentId": "fld_ea15edb61c8ffcbe49e62c342cd39e5c",
       "modified": 1793398681253,

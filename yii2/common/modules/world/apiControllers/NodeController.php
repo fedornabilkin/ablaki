@@ -9,6 +9,34 @@ use Yii;
 
 class NodeController extends LegacyController
 {
+    public function actionGround($id): array
+    {
+        $this->flags()->requireFlag('world_read');
+        $after = Yii::$app->request->get('after');
+        return (new \common\modules\world\models\domain\WorldGround(Yii::$app->db))->state(
+            (int)Yii::$app->user->id, $this->id($id), $after === null ? 0 : $this->id($after));
+    }
+
+    public function actionGroundDrop($id): array { return $this->groundCommand($id, true); }
+    public function actionGroundPick($id): array { return $this->groundCommand($id, false); }
+
+    private function groundCommand($id, bool $drop): array
+    {
+        if (!Yii::$app->request->isPost) throw new \yii\web\MethodNotAllowedHttpException('Используйте POST.');
+        $this->flags()->requireFlag('storage_v2');
+        $node = $this->id($id);
+        $user = (int)Yii::$app->user->id;
+        $input = Yii::$app->request->bodyParams;
+        $key = Yii::$app->request->headers->get('Idempotency-Key', $input['request_key'] ?? null);
+        if (!is_array($input) || !is_string($key)) throw new GameError('INVALID_COMMAND', 'Требуется ключ команды.', 422);
+        foreach (['inventory_id', 'revision', 'quantity'] as $field)
+            if (!is_int($input[$field] ?? null) || $input[$field] < 1) throw new GameError('INVALID_COMMAND', 'Выберите предмет и количество.', 422);
+        $payload = ['node_id' => $node] + array_intersect_key($input, array_flip(['inventory_id', 'revision', 'quantity']));
+        return \common\modules\world\models\Command::run($user, $key, $drop ? 'world.ground.drop' : 'world.ground.pick', $payload,
+            fn($operation) => (new \common\modules\world\models\domain\WorldGround(Yii::$app->db, $operation))->interact(
+                $user, $node, $input['inventory_id'], $input['revision'], $input['quantity'], $drop));
+    }
+
     public function actionPresence($id): array
     {
         $this->flags()->requireFlag('world_read');

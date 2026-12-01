@@ -14,7 +14,7 @@ class WorldActivity
 {
     public const TYPES = ['world.source.completed', 'world.mining.completed', 'world.construction.started', 'world.construction.finished',
         'world.repair.started', 'world.building.repaired', 'world.crop.dig', 'world.crop.sow', 'world.crop.harvested',
-        'world.build.hiring', 'world.repair.hiring', 'world.mine.stock-arrived', 'world.sale.listed', 'world.canteen.serving'];
+        'world.build.hiring', 'world.repair.hiring', 'world.mine.stock-arrived', 'world.sale.listed', 'world.canteen.serving', 'world.dump.scavenged'];
     public function __construct(private readonly Connection $db) {}
 
     public static function context(Connection $db, int $id): array
@@ -48,11 +48,11 @@ class WorldActivity
         $context = $payload['activity'] ?? null;
         if (!is_array($context) || empty($context['node_id']) || !array_key_exists('audience_user_id', $context)) return;
         $type = $event['event_type'];
-        $materials = in_array($type, ['world.source.completed', 'world.mining.completed'], true) ? ($payload['items'] ?? []) : [];
+        $materials = in_array($type, ['world.source.completed', 'world.mining.completed', 'world.dump.scavenged'], true) ? ($payload['items'] ?? []) : [];
         $data = ['version' => 1, 'type' => $type, 'server_time' => (int)$event['created_at'],
             'node_id' => (int)$context['node_id'], 'world_id' => (int)$context['world_id'],
             'node_name' => (string)$context['node_name'],
-            'actor' => $type === 'world.source.completed' && isset($payload['actor']) ? array_intersect_key($payload['actor'], ['id' => true, 'name' => true]) : null,
+            'actor' => in_array($type, ['world.source.completed', 'world.dump.scavenged'], true) && isset($payload['actor']) ? array_intersect_key($payload['actor'], ['id' => true, 'name' => true]) : null,
             'items' => array_map(static fn(array $item) => array_intersect_key($item, ['code' => true, 'name' => true, 'quantity' => true]), $materials)];
         if (in_array($type, ['world.build.hiring', 'world.repair.hiring'], true)) $data['labor_budget'] = $payload['labor_budget'];
         if (in_array($type, ['world.mine.stock-arrived', 'world.sale.listed', 'world.canteen.serving'], true)) {

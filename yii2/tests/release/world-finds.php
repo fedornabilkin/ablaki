@@ -1,0 +1,155 @@
+<?php
+/** The two real database lanes provide published stock, NPCs and command/worker locks. */
+require __DIR__ . '/world-character-automation.php';
+
+use common\modules\world\models\{Build, Command, Node};
+use common\modules\world\models\domain\{WorldFinds, WorldGround, WorldPresence, WorldWalk};
+use common\modules\world\modules\craft\models\domain\{CanonicalInventory, CraftStorage};
+use common\modules\world\support\JobQueue;
+use yii\db\Query;
+
+$tx = $db->beginTransaction();
+try {
+    $q = static fn($table) => (new Query())->from($table);
+    $node = static fn($code) => (int)Node::requireOne(['code' => $code])->id;
+    $dump = $node('npc-public-dump');
+    $city = $node('north-city');
+    $camp = $node('npc-bot-north-site');
+    $forest = $node('npc-bot-forest');
+    $other = 9205;
+    $db->createCommand()->insert('user', ['id' => $other, 'username' => 'SecondTraveler'])->execute();
+    $db->createCommand()->insert('persone', ['id' => $other, 'user_id' => $other, 'credit' => '0.0000', 'balance' => '0.0000'])->execute();
+    $app->authManager->assign($app->authManager->getPermission('world-closed-test'), $other);
+    $finds = new WorldFinds($db);
+    $presence = new WorldPresence($db);
+    $store = new CraftStorage($db);
+    $inventory = new CanonicalInventory($store);
+    $ground = new WorldGround($db);
+    $jobs = $q('game_job')->where(['type' => WorldFinds::JOB]);
+    $db->createCommand()->delete('game_job', ['type' => WorldFinds::JOB])->execute();
+    $rules = $q('world_find_policy')->one($db);
+    economyCheck((int)$rules['find_percent'] === 5 && (int)$rules['loss_percent'] === 1 && (int)$rules['long_walk_seconds'] === 1800, 'default discovery and loss policy');
+    $editor = new \common\modules\world\models\admin\WorldEmergencyEdit($db);
+    $valid = $editor->prepare(9001, 'world_find_policy', ['id' => 1], ['find_percent' => 7], 'Проверка настройки');
+    economyCheck((int)$valid['changes']['find_percent'] === 7, 'admin can preview a new find probability');
+    economyReject(static fn() => $editor->prepare(9001, 'world_find_policy', ['id' => 1], ['find_percent' => 101], 'Проверка настройки'), 'INVALID_FIND_RULE');
+    $policy = static fn($find, $loss) => $db->createCommand()->update('world_find_policy',
+        ['find_percent' => $find, 'loss_percent' => $loss, 'long_walk_seconds' => 1], ['id' => 1])->execute();
+    $arrive = static function ($user, $id) use ($db) {
+        $at = (new WorldWalk($db))->anchor($id);
+        $values = ['node_id' => $id, 'seen_at' => time(), 'revision' => 100, 'walk_world_id' => $at['world_id'],
+            'walk_from_x_mm' => $at['x_mm'], 'walk_from_y_mm' => $at['y_mm'], 'walk_to_x_mm' => $at['x_mm'], 'walk_to_y_mm' => $at['y_mm'],
+            'walk_started_at' => time()-2, 'walk_arrives_at' => time()-1, 'walk_speed_mm_s' => 1400];
+        $db->createCommand()->upsert('world_presence', ['user_id' => $user] + $values, $values)->execute();
+    };
+    $policy(100, 0);
+    $arrive($freshUser, $camp);
+    $op = bin2hex(random_bytes(16));
+    $walk = static fn() => Command::run($freshUser, $op, 'world.presence.visit', ['node_id' => $forest],
+        static fn() => $presence->visit($freshUser, $forest, 100, false));
+    $ticket = $walk();
+    economyCheck($ticket === $walk(), 'duplicate travel command reuses the same journey');
+    $lookup = static fn($rev) => (clone $jobs)->andWhere(['business_key' => 'walk:' . $freshUser . ':' . $rev])->one($db);
+    $job = $lookup(101);
+    $fact = json_decode($job['payload_json'], true);
+    economyCheck(in_array($fact['code'], ['classic-water','classic-herb','classic-log'], true) && $job['available_at'] === $ticket['current']['journey']['arrives_at'], 'camp roll waits for arrival and uses only camp resources');
+    $presence->visit($freshUser, $forest, 101, true);
+    economyCheck($lookup(101) === $job, 'heartbeat never rerolls the result');
+    $presence->visit($freshUser, $dump, 101, false);
+    economyCheck($lookup(101)['status'] === 'done' && !$lookup(102), 'changing destination in transit cancels the undelivered find');
+    $arrive($freshUser, $city);
+    $db->createCommand()->update('world_presence', ['revision' => 200], ['user_id' => $freshUser])->execute();
+    $presence->visit($freshUser, $dump, 200, false);
+    $job = $lookup(201);
+    economyCheck(in_array(json_decode($job['payload_json'], true)['code'], ['classic-plank','classic-rope','classic-bottle'], true), 'city trip uses the crafting pool');
+    $db->createCommand()->update('game_job', ['available_at' => time()-1], ['id' => $job['id']])->execute();
+    $queue = new JobQueue($db);
+    $claim = $queue->claim([WorldFinds::JOB]);
+    economyCheck($queue->perform($claim, [$finds, 'perform']) && !$queue->perform($claim, [$finds, 'perform']), 'one arrival settles only once');
+    $arrive($freshUser, $city);
+    $db->createCommand()->update('world_presence', ['revision' => 210], ['user_id' => $freshUser])->execute();
+    $presence->visit($freshUser, $node('south-city'), 210, false);
+    economyCheck(!$lookup(211), 'even 100% chance produces no new items between cities');
+    $policy(0, 0);
+    $arrive($freshUser, $dump);
+    $presence->visit($freshUser, $city, 100, false);
+    economyCheck($lookup(101)['status'] === 'done', 'zero chance creates no new reward');
+
+    $arrive($freshUser, $dump);
+    $arrive($other, $city);
+    $axe = $q('craft_item')->where(['code' => 'classic-pickaxe'])->one($db);
+    $inventory->change($freshUser, $axe, 1);
+    $pack = $ground->pack($freshUser);
+    $tool = $q('craft_inventory')->where(['item_id' => $axe['id'], 'storage_id' => $pack['id']])->andWhere(['>', 'item_quantity', 0])->one($db);
+    $unit = $q('craft_equipment_instance')->where(['inventory_id' => $tool['id'], 'status' => 'active'])->orderBy('id')->one($db);
+    $db->createCommand()->update('craft_equipment_instance', ['durability' => 37], ['id' => $unit['id']])->execute();
+    $act = static fn($user, $key, $id, $rev, $drop, $node) => Command::run($user, $key, $drop ? 'world.ground.drop' : 'world.ground.pick',
+        ['node_id' => $node, 'inventory_id' => $id, 'revision' => $rev, 'quantity' => 1],
+        static fn($op) => (new WorldGround($db, $op))->interact($user, $node, $id, $rev, 1, $drop));
+    $drop = bin2hex(random_bytes(16));
+    economyCheck($act($freshUser,$drop,$tool['id'],$tool['revision'],true,$dump) === $act($freshUser,$drop,$tool['id'],$tool['revision'],true,$dump), 'discard is an idempotent transfer');
+    $pile = $ground->state($freshUser, $dump)['items'][0];
+    $anchor = (new WorldWalk($db))->anchor($dump);
+    economyCheck((int)$pile['x_mm'] === $anchor['x_mm'] && (int)$pile['y_mm'] === $anchor['y_mm'], 'ground item stores world coordinates');
+    economyReject(static fn() => $act($other,bin2hex(random_bytes(16)),$pile['id'],$pile['revision'],false,$dump), 'TRAVEL_REQUIRED');
+    economyReject(static fn() => $act($other,bin2hex(random_bytes(16)),$pile['id'],$pile['revision'],true,$city), 'DUMP_REQUIRED');
+    $arrive($other, $dump);
+    $pick = bin2hex(random_bytes(16));
+    economyCheck($act($other,$pick,$pile['id'],$pile['revision'],false,$dump) === $act($other,$pick,$pile['id'],$pile['revision'],false,$dump), 'another player can pick once');
+    $moved = $q('craft_equipment_instance')->where(['id' => $unit['id']])->one($db);
+    economyCheck((int)$moved['durability'] === 37 && (int)$q('craft_inventory')->where(['id' => $moved['inventory_id']])->select('user_id')->scalar($db) === $other, 'tool keeps its identity and wear across owners');
+    economyCheck(!$ground->state($other,$dump)['items'] && (int)$q('game_outbox')->where(['event_type' => 'world.dump.scavenged'])->count('*',$db) === 1, 'successful scavenging produces one local chronicle fact');
+    economyReject(static fn() => $act($freshUser,bin2hex(random_bytes(16)),$pile['id'],$pile['revision'],false,$dump), 'GROUND_CHANGED');
+
+    $chestTest = $db->beginTransaction();
+    try {
+        $chest = $q('craft_item')->where(['code' => 'classic-chest'])->one($db);
+        $inventory->change($freshUser, $chest, 1);
+        $slot = $q('craft_inventory')->where(['storage_id' => $pack['id'], 'item_id' => $chest['id']])->andWhere(['>', 'item_quantity', 0])->orderBy(['id' => SORT_DESC])->one($db);
+        $inside = $inventory->innerChest($freshUser, (int)$slot['id']);
+        $log = $q('craft_item')->where(['code' => 'classic-log'])->one($db);
+        $inventory->change($freshUser, $log, 1);
+        $logs = $q('craft_inventory')->where(['storage_id' => $pack['id'], 'item_id' => $log['id']])->andWhere(['>', 'item_quantity', 0])->one($db);
+        $put = $inventory->transfer($freshUser, (int)$logs['id'], (int)$inside['id'], 1, 1);
+        economyCheck(!in_array((int)$slot['id'], array_column($ground->state($freshUser, $dump)['backpack'], 'id'), true), 'a chest containing goods cannot be discarded');
+        $inventory->transfer($freshUser, $put['inventory_id'], (int)$pack['id'], (int)$logs['slot'], 1);
+        $available = array_column($ground->state($freshUser, $dump)['backpack'], null, 'id');
+        $act($freshUser,bin2hex(random_bytes(16)),$slot['id'],$available[$slot['id']]['revision'],true,$dump);
+        $emptyChest = $ground->state($other,$dump)['items'][0];
+        $act($other,bin2hex(random_bytes(16)),$emptyChest['id'],$emptyChest['revision'],false,$dump);
+        economyCheck((int)$inventory->innerChest($other, (int)$slot['id'])['id'] === (int)$inside['id'], 'an empty chest transfers its original internal storage');
+    } finally { $chestTest->rollBack(); }
+    $policy(0, 100);
+    $log = $q('craft_item')->where(['code'=>'classic-log'])->one($db);
+    $pack = $ground->pack($other);
+    $taken = array_column($inventory->rows((int)$pack['id']), null, 'slot');
+    for ($slot=1; $slot <= $pack['capacity']; $slot++) if (!isset($taken[$slot])) {
+        $db->createCommand()->insert('craft_inventory', ['user_id'=>$other, 'storage_id'=>$pack['id'], 'slot'=>$slot, 'item_id'=>$log['id'], 'item_quantity'=>1])->execute();
+    }
+    $fullBag = $db->beginTransaction();
+    try {
+        $db->createCommand()->update('craft_inventory', ['item_quantity' => $log['stack_size']], ['storage_id' => $pack['id'], 'item_id' => $log['id']])->execute();
+        $finds->perform(['node_id' => $camp, 'position' => (new WorldWalk($db))->anchor($camp), 'code' => 'classic-log', 'loss' => null], ['owner_user_id' => $other]);
+        economyCheck($q('world_ground_item')->where(['node_id' => $camp])->exists($db) &&
+            $q('world_activity')->where(['user_id' => $other, 'event_type' => 'world.item.left', 'scope' => 'personal'])->exists($db),
+            'a find that cannot fit remains on the ground and is recorded privately');
+    } finally { $fullBag->rollBack(); }
+    $presence->visit($other, $node('south-city'),100,false);
+    $job = (clone $jobs)->andWhere(['owner_user_id'=>$other, 'status'=>'pending'])->one($db);
+    $data = json_decode($job['payload_json'],true);
+    economyCheck($data['loss'] && !$data['code'], 'long trip with a full backpack selects a real stack for loss');
+    $finds->perform($data,$job);
+    $dropped = $q('world_ground_item')->where(['node_id'=>$data['node_id']])->one($db);
+    economyCheck($dropped && (int)$dropped['world_id'] === $data['position']['world_id'], 'long-walk loss lands at the destination');
+    $arrive($freshUser,$data['node_id']);
+    $pile = $ground->state($freshUser,$data['node_id'])['items'][0];
+    $act($freshUser,bin2hex(random_bytes(16)),$pile['id'],$pile['revision'],false,$data['node_id']);
+    economyCheck(!$ground->state($freshUser,$data['node_id'])['items'], 'a different traveler recovers the lost item');
+
+    $policy(100, 0);
+    $build = Build::find()->where(['id' => $q('world_build_work')->select('build_id')->where(['>', 'seconds', 0])])->one();
+    $finds->construction($build);
+    economyCheck((int)(clone $jobs)->andWhere(['like','business_key','build:' . $build->id . ':%',false])->count('*',$db) ===
+        (int)$build->getWork()->andWhere(['>', 'seconds',0])->select('user_id')->distinct()->count('*',$db), 'each credited builder gets one construction roll');
+} finally { $tx->rollBack(); }
+echo "World ground and discovery checks passed.\n";
