@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocket, WebSocketServer } from 'ws';
 
 const port = Number(process.env.WORLD_SOCKET_PORT || 5275);
+const listenHost = process.env.WORLD_SOCKET_LISTEN_HOST || '127.0.0.1';
 const origins = new Set((process.env.WORLD_SOCKET_ORIGINS || 'http://localhost:5273,http://127.0.0.1:5273').split(',').map(s => s.trim()));
 const yii = process.env.WORLD_SOCKET_YII || fileURLToPath(new URL('../yii2/yii', import.meta.url));
 const args = process.env.WORLD_SOCKET_PHP_INI ? ['-c', process.env.WORLD_SOCKET_PHP_INI] : [];
@@ -210,7 +211,7 @@ sockets.on('connection', ws => {
 });
 const hints = dgram.createSocket('udp4');
 hints.on('message', msg => { if (msg.length === 7 && msg.toString() === 'changed') wake(); });
-hints.bind(port, '127.0.0.1');
+hints.bind(port, listenHost);
 setInterval(tick, 10000);
 setInterval(() => {
   for (const c of clients) {
@@ -225,7 +226,7 @@ setInterval(() => {
     pulses = 0; deliveries = 0;
   }
 }, 60000);
-server.listen(port, '127.0.0.1', () => {
+server.listen(port, listenHost, () => {
   console.log('Ablakin WebSocket listening on ' + port);
   void publishOnline(true);
   setInterval(() => void publishOnline(true), 30000);

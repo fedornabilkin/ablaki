@@ -53,6 +53,12 @@ if [[ ! -e "$pending" && -f "$marker" && "$(cat "$marker")" = "$fingerprint" ]] 
   setup=false
   printf '[test-release] Installation already current; no seed, backfill or application stop\n'
 fi
+socket_env_changed=false
+if ! grep -Fxq 'WORLD_SOCKET_WAKE_HOST=world-socket' .env; then
+  sed -i '/^WORLD_SOCKET_WAKE_HOST=/d' .env
+  printf '\nWORLD_SOCKET_WAKE_HOST=world-socket\n' >> .env
+  socket_env_changed=true
+fi
 if [[ "$setup" = true ]]; then
   touch "$pending"
   stop_worker
@@ -72,10 +78,10 @@ if [[ "$world" = true ]]; then
   printf '%s\n' "$profile_hash" > "$profile_marker.new"
   mv -- "$profile_marker.new" "$profile_marker"
 fi
-if [[ "$setup" = true ]]; then
+if [[ "$setup" = true || "$socket_env_changed" = true ]]; then
   docker-compose up -d --no-deps php nginx
-  [[ "$world" != true ]] || cli release/test-worker 200
 fi
+if [[ "$setup" = true && "$world" = true ]]; then cli release/test-worker 200; fi
 if [[ "$world" = true ]]; then
   loop_hash=$(sha256sum yii2/console/world-worker-loop.sh | cut -d' ' -f1)
   php_id=''
@@ -93,7 +99,7 @@ if [[ "$world" = true ]]; then
     [[ "$(docker inspect -f '{{index .Config.Labels "ablaki.world.worker"}}' "$worker")" = test ]]
     actual=$(docker inspect -f '{{.Image}}|{{.State.Running}}|{{index .Config.Labels "ablaki.world.worker.loop"}}' "$worker")
   fi
-  if [[ "$actual" != "$expected" ]]; then
+  if [[ "$actual" != "$expected" || "$socket_env_changed" = true ]]; then
     stop_worker
     docker-compose run -d --no-deps --name "$worker" --label ablaki.world.worker=test --label "ablaki.world.worker.loop=$loop_hash" --entrypoint /bin/sh php /web/yii2/console/world-worker-loop.sh
     docker update --restart unless-stopped "$worker" >/dev/null

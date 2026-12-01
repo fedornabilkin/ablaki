@@ -284,7 +284,7 @@ for scenario in cold warm resume changed profile_changed setup handlers worker l
   TEST_REPO=$(cd "$TEST_REPO" && pwd -P)
   TEST_DEPLOY_ROOT=$(cd "$TEST_DEPLOY_ROOT" && pwd -P)
   printf 'installer v1\n' > "$TEST_REPO/.installer"
-  printf '# Preserved settings\nDB_FIXTURE=preserved\nWORLD_READ=1\n' > "$TEST_REPO/.env"
+  printf '# Preserved settings\nDB_FIXTURE=preserved\nWORLD_READ=1\nWORLD_SOCKET_WAKE_HOST=world-socket\n' > "$TEST_REPO/.env"
   cp "$TEST_REPO/.env" "$TEST_REPO/env-before"
   cp "$source_root/yii2/console/world-worker-loop.sh" "$TEST_REPO/yii2/console/"
   touch "$TEST_REPO/yii2/common/modules/world/Module.php" "$TEST_REPO/worker"
