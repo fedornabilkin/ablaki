@@ -161,12 +161,12 @@ class Build extends Record
         if (!$topUp) throw new GameError('INSUFFICIENT_BUDGET', 'В бюджете недостаточно кредитов. Разрешите списать недостающую сумму с личного баланса.', 422);
         (new BudgetFunding(self::getDb()))->contribute($user, (int)$source->id, $gap, 'Оплата строительства', $operation);
     }
-    public function finish(string $operation, bool $cancel = false): void
+    public function finish(string $operation, bool $cancel = false, ?int $automationFinisher = null): void
     {
         self::requireTransaction(); $this->assertOpen();
         if ($cancel) BuildClock::checkpoint($this, time());
         if (!$cancel && (int)$this->worked_seconds < (int)$this->required_seconds) return;
-        BuildPayment::settle($this, $operation);
+        BuildPayment::settle($this, $operation, $automationFinisher);
         if ($cancel && !$this->isRepair()) BuildPayment::refundCancelled($this, $operation);
         if ($cancel && !$this->isRepair()) (new domain\StarterFunding(self::getDb()))->cancel((int)$this->node_id, $operation);
         if ($cancel && !$this->isRepair()) BuildMaterials::refund((int)$this->owner_user_id, Json::decode($this->materials_json), $operation, (int)$this->parent_id);

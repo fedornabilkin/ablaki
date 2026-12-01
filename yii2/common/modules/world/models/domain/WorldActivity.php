@@ -21,11 +21,16 @@ class WorldActivity
     {
         $node = (new Query())->from('world_node')->where(['id' => $id])->one($db);
         if (!$node) throw new \LogicException('Activity node missing.');
-        $private = (new Query())->from(['c' => 'world_node_closure'])
-            ->innerJoin(['n' => 'world_node'], 'n.id=c.ancestor_id')
-            ->where(['c.descendant_id' => $id, 'n.visibility' => 'private'])->exists($db);
+        $path = (new Query())->select(['n.id', 'n.owner_user_id', 'n.visibility', 'c.distance'])->from(['c' => 'world_node_closure'])
+            ->innerJoin(['n' => 'world_node'], 'n.id=c.ancestor_id')->where(['c.descendant_id' => $id])->indexBy('distance')->all($db);
+        $owners = [];
+        foreach ($path as $ancestor) {
+            if ($ancestor['visibility'] === 'private') $owners[(int)$ancestor['owner_user_id']] = true;
+        }
+        // A private path with multiple owners has no common player audience.
         return ['node_id' => $id, 'world_id' => (int)$node['root_id'], 'node_name' => (string)$node['name'],
-            'audience_user_id' => $private ? (int)$node['owner_user_id'] : null];
+            'source_parent' => $path[1]['id'] ?? null, 'source_grandparent' => $path[2]['id'] ?? null,
+            'audience_user_id' => $owners ? (count($owners) === 1 ? array_key_first($owners) : 0) : null];
     }
 
     /** Source commands and inventory movements hold the write locks until commit. */
@@ -60,10 +65,10 @@ class WorldActivity
         }
         if (in_array($type, ['world.sale.listed', 'world.canteen.serving'], true)) $data['unit_price'] = $payload['unit_price'];
         if ($type === 'world.canteen.serving') $data += array_intersect_key($payload, array_flip(['meal_code', 'starts_at', 'ends_at']));
-        $this->append((string)$event['id'], 'object', $data, $context['audience_user_id']);
+        $this->append((string)$event['id'], 'object', $data, $context['audience_user_id'], $context);
     }
 
-    public function append(string $source, string $scope, array $data, ?int $user): void
+    public function append(string $source, string $scope, array $data, ?int $user, array $context = []): void
     {
         if (!$this->db->getTransaction()) throw new \LogicException('Activity requires a transaction.');
         $clock = (new Locks($this->db))->row('world_activity_clock', ['id' => 1]);
@@ -71,7 +76,12 @@ class WorldActivity
         if ((new Query())->from('world_activity')->where(['source_id' => $source, 'scope' => $scope])->exists($this->db)) return;
         $id = (int)$clock['value'] + 1;
         $this->db->createCommand()->update('world_activity_clock', ['value' => $id], ['id' => 1])->execute();
-        $this->db->createCommand()->insert('world_activity', [
+        $location = [];
+        if (isset($this->db->getTableSchema('world_activity')->columns['diary_user'])) {
+            $location = ['diary_user' => $context['diary_user'] ?? null, 'occurred_at' => $data['server_time'] ?? time(), 'source_parent' => $context['source_parent'] ?? null,
+                'source_grandparent' => $context['source_grandparent'] ?? null];
+        }
+        $this->db->createCommand()->insert('world_activity', $location + [
             'id' => $id, 'source_id' => $source, 'scope' => $scope, 'user_id' => $user,
             'world_id' => $data['world_id'] ?? null, 'node_id' => $data['node_id'] ?? null,
             'event_type' => $data['type'], 'payload_json' => json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),

@@ -98,6 +98,9 @@ final class WorldPresence
                     'walk_speed_mm_s' => $route['speed_mm_s']];
             }
         }
+        if ($newDestination && isset($values['walk_world_id'])) {
+            (new AbsencePeriods($this->db))->depart($user, $values['walk_world_id'], $node, $now, $values['walk_arrives_at']);
+        }
         if (!$revision) $this->db->createCommand()->insert('world_presence', ['user_id' => $user] + $values)->execute();
         else $this->db->createCommand()->update('world_presence', $values, ['user_id' => $user, 'revision' => $revision])->execute();
         if ($newDestination && isset($route)) (new WorldFinds($this->db))->walk($user, $current, $route, $now);

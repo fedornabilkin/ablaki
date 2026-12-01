@@ -13432,6 +13432,77 @@
       "_type": "request"
     },
     {
+      "_id": "req_world_absence",
+      "parentId": "fld_d6f58c89543b181b7c51c6abb1e2af59",
+      "modified": 1791009594237,
+      "created": 1791009594237,
+      "url": "{{ baseUrl }}/v1/world/activity/absence",
+      "name": "Пока вас не было",
+      "description": "Последний период отсутствия. Для истории передайте period, для продолжения — period и next в параметре cursor.",
+      "method": "GET",
+      "body": {},
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Accept",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.bearer }}",
+        "disabled": false
+      },
+      "metaSortKey": 139,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
+    },
+    {
+      "_id": "req_world_absence_read",
+      "parentId": "fld_d6f58c89543b181b7c51c6abb1e2af59",
+      "modified": 1791009594237,
+      "created": 1791009594237,
+      "url": "{{ baseUrl }}/v1/world/activity/absence/read",
+      "name": "Прочитать сводку отсутствия",
+      "description": "Скопируйте period.id и version из ответа сводки. Повторное подтверждение безопасно.",
+      "method": "POST",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"period\": 1,\n  \"version\": [0, 0]\n}"
+      },
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Accept",
+          "value": "application/json"
+        },
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.bearer }}",
+        "disabled": false
+      },
+      "metaSortKey": 139,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
+    },
+    {
       "_id": "req_world_activity-personal",
       "parentId": "fld_d6f58c89543b181b7c51c6abb1e2af59",
       "modified": 1791009594237,

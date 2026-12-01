@@ -41,32 +41,34 @@ final class AutomationWork
         return max(0, HiredExtraction::rates($node)['places'] - count($workers));
     }
 
-    public static function trim(Node $node, int $places): void
+    public static function trim(Node $node, int $places, bool $enabled = true): void
     {
         $db = Node::getDb();
         foreach (array_slice(array_keys(self::workers($node)), $places) as $user) {
             $op = CharacterAutomation::operation($db, $user, (int)$node->id);
             WorldSources::checkpoint((int)$node->id, $op, $user);
             $batch = (new Query())->from('world_source_work')->where(['active_key'=>$user . ':' . $node->id])->one($db);
+            $facts = ['reason' => $enabled ? 'places_reduced' : 'hiring_closed'];
             if ($batch) {
                 $definition = json_decode($batch['definition_json'], true);
                 $terms = $definition['employment'];
                 $wage = Money::parse($terms['reward_cr']);
                 $earned = $definition['work_seconds'] > 0 ? $wage->ratioFloor(min((int)$batch['worked_seconds'], $definition['work_seconds']), $definition['work_seconds']) : Money::parse('0');
+                $facts['earned_cr'] = $earned->decimal();
                 if (!$earned->isZero()) (new BudgetDisbursement($db))->wage($terms['budget_id'], $user, $earned, $op, 'trim-'.$batch['id'], 'Оплата выполненной части партии', $terms['commitment_id']);
                 if ($earned->compare($wage) < 0) (new BudgetSpending($db))->release($terms['commitment_id']);
                 $db->createCommand()->delete('world_mining_worker', ['source_work_id'=>$batch['id']])->execute();
                 $db->createCommand()->update('world_source_work', ['active_key'=>null,'status'=>'cancelled','completed_at'=>time(),'operation_id'=>$op], ['id'=>$batch['id']])->execute();
             }
-            self::release($db, (int)$node->root_id, $user, (int)$node->id);
+            self::release($db, (int)$node->root_id, $user, (int)$node->id, $facts);
         }
     }
 
-    private static function release(Connection $db, int $world, int $user, int $node): void
+    private static function release(Connection $db, int $world, int $user, int $node, array $facts = []): void
     {
         $db->createCommand()->update('world_automation', ['job_node'=>null,'job_build'=>null,'action_code'=>null,'hire_id'=>null,'carry'=>0],
             ['world_id'=>$world,'user_id'=>$user,'job_node'=>$node])->execute();
-        CharacterAutomation::log($db, $world, $user, 'released', $node);
+        CharacterAutomation::log($db, $world, $user, 'released', $node, null, $facts);
     }
 
     /** A reserved batch remains payable during a break. A new batch needs fresh funding. */
@@ -253,13 +255,6 @@ final class AutomationWork
                     WorldSources::start($node,$user,$op,$batch['action_code'],null,null,true);
                     $db->createCommand()->update('world_source_work',['worked_seconds'=>new \yii\db\Expression('[[worked_seconds]] + :credit',[':credit'=>$seconds])],['id'=>$batch['id']])->execute();
                     WorldSources::checkpoint($node,$op,$user);
-                    if ((new Query())->from('world_source_work')->where(['id'=>$batch['id'],'status'=>'completed'])->exists($db)) {
-                        $definition = json_decode($batch['definition_json'],true);
-                        CharacterAutomation::log($db,(int)$state['world_id'],$user,'source_completed',$node,null,[
-                            'work_id'=>(int)$batch['id'], 'action'=>$batch['action_code'], 'quantity'=>array_sum($definition['output']),
-                            'items'=>$definition['output'], 'earned_cr'=>$definition['employment']['reward_cr'] ?? '0.0000',
-                        ]);
-                    }
                 } elseif (in_array($state['phase'],['repair','build'],true)) {
                     $build=Build::findOne(['id'=>$state['step_id'],'active_node_id'=>$node]);
                     if (!$build) return;
@@ -341,7 +336,7 @@ final class AutomationWork
                 }
                 if ($option['rank'] <= 0 && $state['job_node']) {
                     if ($error instanceof GameError && $error->reason === 'INSUFFICIENT_WAGE_BUDGET') {
-                        self::release($db,(int)$state['world_id'],$user,$node); $state['job_node'] = null;
+                        self::release($db,(int)$state['world_id'],$user,$node,['reason' => 'insufficient_budget']); $state['job_node'] = null;
                         continue;
                     }
                     return [$blocked,$node,null];
@@ -368,6 +363,6 @@ final class AutomationWork
             if (!$build->save(false)) throw new \RuntimeException('Cannot record offline progress.');
             BuildStrength::synchronize($build);
         }
-        $build->finish($op);
+        $build->finish($op, false, $user);
     }
 }

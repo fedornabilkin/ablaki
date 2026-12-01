@@ -174,7 +174,7 @@ final class CharacterAutomation
         if ($state['due_at'] > $now) return;
         $seen = max((int)$member['joined_at'],UserActivity::timestamp($member['latest_activity']) ?? 0);
         $until = (int)$state['until_at']; $carry = 0; $next = $now + self::PERIOD;
-        $node = null; $step = null;
+        $node = null; $step = null; $facts = [];
         if (!EconomyRuntime::admission($db,$user)['allowed']) { $phase='paused'; $until=0; $next=$now+600; }
         elseif ($seen+$rules['absence_seconds'] > $now) {
             $phase='manual'; $next=max($next,$seen+$rules['absence_seconds']);
@@ -211,7 +211,11 @@ final class CharacterAutomation
                 $phase = 'no_elixir';
                 if ($until) {
                     $node = $this->home($member);
-                    if ($node) $this->move($user,$node);
+                    if ($node) {
+                        $home = $this->move($user, $node);
+                        if (isset($home['journey']['arrives_at'])) $facts = ['home_eta' => (int)$home['journey']['arrives_at']];
+                        elseif ($home['node_id'] === $node) $facts = ['reason' => 'at_lodging'];
+                    }
                 } elseif ($state['phase'] === $phase) $node = $state['target_id'] === null ? null : (int)$state['target_id'];
                 $until = 0;
                 $next = $now+($state['job_node'] ? 300 : self::PERIOD);
@@ -238,7 +242,7 @@ final class CharacterAutomation
                 if ($until) $next=min($next,$until);
             }
         }
-        if (in_array($phase,['eating','tool_repaired','chest','furnishing'],true) || $state['phase'] !== $phase || (int)$state['target_id'] !== (int)$node) self::log($db,$world,$user,$phase,$node);
+        if (in_array($phase,['eating','tool_repaired','chest','furnishing'],true) || $state['phase'] !== $phase || (int)$state['target_id'] !== (int)$node) self::log($db,$world,$user,$phase,$node,null,$facts);
         $db->createCommand()->update('world_automation',['phase'=>$phase,'target_id'=>$node,'until_at'=>$until,'carry'=>$carry,'step_id'=>$step,'tick_at'=>$now,'due_at'=>max($now+1,$next)],$key)->execute();
     }
 }

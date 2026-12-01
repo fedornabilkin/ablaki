@@ -53,7 +53,7 @@ final class HiredExtraction
         $settings['hired_extraction'] = ['places' => $places, 'enabled' => $enabled, 'reward_cr' => $amount->decimal()];
         $node->settings_json = json_encode($settings, JSON_THROW_ON_ERROR);
         if (!$node->save(false)) throw new \RuntimeException('Mine employment settings write failed.');
-        if (Node::getDb()->getTableSchema('world_automation') && !empty(EconomyRuntime::current(Node::getDb())['profile']['automation'])) AutomationWork::trim($node, $enabled ? $places : 0);
+        if (Node::getDb()->getTableSchema('world_automation') && !empty(EconomyRuntime::current(Node::getDb())['profile']['automation'])) AutomationWork::trim($node, $enabled ? $places : 0, (bool)$enabled);
         return ['changed_node_ids' => [(int)$node->id], 'employment' => self::configuration($node)];
     }
     public static function context(Node $node, int $user, bool $accepted = false, ?array $definition = null): array

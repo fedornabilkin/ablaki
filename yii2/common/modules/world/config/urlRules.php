@@ -4,6 +4,8 @@ return array_merge([
     'GET v1/notifications/unread-count' => 'world/notification-center-api/count',
     'POST v1/notifications/read-all' => 'world/notification-center-api/read-all',
     'POST v1/notifications/<id:\d+>/read' => 'world/notification-center-api/read',
+    'GET v1/world/activity/absence' => 'world/activity-api/absence',
+    'POST v1/world/activity/absence/read' => 'world/activity-api/absence-read',
     'GET v1/world/activity' => 'world/activity-api/index',
     'POST v1/world/objects/<id:\d+>/starter-reserve' => 'world/start-api/reserve',
     'GET v1/world/economy' => 'world/economy-api/index',

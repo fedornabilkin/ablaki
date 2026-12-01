@@ -52,7 +52,7 @@ final class WorldFinds
             }
         }
         if ($code || $loss) (new JobQueue($this->db))->enqueue(self::JOB, $key . ($current['revision'] + 1),
-            ['node_id' => $node, 'position' => $route['position'], 'code' => $code, 'loss' => $loss ? array_intersect_key($loss, ['id' => true, 'revision' => true]) : null],
+            ['node_id' => $node, 'occurred_at' => $now + $route['duration_seconds'], 'position' => $route['position'], 'code' => $code, 'loss' => $loss ? array_intersect_key($loss, ['id' => true, 'revision' => true]) : null],
             $user, $now + $route['duration_seconds']);
     }
 
@@ -68,7 +68,7 @@ final class WorldFinds
         $node = (int)$build->parent_id;
         foreach ($build->getWork()->andWhere(['>', 'seconds', 0])->select('user_id')->distinct()->column() as $user) {
             if ($code = $this->draw($policy, self::CITY)) (new JobQueue($this->db))->enqueue(self::JOB, 'build:' . $build->id . ':' . $user,
-                ['node_id' => $node, 'position' => (new WorldWalk($this->db))->anchor($node), 'code' => $code, 'loss' => null], (int)$user);
+                ['node_id' => $node, 'occurred_at' => time(), 'position' => (new WorldWalk($this->db))->anchor($node), 'code' => $code, 'loss' => null], (int)$user);
         }
     }
 
@@ -90,13 +90,14 @@ final class WorldFinds
         $ground = new WorldGround($this->db, $operation);
         $pack = $ground->pack($user);
         $inventory = new CanonicalInventory($store);
+        $at = (int)($payload['occurred_at'] ?? time());
         if ($payload['loss'] && $this->full($pack)) {
             $row = (new Query())->from('craft_inventory')->where($payload['loss'] + ['storage_id' => $pack['id'], 'user_id' => $user])->one($this->db);
             if ($row && (int)$row['slot'] <= (int)$pack['capacity']) {
                 $item = (new Query())->from('craft_item')->where(['id' => $row['item_id']])->one($this->db);
                 if ($item && $inventory->groundAvailability([$row], [$item['id'] => $item])[$row['id']] > 0) {
                     $ground->drop($user, $node, $payload['position'], $row, $item, 1);
-                    $this->journal($user, $node, 'world.item.lost', $item);
+                    $this->journal($user, $node, 'world.item.lost', $item, $at);
                 }
             }
         }
@@ -106,18 +107,18 @@ final class WorldFinds
         $plan = $inventory->planCraft([], $pack, [], [], $item, 1);
         if ($plan['output_fits']) {
             $inventory->applyCraft($user, $plan, $pack, [], $item, 'world.find');
-            $this->journal($user, $node, 'world.item.found', $item);
+            $this->journal($user, $node, 'world.item.found', $item, $at);
         } else {
             $ground->leaveFind($user, $node, $payload['position'], $item);
-            $this->journal($user, $node, 'world.item.left', $item);
+            $this->journal($user, $node, 'world.item.left', $item, $at);
         }
     }
 
-    private function journal(int $user, int $node, string $type, array $item): void
+    private function journal(int $user, int $node, string $type, array $item, int $at): void
     {
         $context = WorldActivity::context($this->db, $node);
         (new WorldActivity($this->db))->append(bin2hex(random_bytes(16)), 'personal', [
-            'version' => 1, 'type' => $type, 'server_time' => time(), 'node_id' => $node, 'world_id' => $context['world_id'],
+            'version' => 1, 'type' => $type, 'server_time' => $at, 'node_id' => $node, 'world_id' => $context['world_id'],
             'node_name' => $context['node_name'], 'actor' => null, 'items' => [['code' => $item['code'], 'name' => $item['name'], 'quantity' => 1]],
         ], $user);
     }
