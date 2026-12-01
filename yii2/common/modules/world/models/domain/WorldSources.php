@@ -110,7 +110,7 @@ final class WorldSources
         }
         return $units;
     }
-    public static function start(int $node, int $user, string $operation, ?string $action, ?int $target, ?string $destination = null): array
+    public static function start(int $node, int $user, string $operation, ?string $action, ?int $target, ?string $destination = null, bool $offline = false): array
     {
         $db = Node::getDb(); $place = self::context($node, $user); $options = self::options($place);
         $work = self::work($node, $user);
@@ -145,6 +145,11 @@ final class WorldSources
         }
         if ($work) DrillingRig::requireAccepted($place, json_decode($work['definition_json'], true));
         if ((int)$place->owner_user_id !== $user && $work) HiredExtraction::target($place, $user, json_decode($work['definition_json'], true));
+        if ($offline) {
+            if ($worker) throw new GameError('MINER_BUSY', 'Ручная работа ещё не завершена.', 409);
+            self::tools($user, json_decode($work['definition_json'], true));
+            return $work;
+        }
         if (!$worker) $db->createCommand()->insert('world_mining_worker', ['user_id' => $user, 'node_id' => $node, 'source_work_id' => $work['id'], 'accounted_at' => time(), 'last_seen_at' => time()])->execute();
         $db->createCommand()->update('world_source_work', ['status' => 'working'], ['id' => $work['id']])->execute();
         return self::state($node, $user);
@@ -160,10 +165,10 @@ final class WorldSources
         } else $db->createCommand()->update('world_mining_worker', ['last_seen_at' => time(), 'accounted_at' => time()], ['node_id' => $node, 'user_id' => $user])->execute();
         return self::state($node, $user);
     }
-    public static function checkpoint(int $node, string $operation): void
+    public static function checkpoint(int $node, string $operation, ?int $onlyUser = null): void
     {
         $db = Node::getDb(); if (!$db->getTransaction()) throw new \LogicException('Source checkpoint requires Mining command locks.');
-        $rows = (new Query())->from('world_source_work')->where(['node_id' => $node])->andWhere(['not', ['active_key' => null]])->all($db);
+        $rows = (new Query())->from('world_source_work')->where(['node_id' => $node])->andFilterWhere(['user_id' => $onlyUser])->andWhere(['not', ['active_key' => null]])->all($db);
         foreach ($rows as $work) {
             $user = (int)$work['user_id']; $definition = json_decode($work['definition_json'], true); $total = (int)$work['worked_seconds'];
             $worker = (new Query())->from('world_mining_worker')->where(['source_work_id' => $work['id']])->one($db);

@@ -10,6 +10,8 @@ return array_merge([
     'GET v1/world/economy/progression' => 'world/economy-api/progression',
     'GET v1/world/economy/kitchen/<id:\d+>' => 'world/economy-api/kitchen',
     'GET v1/world/economy/history' => 'world/economy-api/history',
+    'GET v1/world/economy/automation' => 'world/economy-api/automation',
+    'POST v1/world/economy/buy-elixir' => 'world/economy-api/buy-elixir',
     'POST v1/world/economy/food' => 'world/economy-api/food',
     'POST v1/world/economy/goals/claim' => 'world/economy-api/goal',
     'POST v1/world/economy/goals/fund' => 'world/economy-api/fund-goal',

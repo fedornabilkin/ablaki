@@ -53,6 +53,11 @@ final class WorldFood
         $meal = (int)(new Query())->from('world_health_event')->where(['world_id' => $world, 'user_id' => $user])->andWhere(['like', 'kind', 'food:%', false])->max('created_at', $db);
         return ['last_food_at' => $meal ?: null, 'anchor' => max((int)$joined, $published, $meal)];
     }
+    public static function hungry(Connection $db, int $user): bool
+    {
+        $nutrition = self::nutrition($db, $user);
+        return $nutrition && WorldTime::gameAt($db, time()) - WorldTime::gameAt($db, $nutrition['anchor']) >= self::HUNGER_AFTER;
+    }
     public static function state(Connection $db, int $user): array
     {
         $revision = EconomyRuntime::current($db);
@@ -142,7 +147,7 @@ final class WorldFood
         $meal = self::mealWindow(null, $db); $current = $meal['current'];
         $used = $current && self::events($db, $user)->andWhere(['kind' => 'food:kitchen:' . $current['code']])
             ->andWhere(['>=', 'created_at', $current['starts_at']])->andWhere(['<', 'created_at', $current['ends_at']])->exists($db);
-        return ['node_id' => $node, 'meal' => $meal, 'meal_used' => (bool)$used, 'offer' => NpcCanteen::offer($db, $node), 'health' => self::state($db, $user), 'server_time' => time()];
+        return ['node_id' => $node, 'meal' => $meal, 'meal_used' => (bool)$used, 'offer' => NpcCanteen::offer($db, $node), 'elixir_offer' => AutomationElixir::offer($db, $node), 'health' => self::state($db, $user), 'server_time' => time()];
     }
     public static function consume(Connection $db, int $user, string $code, int $expected, string $operation, ?int $kitchen = null, ?array $purchase = null): array
     {

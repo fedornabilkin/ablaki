@@ -76,6 +76,17 @@ final class EconomyProfile
             if (Money::parse($npc['reward_cr'])->isZero() || Money::parse($npc['target_budget_cr'])->compare(Money::parse($npc['reward_cr'])) < 0
                 || Money::parse($npc['idle_budget_cr'])->compare(Money::parse($npc['target_budget_cr'])) > 0 || !is_bool($npc['settle_public_obligations'] ?? null)) throw new \InvalidArgumentException('Invalid NPC wage or funding buffer.');
         }
+        if (isset($data['automation'])) {
+            $a = $data['automation'];
+            foreach (['dose_seconds' => [60, 604800], 'absence_seconds' => [60, 86400], 'labor_divisor' => [1, 100],
+                'shift_start_hour' => [0, 11], 'shift_end_hour' => [16, 24], 'lunch_minutes' => [1, 240], 'source_places' => [1, 100]] as $key => [$min, $max]) {
+                if (!is_int($a[$key] ?? null) || $a[$key] < $min || $a[$key] > $max) throw new \InvalidArgumentException('Invalid automation setting: ' . $key);
+            }
+            $code = AutomationElixir::CODE;
+            if (($data['items'][$code]['kind'] ?? '') !== 'consumable' || ($data['recipes'][$code]['output'] ?? '') !== $code ||
+                empty($data['daily']['fixed_items'][$code]) || Money::parse((string)$data['items'][$code]['reference_price_cr'])->compare(Money::parse('0')) <= 0)
+                throw new \InvalidArgumentException('Automation requires the daily elixir, a recipe and a positive shop price.');
+        }
         if (isset($data['housing_benefits'])) {
             $housing = $data['housing_benefits'];
             $bonus = $housing['house']['extraction_daily_bonus'] ?? null;

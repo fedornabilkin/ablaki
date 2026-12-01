@@ -43,7 +43,7 @@ final class WorldPresence
     }
 
     /** Runs inside the world command transaction; stale tabs cannot undo a later move. */
-    public function visit(int $user, int $node, int $revision, bool $heartbeat): array
+    public function visit(int $user, int $node, int $revision, bool $heartbeat, bool $offline = false): array
     {
         if (!$this->ready()) throw new GameError('PRESENCE_NOT_READY', 'Перемещение пока недоступно.', 503);
         if (!$this->db->getTransaction()) throw new \LogicException('Presence requires a command transaction.');
@@ -54,7 +54,7 @@ final class WorldPresence
         if ($current['revision'] !== $revision || ($heartbeat && $current['node_id'] !== $node))
             throw new GameError('PRESENCE_CHANGED', 'Персонаж уже переместился. Обновите местоположение.', 409, $current);
         $next = $revision + ($heartbeat ? 0 : 1);
-        $position = ['node_id' => $node, 'revision' => $next, 'seen_at' => time()];
+        $position = ['node_id' => $node, 'revision' => $next, 'seen_at' => $offline ? 0 : time()];
         if ($revision === 0) $this->db->createCommand()->insert('world_presence', ['user_id' => $user] + $position)->execute();
         else {
             $updated = $this->db->createCommand()->update('world_presence', $position, ['user_id' => $user, 'revision' => $revision])->execute();

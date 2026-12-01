@@ -25,6 +25,9 @@ class WorldWorkerController extends \yii\console\Controller
         }
         if ($flags->capabilities()['world_write'] && $flags->capabilities()['storage_v2']) {
             \common\modules\world\models\Mining::discover();
+            $automation = new \common\modules\world\models\domain\CharacterAutomation(Yii::$app->db);
+            $automation->discover();
+            $handlers[$automation::JOB] = [$automation, 'perform'];
             $npc = new \common\modules\world\models\domain\NpcMaintenance(Yii::$app->db);
             $npc->discover();
             \common\modules\world\models\domain\NpcCanteen::announce(Yii::$app->db);

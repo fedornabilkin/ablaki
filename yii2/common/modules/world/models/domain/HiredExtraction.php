@@ -26,7 +26,7 @@ final class HiredExtraction
         $multiplier = DrillingRig::bonus($node)['reward_multiplier'] ?? 1;
         try { $base = Money::parse((string)($rule['reward_cr'] ?? '1.0000')); $amount = $base->multiply($multiplier); }
         catch (\InvalidArgumentException | \OverflowException $error) { throw new GameError('INVALID_WAGE', 'Проверьте базовую оплату и коэффициент буровой.', 422); }
-        return ['enabled' => ($rule['enabled'] ?? false) === true, 'base_reward_cr' => $base->decimal(), 'reward_multiplier' => $multiplier, 'reward_cr' => $amount->decimal()];
+        return ['places' => (int)($rule['places'] ?? EconomyRuntime::current(Node::getDb())['profile']['automation']['source_places'] ?? 1), 'enabled' => ($rule['enabled'] ?? false) === true, 'base_reward_cr' => $base->decimal(), 'reward_multiplier' => $multiplier, 'reward_cr' => $amount->decimal()];
     }
     public static function configuration(Node $node): array
     {
@@ -37,7 +37,7 @@ final class HiredExtraction
     {
         return ExtractionStorage::local($node, $accepted);
     }
-    public static function configure(Node $node, int $user, bool $enabled, string $reward, ?int $storage = null): array
+    public static function configure(Node $node, int $user, bool $enabled, string $reward, ?int $storage = null, ?int $places = null): array
     {
         $node->requireOwner($user);
         if (!self::supports($node) || $node->status !== 'active') throw new GameError('HIRED_MINE_REQUIRED', 'Оплачиваемая добыча доступна в действующей шахте или стартовом источнике NPC.', 422);
@@ -48,9 +48,12 @@ final class HiredExtraction
         if ($enabled && !self::storages($node)) throw new GameError('EMPLOYER_STORAGE_REQUIRED', 'Постройте действующий мини-склад внутри объекта.', 422);
         $settings = json_decode($node->settings_json ?: '{}', true) ?: [];
         // storage_id from older clients is ignored: the destination is selected by the server.
-        $settings['hired_extraction'] = ['enabled' => $enabled, 'reward_cr' => $amount->decimal()];
+        $places ??= (int)($settings['hired_extraction']['places'] ?? EconomyRuntime::current(Node::getDb())['profile']['automation']['source_places'] ?? 1);
+        if ($places < 0 || $places > 100) throw new GameError('INVALID_EMPLOYMENT', 'Допустимо от 0 до 100 рабочих мест.', 422);
+        $settings['hired_extraction'] = ['places' => $places, 'enabled' => $enabled, 'reward_cr' => $amount->decimal()];
         $node->settings_json = json_encode($settings, JSON_THROW_ON_ERROR);
         if (!$node->save(false)) throw new \RuntimeException('Mine employment settings write failed.');
+        if (Node::getDb()->getTableSchema('world_automation') && !empty(EconomyRuntime::current(Node::getDb())['profile']['automation'])) AutomationWork::trim($node, $enabled ? $places : 0);
         return ['changed_node_ids' => [(int)$node->id], 'employment' => self::configuration($node)];
     }
     public static function context(Node $node, int $user, bool $accepted = false, ?array $definition = null): array
@@ -79,8 +82,15 @@ final class HiredExtraction
         (new NpcMaintenance(Node::getDb()))->ensureBudget($node, $operation);
         (new NpcMaintenance(Node::getDb()))->ensureOutputStorage($node, $definition, $operation);
         $p = self::context($node, $user, false, $definition);
-        $hold = (new BudgetSpending(Node::getDb()))->reserve($p['budget_id'], Money::parse($p['reward_cr']), 'Оплата партии добычи #' . $node->id, $operation);
-        return $definition + ['employment' => ['owner_user_id' => (int)$node->owner_user_id, 'storage_id' => (int)$p['storage']['id'], 'auto_storage' => true, 'budget_id' => $p['budget_id'], 'reward_cr' => $p['reward_cr'], 'commitment_id' => $hold]];
+        $db = Node::getDb();
+        $terms = [];
+        if ($db->getTableSchema('world_automation') && !empty(EconomyRuntime::current($db)['profile']['automation'])) {
+            if (AutomationWork::freePlaces($node, $user) < 1) throw new GameError('WORKPLACES_FULL', 'Свободных мест нет.', 409);
+            $hire = (new Query())->select('hire_id')->from('world_automation')->where(['world_id'=>$node->root_id,'user_id'=>$user,'job_node'=>$node->id])->scalar($db);
+            $terms['seniority'] = $hire ?: CharacterAutomation::log($db,(int)$node->root_id,$user,'hired',(int)$node->id);
+        }
+        $hold = (new BudgetSpending($db))->reserve($p['budget_id'], Money::parse($p['reward_cr']), 'Оплата партии добычи #' . $node->id, $operation);
+        return $definition + ['employment' => $terms + ['owner_user_id' => (int)$node->owner_user_id, 'storage_id' => (int)$p['storage']['id'], 'auto_storage' => true, 'budget_id' => $p['budget_id'], 'reward_cr' => $p['reward_cr'], 'commitment_id' => $hold]];
     }
     public static function target(Node $node, int $user, array $definition): array
     {

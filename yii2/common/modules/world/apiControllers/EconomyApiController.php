@@ -10,7 +10,21 @@ use Yii;
 
 class EconomyApiController extends CoreController
 {
-    protected function verbs() { return parent::verbs() + ['history' => ['GET'], 'progression' => ['GET'], 'kitchen' => ['GET'], 'goal' => ['POST'], 'food' => ['POST'], 'fund-goal' => ['POST'], 'storage' => ['GET'], 'storage-expand-preview' => ['POST'], 'storage-expand' => ['POST']]; }
+    protected function verbs() { return parent::verbs() + ['history' => ['GET'], 'progression' => ['GET'], 'kitchen' => ['GET'], 'goal' => ['POST'], 'automation' => ['GET'], 'buy-elixir' => ['POST'], 'food' => ['POST'], 'fund-goal' => ['POST'], 'storage' => ['GET'], 'storage-expand-preview' => ['POST'], 'storage-expand' => ['POST']]; }
+    public function actionAutomation(): array
+    {
+        return (new \common\modules\world\models\domain\CharacterAutomation(Yii::$app->db))->view((int)Yii::$app->user->id);
+    }
+
+    public function actionBuyElixir(): array
+    {
+        $node = $this->id(Yii::$app->request->post('node_id'));
+        $price = Yii::$app->request->post('unit_price');
+        if (!is_string($price)) throw new GameError('INVALID_PRICE', 'Выберите предложение бота.', 422);
+        return $this->command('world.automation.purchase', ['node_id' => $node, 'unit_price' => $price],
+            static fn($op) => \common\modules\world\models\domain\AutomationElixir::buy(Yii::$app->db, (int)Yii::$app->user->id, $node, $price, $op));
+    }
+
     public function actionKitchen($id): array { return WorldFood::kitchen(Yii::$app->db, (int)Yii::$app->user->id, $this->id($id)); }
     public function actionProgression(): array
     {

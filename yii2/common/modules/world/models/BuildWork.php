@@ -48,6 +48,12 @@ class BuildWork extends Record
             ->where(['w.build_id' => $build->id])->andWhere(['<>', 'w.user_id', $build->owner_user_id])
             ->andWhere(['>', 'w.last_seen_at', time() - self::HEARTBEAT_SECONDS]);
         if ($returningUser !== null) $active->andWhere(['<>', 'w.user_id', $returningUser]);
+        if (self::getDb()->getTableSchema('world_automation')) {
+            $reserved = (new Query())->select('user_id')->from('world_automation')->where(['job_build' => $build->id]);
+            if ($returningUser !== null) $reserved->andWhere(['<>', 'user_id', $returningUser]);
+            $active->andWhere(['not in', 'w.user_id', clone $reserved]);
+            $limit -= (int)$reserved->count('*', self::getDb());
+        }
         return (int)$active->count('*', self::getDb()) < $limit;
     }
     public static function heartbeat(Build $build, int $user, string $operation, bool $stop): array

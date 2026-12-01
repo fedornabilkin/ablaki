@@ -26,9 +26,11 @@ class MiningApiController extends CoreController
     {
         $node = $this->id($id); $enabled = Yii::$app->request->post('enabled'); $reward = Yii::$app->request->post('reward_cr'); $storage = Yii::$app->request->post('storage_id');
         if (!is_bool($enabled) || !is_string($reward)) throw new \common\modules\world\support\GameError('INVALID_EMPLOYMENT', 'Проверьте допуск и стоимость партии.', 422);
+        $places = Yii::$app->request->post('places');
+        if ($places !== null && !is_int($places)) throw new \common\modules\world\support\GameError('INVALID_EMPLOYMENT', 'Укажите целое число мест.', 422);
         if ($storage !== null) $storage = $this->id($storage);
-        return $this->command('world.mining.settings', ['mining_node_id' => $node, 'enabled' => $enabled, 'reward_cr' => $reward, 'storage_id' => $storage], static function () use ($node, $enabled, $reward, $storage) {
-            return \common\modules\world\models\domain\HiredExtraction::configure(\common\modules\world\models\Node::requireOne($node), (int)Yii::$app->user->id, $enabled, $reward, $storage);
+        return $this->command('world.mining.settings', ['mining_node_id' => $node, 'enabled' => $enabled, 'reward_cr' => $reward, 'storage_id' => $storage] + ($places !== null ? ['places' => $places] : []), static function () use ($node, $enabled, $reward, $storage, $places) {
+            return \common\modules\world\models\domain\HiredExtraction::configure(\common\modules\world\models\Node::requireOne($node), (int)Yii::$app->user->id, $enabled, $reward, $storage, $places);
         });
     }
 }
