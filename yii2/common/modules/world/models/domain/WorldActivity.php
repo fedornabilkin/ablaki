@@ -34,8 +34,9 @@ class WorldActivity
         if (!is_array($context) || empty($context['node_id'])) return;
         $data = ['version' => 1, 'type' => $event['event_type'], 'server_time' => (int)$event['created_at'],
             'node_id' => (int)$context['node_id'], 'world_id' => (int)$context['world_id'],
-            'node_name' => (string)$context['node_name'], 'actor' => $payload['actor'] ?? null,
-            'items' => $payload['items'] ?? []];
+            'node_name' => (string)$context['node_name'],
+            'actor' => isset($payload['actor']) ? array_intersect_key($payload['actor'], ['id' => true, 'name' => true]) : null,
+            'items' => array_map(static fn(array $item) => array_intersect_key($item, ['code' => true, 'name' => true, 'quantity' => true]), $payload['items'] ?? [])];
         $this->append((string)$event['id'], 'object', $data, $context['audience_user_id']);
     }
 

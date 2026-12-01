@@ -17,13 +17,13 @@ class NotificationCenter
     }
     public function listing(int $user, ?string $cursor): array
     {
-        $query = (new Query())->from('game_notification')->where(['user_id' => $user]);
-        $high = (int)(clone $query)->max('id', $this->db); $before = $high + 1;
+        $query = WorldNotificationView::forUser($user);
+        $high = (int)(clone $query)->max('n.id', $this->db); $before = $high + 1;
         if ($cursor !== null) {
             if (!preg_match('/^([0-9]{1,15}):([0-9]{1,15})$/D', $cursor, $m)) throw new GameError('INVALID_CURSOR', 'Некорректный курсор.', 422);
             $high = (int)$m[1]; $before = (int)$m[2];
         }
-        $rows = $query->andWhere(['<=', 'id', $high])->andWhere(['<', 'id', $before])->orderBy(['id' => SORT_DESC])->limit(31)->all($this->db);
+        $rows = $query->andWhere(['<=', 'n.id', $high])->andWhere(['<', 'n.id', $before])->orderBy(['n.id' => SORT_DESC])->limit(31)->all($this->db);
         $more = count($rows) > 30; $rows = array_slice($rows, 0, 30); $items = [];
         foreach ($rows as $row) $items[] = $this->present($row, $user);
         $last = $rows ? (int)end($rows)['id'] : 0;
@@ -41,14 +41,13 @@ class NotificationCenter
                 ->scalar($this->db);
             if ($nodeId !== false && $nodeId !== null) $target = '/world/nodes/' . (int)$nodeId;
         }
-        return ['id' => (int)$row['id'], 'type' => $row['notification_type'], 'title' => $row['title'], 'body' => $row['body'],
-            'created_at' => (int)$row['created_at'], 'read_at' => $row['read_at'] === null ? null : (int)$row['read_at'], 'target' => $target];
+        return WorldNotificationView::present($row) + ['target' => $target];
     }
     public function read(int $user, int $id): array
     {
         return $this->db->transaction(function () use ($user, $id) {
             (new Locks($this->db))->owners([$user]);
-            $row = (new Query())->from('game_notification')->where(['id' => $id, 'user_id' => $user])->one($this->db);
+            $row = WorldNotificationView::forUser($user)->andWhere(['n.id' => $id])->one($this->db);
             if (!$row) throw new GameError('NOTIFICATION_NOT_FOUND', 'Уведомление не найдено.', 404);
             if ($row['read_at'] === null) {
                 $row['read_at'] = time();

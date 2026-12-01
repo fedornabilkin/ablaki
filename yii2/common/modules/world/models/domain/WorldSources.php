@@ -222,7 +222,7 @@ final class WorldSources
                         'id' => bin2hex(random_bytes(16)), 'operation_id' => $delivery, 'user_id' => $user,
                         'event_type' => 'world.source.completed', 'event_version' => 1, 'created_at' => time(),
                         'payload_json' => json_encode(['activity' => WorldActivity::context($db, $node),
-                            'work_id' => (int)$work['id'], 'actor' => ['id' => $user, 'name' => (string)($actor['username'] ?? 'Житель')],
+                            'work_id' => (int)$work['id'], 'actor' => ['id' => $user, 'name' => (string)($actor['username'] ?? '')],
                             'items' => $issuedItems], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
                     ])->execute();
                     $transaction->commit();

@@ -105,4 +105,51 @@ $check(count($first['items']) === 30 && array_column(array_merge($first['items']
     'pagination filters before the limit and preserves the snapshot');
 $after = $feed->history(2, 'object', 4, null, $first['cursor']);
 $check(array_column($after['items'], 'id') === ['new-build:object'], 'parent receives a new ranked descendant after the snapshot');
+
+$payload = ['activity' => $feed::context($db, 5), 'body' => 'Draft story',
+    'actor' => ['id' => 1, 'name' => 'demix', 'title' => 'Private title'],
+    'items' => [['code' => 'stone', 'name' => 'Камень', 'quantity' => 2, 'description' => 'Draft description']]];
+$source = ['id' => 'story-fixture', 'event_type' => 'world.source.completed', 'created_at' => 12345];
+$db->transaction(fn() => $feed->consume($payload, $source));
+$stored = (new yii\db\Query())->select('payload_json')->from('world_activity')->where(['source_id' => $source['id']])->scalar($db);
+$fact = json_decode($stored, true, 512, JSON_THROW_ON_ERROR);
+$check($fact === ['version' => 1, 'type' => $source['event_type'], 'server_time' => 12345, 'node_id' => 5,
+    'world_id' => 1, 'node_name' => 'Node 5', 'actor' => ['id' => 1, 'name' => 'demix'],
+    'items' => [['code' => 'stone', 'name' => 'Камень', 'quantity' => 2]]], 'only factual fields are written to the chronicle');
+
+foreach ([
+    'user (id INTEGER PRIMARY KEY, blocked_at INTEGER)',
+    'persone (user_id INTEGER PRIMARY KEY)',
+    'world_registry (id INTEGER PRIMARY KEY, schema_version INTEGER, world_read INTEGER)',
+    'game_outbox (id TEXT PRIMARY KEY, event_type TEXT)',
+    'game_notification (id INTEGER PRIMARY KEY, user_id INTEGER, notification_type TEXT, source_event_id TEXT, title TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER, read_at INTEGER)',
+    'notification_preference (user_id INTEGER, notification_type TEXT, channel TEXT, enabled INTEGER)',
+] as $schema) $db->createCommand('CREATE TABLE ' . $schema)->execute();
+$db->createCommand()->insert('user', ['id' => 1])->execute();
+$db->createCommand()->insert('world_registry', ['id' => 1, 'schema_version' => common\modules\world\models\domain\WorldFlags::SCHEMA_VERSION, 'world_read' => 1])->execute();
+$module = new common\modules\world\Module('world', $app, ['flags' => ['world_read' => true]]);
+$flags = new common\modules\world\models\domain\WorldFlags($db, $module);
+$notices = new common\modules\world\models\domain\WorldNotifications($db, $flags);
+$center = new common\modules\world\models\domain\NotificationCenter($db);
+$event = ['id' => 'build-fixture', 'event_type' => 'world.construction.finished'];
+$db->createCommand()->insert('game_outbox', $event)->execute();
+for ($i = 0; $i < 2; $i++) $db->transaction(fn() => $notices->consume(['body' => 'Draft'], $event + ['user_id' => 1]));
+$rows = (new yii\db\Query())->from('game_notification')->all($db);
+$check(count($rows) === 1 && $rows[0]['title'] === '' && $rows[0]['body'] === '' && $rows[0]['source_event_id'] === $event['id'],
+    'a retried delivery stores one reference and no wording');
+$legacy = ['user_id' => 1, 'source_event_id' => 'legacy-build', 'notification_type' => 'construction',
+    'title' => 'Старая запись', 'body' => 'Сохранённое сообщение', 'created_at' => 1];
+$db->createCommand()->insert('game_outbox', ['id' => 'legacy-build', 'event_type' => $event['event_type']])->execute();
+$db->createCommand()->insert('game_notification', $legacy)->execute();
+$items = $center->listing(1, null)['items'];
+$check($items[0]['body'] === $legacy['body'] && $items[1]['body'] === 'Постройка готова к использованию.', 'history preserves legacy copy and renders new facts');
+$check($center->listing(2, null)['items'] === [], 'personal stories belong to the recipient');
+$search = $notices->listing(1, 1, 'ГОТОВА', 'unread', 'construction');
+$check($search['_meta']['totalCount'] === 1 && $search['items'][0]['title'] === $items[1]['title'], 'search matches the rendered notice only');
+$check($notices->listing(1, 1, 'Сохранённое', 'all', '')['items'][0]['body'] === $legacy['body'], 'legacy wording stays searchable');
+$read = $center->read(1, $items[1]['id']);
+$check($read['item']['body'] === $items[1]['body'] && $read['item']['read_at'] !== null && $read['unread_count'] === 1, 'marking a fact-based notice read returns the same text');
+$db->createCommand()->update('game_outbox', ['event_type' => 'world.future'], ['id' => $event['id']])->execute();
+$fallback = $notices->listing(1, 1, 'новое уведомление', 'read', '')['items'];
+$check(count($fallback) === 1 && $fallback[0]['title'] === 'Событие мира', 'the fallback for an unknown event is searchable');
 echo "World player read: $checks checks passed.\n";
