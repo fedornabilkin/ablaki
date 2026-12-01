@@ -20,8 +20,25 @@ worker=ablaki-world-worker-test
 world=false
 [[ ! -f yii2/common/modules/world/Module.php ]] || world=true
 fingerprint=$(git ls-files -z -- 'yii2/console/*migrations/*.php' 'yii2/console/controllers/*SetupController.php' 'yii2/common/modules/*/commands/*SetupController.php' 'yii2/common/modules/world/models/domain/*Setup.php' 'yii2/common/modules/world/models/domain/*Catalog.php' 'yii2/common/modules/world/models/domain/WorldSeeder.php' 'yii2/common/modules/world/models/domain/TestWorldDefaults.php' 'yii2/common/modules/world/models/domain/DefaultTreasuryPolicy.php' 'yii2/common/modules/world/models/migration/*.php' 'yii2/common/modules/world/data/*.php' 'yii2/common/modules/craft/data/*' 'yii2/common/modules/world/modules/craft/data/*' 'yii2/common/modules/world/models/domain/WorldFlags.php' 'yii2/common/modules/world/models/RegistryConfiguration.php' 'yii2/common/modules/world/modules/craft/models/domain/Storage*.php' 'yii2/common/modules/world/modules/economy/models/domain/Wallet*.php' 'yii2/common/config/*.php' 'yii2/console/config/*.php' 'yii2/composer.lock' | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)
+cli_report=$(mktemp -d)
+trap 'rm -rf -- "$cli_report"' EXIT
 cli() {
-  docker-compose run --rm --no-deps -T --entrypoint php -e WORLD_INSTALL=confirmed-world-install -e WORLD_TEST_SETUP=confirmed-test-checkout -e WORLD_TEST_MODE=1 php /web/yii2/yii "$@" </dev/null
+  local status source sqlstate migration
+  if docker-compose run --rm --no-deps -T --entrypoint php -e WORLD_INSTALL=confirmed-world-install -e WORLD_TEST_SETUP=confirmed-test-checkout -e WORLD_TEST_MODE=1 php /web/yii2/yii "$@" </dev/null >"$cli_report/out" 2>"$cli_report/err"; then
+    status=0
+  else
+    status=$?
+  fi
+  cat "$cli_report/out"
+  cat "$cli_report/err" >&2
+  if (( status != 0 )) && [[ ${readiness_probe:-false} != true ]]; then
+    # Keep SQL, row values and exception messages out of public check annotations.
+    source=$(grep -hEo '(common|console)/[a-zA-Z0-9_/-]+\.php[:(][0-9]+' "$cli_report/err" "$cli_report/out" | head -1 || true)
+    sqlstate=$(grep -hEo 'SQLSTATE\[[0-9A-Z]{5}\]' "$cli_report/err" "$cli_report/out" | head -1 || true)
+    migration=$(sed -nE 's/^\*\*\* applying (m[0-9]{6}_[0-9]{6}_[a-z0-9_]+)$/\1/p' "$cli_report/out" | tail -1)
+    printf '::error title=Test world command::%s exited %s %s %s %s\n' "$1" "$status" "$source" "$sqlstate" "$migration" >&2
+  fi
+  return "$status"
 }
 stop_worker() {
   if docker container inspect "$worker" >/dev/null 2>&1; then
@@ -30,9 +47,9 @@ stop_worker() {
     docker rm "$worker"
   fi
 }
-trap 'printf "Test release interrupted; installation/profile checkpoints are retained.\n" >&2' ERR
+trap 'status=$?; printf "::error title=Test world readiness::world-open-test.sh line %s (exit %s). Installation checkpoints retained.\n" "$LINENO" "$status" >&2' ERR
 setup=true
-if [[ ! -e "$pending" && -f "$marker" && "$(cat "$marker")" = "$fingerprint" ]] && cli release/test-state; then
+if [[ ! -e "$pending" && -f "$marker" && "$(cat "$marker")" = "$fingerprint" ]] && readiness_probe=true cli release/test-state; then
   setup=false
   printf '[test-release] Installation already current; no seed, backfill or application stop\n'
 fi

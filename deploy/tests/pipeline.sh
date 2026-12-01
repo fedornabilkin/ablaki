@@ -244,7 +244,10 @@ case "$*" in
     echo '{"ready":true,"schema":44,"profile":5}' ;;
   *'release/test-install')
     [[ -e "$TEST_DEPLOY_ROOT/world-activation.pending" ]]
-    [[ "$TEST_WORLD_FAIL" != setup ]] || exit 23 ;;
+    if [[ "$TEST_WORLD_FAIL" = setup ]]; then
+      echo 'Exception SQLSTATE[23502] fixture-private-row in /web/yii2/console/migrations/fixture.php:12' >&2
+      exit 23
+    fi ;;
   *'release/test-profile '*) [[ "$TEST_WORLD_FAIL" != profile ]] || exit 25 ;;
   *'release/test-npc '*) [[ "$TEST_WORLD_FAIL" != npc ]] || exit 26 ;;
   *'release/test-worker 200') [[ "$TEST_WORLD_FAIL" != handlers ]] || exit 24 ;;
@@ -319,6 +322,10 @@ for scenario in cold warm resume changed profile_changed setup handlers worker l
     *)
       [[ "$status" != 0 ]] || { cat "$TEST_REPO/output.log"; exit 1; }
       ! grep -q 'READY ' "$TEST_REPO/output.log"
+      if [[ "$scenario" = setup ]]; then
+        grep -Fq '::error title=Test world command::release/test-install exited 23 console/migrations/fixture.php:12 SQLSTATE[23502]' "$TEST_REPO/output.log"
+        ! grep -F '::error' "$TEST_REPO/output.log" | grep -q 'fixture-private-row'
+      fi
       if [[ "$scenario" = label || "$scenario" = lock ]]; then ! grep -q '^docker stop' "$TEST_LOG"; fi
       if [[ "$scenario" = setup || "$scenario" = handlers || "$scenario" = worker || "$scenario" = profile || "$scenario" = state ]]; then [[ -e "$TEST_DEPLOY_ROOT/world-activation.pending" ]]; fi
       ;;
