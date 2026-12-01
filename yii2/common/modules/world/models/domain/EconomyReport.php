@@ -30,7 +30,7 @@ final class EconomyReport
             if (!$out && $in) {
                 if ((int)$row['source_user_id'] === $user) $key = 'personal_investment';
                 elseif ($row['kind'] === 'starter_goal') $key = 'rewards';
-                elseif (in_array($row['kind'], ['order_payment', 'crop_purchase'], true)) $key = 'earned';
+                elseif (in_array($row['kind'], ['order_payment', 'crop_purchase', 'meal_purchase'], true)) $key = 'earned';
             }
             $totals[$key] = $totals[$key]->add(Money::parse((string)$row['amount']));
         }

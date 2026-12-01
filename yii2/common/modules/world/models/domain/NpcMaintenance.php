@@ -33,11 +33,13 @@ final class NpcMaintenance
     }
     public function perform(array $payload, array $job): void
     {
-        $policy = (new NpcInfrastructure($this->db))->policy((int)$payload['world_id']);
+        $infrastructure = new NpcInfrastructure($this->db);
+        $policy = $infrastructure->policy((int)$payload['world_id']);
         if (!$policy || (int)$job['owner_user_id'] !== (int)$policy['bot_user_id']) return;
         if ((int)$policy['last_refill_at'] + (int)$policy['refill_interval_seconds'] > time()) return;
         $operation = $this->operation((int)$policy['bot_user_id'], (int)$policy['world_id'], 'world.npc.maintain');
-        $nodes = (new NpcInfrastructure($this->db))->nodes($policy);
+        $infrastructure->addMissingCanteen($policy, $operation);
+        $nodes = $infrastructure->nodes($policy);
         (new NpcStockLogistics($this->db))->consolidate($policy, $nodes, $operation);
         $this->refresh($policy, $operation, true);
         (new MarketRestocking($this->db))->replenish($policy, $nodes, $operation);

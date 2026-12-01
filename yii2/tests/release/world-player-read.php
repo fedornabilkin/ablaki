@@ -202,4 +202,13 @@ $settlement = $feed->history(2, 'object', 3, null, $cursor)['items'];
 $check(count($settlement) === 4 && $settlement[2]['resource'] === ['code' => 'ore', 'name' => 'Руда']
     && !isset($settlement[2]['unit_price']) && $settlement[3]['unit_price'] === '2.5000'
     && array_unique(array_column($settlement, 'node_id')) === [7], 'stock and trade reach settlement observers with separate facts and exclude private branches');
+$mealCursor = $feed->history(2, 'object', 3)['cursor'];
+$meal = ['activity' => $feed::context($db, 5), 'resource' => ['code' => 'carrot', 'name' => 'Морковь'], 'unit_price' => '8.0000',
+    'meal_code' => 'breakfast', 'starts_at' => 100, 'ends_at' => 200, 'wallet' => 'private'];
+$serving = ['id' => 'first-breakfast', 'event_type' => 'world.canteen.serving', 'created_at' => 110];
+$db->transaction(fn() => $feed->consume($meal, $serving));
+$db->transaction(fn() => $feed->consume($meal, $serving));
+$invitations = $feed->history(2, 'object', 3, null, $mealCursor)['items'];
+$check(count($invitations) === 1 && $invitations[0]['rank'] === 2 && $invitations[0]['meal_code'] === 'breakfast' && $invitations[0]['unit_price'] === '8.0000'
+    && $invitations[0]['ends_at'] === 200 && !isset($invitations[0]['wallet']) && $feed->history(2, 'world', 1, null, $mealCursor)['items'] === [], 'settlement receives one actionable meal invitation without publishing any private wallet facts');
 echo "World player read: $checks checks passed.\n";

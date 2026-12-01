@@ -27,6 +27,7 @@ class WorldWorkerController extends \yii\console\Controller
             \common\modules\world\models\Mining::discover();
             $npc = new \common\modules\world\models\domain\NpcMaintenance(Yii::$app->db);
             $npc->discover();
+            \common\modules\world\models\domain\NpcCanteen::announce(Yii::$app->db);
             $handlers['world.npc.maintain'] = function (array $payload, array $job) use ($npc) { $npc->perform($payload, $job); };
             $construction = new \common\modules\world\models\domain\WorldConstruction(Yii::$app->db, $flags);
             $handlers['world.construction.finish'] = function (array $payload, array $job) use ($construction) { $construction->finish($payload, $job); };

@@ -4,7 +4,7 @@ require __DIR__ . '/world-interaction.php';
 
 use WorldInteractionFixture\Clock;
 use common\modules\world\models\{Command, Node, NodeFactory, NodeTemplate};
-use common\modules\world\models\domain\{EconomyRuntime, WorldFood, WorldGoals};
+use common\modules\world\models\domain\{EconomyRuntime, NpcCanteen, WorldFood, WorldGoals};
 use common\modules\world\modules\craft\models\domain\CraftWorkspace;
 use yii\db\Query;
 
@@ -742,13 +742,71 @@ echo 'Node-context, single-builder and one-click lodging checks passed.' . PHP_E
     $infrastructure = new \common\modules\world\models\domain\NpcInfrastructure($db);
     economyReject(static function () use ($infrastructure, $freshUser) { $infrastructure->install($freshUser); }, 'NPC_ADMIN_REQUIRED');
     $installed = $infrastructure->install(9001); $policy = $infrastructure->policy();
-    economyCheck($installed['changed'] && count($infrastructure->nodes($policy)) === 25 && $npcTotal() === $npcMoneyBefore, 'NPC setup builds the complete starting infrastructure without a redundant mini inside the warehouse, using existing money only');
+    economyCheck($installed['changed'] && count($infrastructure->nodes($policy)) === 26 && $npcTotal() === $npcMoneyBefore, 'NPC setup builds the complete starting infrastructure without a redundant mini inside the warehouse, using existing money only');
     economyCheck(!$infrastructure->install(9001)['changed'] && $npcTotal() === $npcMoneyBefore, 'NPC setup is repeatable without duplicate buildings, equipment or funding');
     $npcWarehouse = Node::requireOne(['code' => 'npc-bot-warehouse']);
     $miniTemplate = NodeTemplate::requireOne(['code' => 'mini-storage-level-6']);
     economyCheck(!$miniTemplate->permits($npcWarehouse) && !(new Query())->from('world_node')->where(['parent_id' => $npcWarehouse->id, 'node_type' => 'CHEST', 'status' => 'active'])->exists($db), 'a full warehouse neither contains nor permits a mini-storage');
     economyCheck(!(new Query())->from('world_node')->where(['root_id' => $policy['world_id'], 'node_type' => ['WORLD', 'REGION', 'SETTLEMENT']])->andWhere(['or', ['owner_user_id' => null], ['<>', 'owner_user_id', $npcUser]])->exists($db), 'world, regions and settlements belong to bot');
     if (!$app->authManager->getAssignment('world-tester', $freshUser)) $app->authManager->assign($testRole, $freshUser);
+    $mealTest = $db->beginTransaction();
+    try {
+        $node = $installed['objects']['canteen'];
+        $previousWorld = $db->beginTransaction();
+        try {
+            $db->createCommand()->update('world_node', ['code' => 'previous-kitchen', 'slug' => 'previous-kitchen'], ['id' => $node])->execute();
+            economyCheck(!$infrastructure->install(9001)['changed'] && (int)NpcCanteen::place($db)['id'] === $node, 'an existing public bot kitchen is reused even with an older code');
+            $db->createCommand()->update('world_node', ['template_id' => NodeTemplate::requireOne(['code' => 'workshop-building'])->id], ['id' => $node])->execute();
+            $db->createCommand()->update('world_npc_policy', ['last_refill_at' => 0], ['id' => $policy['id']])->execute();
+            $maintenance = new \common\modules\world\models\domain\NpcMaintenance($db);
+            $maintenance->perform(['world_id' => $policy['world_id']], ['owner_user_id' => $npcUser]);
+            $newNode = (int)NpcCanteen::place($db)['id'];
+            economyCheck($newNode !== $node && NpcCanteen::offer($db, $newNode) !== null, 'the periodic NPC sweep equips a previously installed camp');
+        } finally { $previousWorld->rollBack(); }
+        Clock::$at = (new DateTimeImmutable('2026-10-23 06:00:00', new DateTimeZone('Europe/Moscow')))->getTimestamp();
+        $db->createCommand()->update('world_player_health', ['hp' => 50], ['user_id' => $freshUser])->execute();
+        $db->createCommand()->delete('world_health_event', ['user_id' => $freshUser])->execute();
+        $menu = WorldFood::kitchen($db, $freshUser, $node);
+        $offer = $menu['offer'];
+        $purchase = ['unit_price' => $offer['unit_price'], 'starts_at' => $menu['meal']['current']['starts_at']];
+        economyCheck($offer['unit_price'] === '8.0000' && !$menu['meal_used'], 'public canteen offers the catalog dish to a visitor');
+        $events = (new Query())->from('game_outbox')->where(['event_type' => 'world.canteen.serving']);
+        $db->createCommand()->update('world_node', ['visibility' => 'private'], ['id' => $policy['site_node_id']])->execute();
+        NpcCanteen::announce($db);
+        economyCheck(!$events->exists($db), 'a private camp never announces a public meal');
+        $db->createCommand()->update('world_node', ['visibility' => 'public'], ['id' => $policy['site_node_id']])->execute();
+        NpcCanteen::announce($db); NpcCanteen::announce($db);
+        $facts = json_decode($events->one($db)['payload_json'], true);
+        economyCheck((int)$events->count('*', $db) === 1 && $facts['meal_code'] === 'breakfast' && $facts['unit_price'] === $offer['unit_price']
+            && $facts['activity']['node_id'] === $node && $facts['ends_at'] === $menu['meal']['current']['ends_at'], 'two worker passes announce breakfast once with the venue, period and actual price');
+        $item = (new Query())->select('id')->from('craft_item')->where(['code' => $offer['code']])->scalar($db);
+        $db->createCommand()->update('craft_inventory', ['item_quantity' => 0], ['user_id' => $freshUser, 'item_id' => $item])->execute();
+        $order = static function (array $terms, string $key, int $revision) use ($db, $node, $offer, $freshUser) {
+            return Command::run($freshUser, $key, 'world.food.consume', ['kitchen_node_id' => $node, 'code' => $offer['code'], 'health_revision' => $revision, 'purchase' => $terms],
+                static fn($op) => WorldFood::consume($db, $freshUser, $offer['code'], $revision, $op, $node, $terms));
+        };
+        $revision = $menu['health']['revision'];
+        $wallet = (new Query())->select('credit')->from('persone')->where(['user_id' => $freshUser]);
+        $db->createCommand()->update('persone', ['credit' => '7.0000'], ['user_id' => $freshUser])->execute();
+        economyReject(fn() => $order($purchase, bin2hex(random_bytes(16)), $revision), 'INSUFFICIENT_CREDIT');
+        $db->createCommand()->update('persone', ['credit' => '20.0000'], ['user_id' => $freshUser])->execute();
+        economyReject(fn() => $order(array_replace($purchase, ['unit_price' => '1.0000']), bin2hex(random_bytes(16)), $revision), 'MEAL_OFFER_CHANGED');
+        $before = $npcTotal();
+        $key = bin2hex(random_bytes(16));
+        $result = $order($purchase, $key, $revision);
+        economyCheck($result['paid_cr'] === '8.0000' && $result['restored_hp'] === 15 && $result === $order($purchase, $key, $revision)
+            && (float)$wallet->scalar($db) === 12.0 && $before === $npcTotal(), 'a visitor with an empty backpack eats once, pays the canteen treasury once and gets the same receipt on retry');
+        economyCheck(WorldFood::kitchen($db, $freshUser, $node)['meal_used'], 'the purchased portion uses the shared kitchen meal window');
+        economyReject(fn() => $order($purchase, bin2hex(random_bytes(16)), $result['health']['revision']), 'MEAL_UNAVAILABLE');
+        Clock::$at += 4 * 3600;
+        NpcCanteen::announce($db);
+        economyCheck((int)$events->count('*', $db) === 1, 'no announcement during a break');
+        economyReject(fn() => $order($purchase, bin2hex(random_bytes(16)), $result['health']['revision']), 'MEAL_UNAVAILABLE');
+        Clock::$at += 2 * 3600;
+        NpcCanteen::announce($db);
+        economyCheck((int)$events->count('*', $db) === 2, 'lunch opens with a new invitation');
+        economyReject(fn() => $order($purchase, bin2hex(random_bytes(16)), $result['health']['revision']), 'MEAL_OFFER_CHANGED');
+    } finally { $mealTest->rollBack(); Clock::$at = null; }
     $db->createCommand()->update('world_player_health', ['hp' => 100], ['user_id' => $freshUser])->execute();
     $waterNode = \common\modules\world\models\Node::requireOne(['code' => 'npc-bot-water']);
     $wageWallet = \common\modules\world\modules\economy\value\Money::parse((string)(new Query())->select('credit')->from('persone')->where(['user_id' => $freshUser])->scalar($db));

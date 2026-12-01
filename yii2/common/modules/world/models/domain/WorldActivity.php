@@ -14,7 +14,7 @@ class WorldActivity
 {
     public const TYPES = ['world.source.completed', 'world.mining.completed', 'world.construction.started', 'world.construction.finished',
         'world.repair.started', 'world.building.repaired', 'world.crop.dig', 'world.crop.sow', 'world.crop.harvested',
-        'world.build.hiring', 'world.repair.hiring', 'world.mine.stock-arrived', 'world.sale.listed'];
+        'world.build.hiring', 'world.repair.hiring', 'world.mine.stock-arrived', 'world.sale.listed', 'world.canteen.serving'];
     public function __construct(private readonly Connection $db) {}
 
     public static function context(Connection $db, int $id): array
@@ -33,7 +33,7 @@ class WorldActivity
     {
         if (!$db->getTransaction()) throw new \LogicException('Activity requires a source transaction.');
         $context = self::context($db, $node);
-        if ($context['audience_user_id'] !== null && in_array($type, ['world.build.hiring', 'world.repair.hiring', 'world.sale.listed'], true)) return;
+        if ($context['audience_user_id'] !== null && in_array($type, ['world.build.hiring', 'world.repair.hiring', 'world.sale.listed', 'world.canteen.serving'], true)) return;
         $db->createCommand()->insert('game_outbox', [
             'id' => bin2hex(random_bytes(16)), 'operation_id' => $operation, 'user_id' => $user,
             'event_type' => $type, 'event_version' => 1, 'created_at' => time(),
@@ -55,10 +55,11 @@ class WorldActivity
             'actor' => $type === 'world.source.completed' && isset($payload['actor']) ? array_intersect_key($payload['actor'], ['id' => true, 'name' => true]) : null,
             'items' => array_map(static fn(array $item) => array_intersect_key($item, ['code' => true, 'name' => true, 'quantity' => true]), $materials)];
         if (in_array($type, ['world.build.hiring', 'world.repair.hiring'], true)) $data['labor_budget'] = $payload['labor_budget'];
-        if (in_array($type, ['world.mine.stock-arrived', 'world.sale.listed'], true)) {
+        if (in_array($type, ['world.mine.stock-arrived', 'world.sale.listed', 'world.canteen.serving'], true)) {
             $data['resource'] = array_intersect_key($payload['resource'], ['name' => true, 'code' => true]);
         }
-        if ($type === 'world.sale.listed') $data['unit_price'] = $payload['unit_price'];
+        if (in_array($type, ['world.sale.listed', 'world.canteen.serving'], true)) $data['unit_price'] = $payload['unit_price'];
+        if ($type === 'world.canteen.serving') $data += array_intersect_key($payload, array_flip(['meal_code', 'starts_at', 'ends_at']));
         $this->append((string)$event['id'], 'object', $data, $context['audience_user_id']);
     }
 
@@ -96,7 +97,7 @@ class WorldActivity
         $rank = new Expression("CASE
             WHEN a.event_type IN ('world.build.hiring', 'world.repair.hiring') THEN 1
             WHEN a.event_type = 'world.construction.finished' AND origin.hierarchy_level <= 4 THEN 1
-            WHEN a.event_type IN ('world.construction.started', 'world.construction.finished', 'world.mine.stock-arrived', 'world.sale.listed') THEN 2
+            WHEN a.event_type IN ('world.construction.started', 'world.construction.finished', 'world.mine.stock-arrived', 'world.sale.listed', 'world.canteen.serving') THEN 2
             WHEN a.event_type IN ('world.source.completed', 'world.building.repaired', 'world.crop.harvested') THEN 3
             ELSE 4 END");
         $visibleNodes = Node::visibleTo($user)->select(['id', 'hierarchy_level']);

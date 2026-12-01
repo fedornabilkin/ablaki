@@ -77,8 +77,18 @@ class EconomyApiController extends CoreController
         if (!is_int($revision) || $revision < 0) throw new GameError('INVALID_HEALTH_REVISION', 'Обновите состояние здоровья.', 422);
         $node = Yii::$app->request->post('kitchen_node_id'); $node = $node === null ? null : $this->id($node);
         $payload = ['code' => $code, 'health_revision' => $revision]; if ($node !== null) $payload['kitchen_node_id'] = $node;
-        return $this->command('world.food.consume', $payload, static function ($operation) use ($code, $revision, $node) {
-            return WorldFood::consume(Yii::$app->db, (int)Yii::$app->user->id, $code, $revision, $operation, $node);
+        $purchase = null;
+        if (array_key_exists('purchase', Yii::$app->request->bodyParams)) {
+            $input = Yii::$app->request->post('purchase');
+            if (!$node || !is_array($input) || !is_int($input['starts_at'] ?? null) || !is_string($input['unit_price'] ?? null)
+                || !preg_match('/^(0|[1-9][0-9]{0,14})\.[0-9]{4}$/D', $input['unit_price'])) {
+                throw new GameError('INVALID_MEAL_OFFER', 'Выберите порцию из меню столовой.', 422);
+            }
+            $purchase = ['starts_at' => $input['starts_at'], 'unit_price' => $input['unit_price']];
+            $payload['purchase'] = $purchase;
+        }
+        return $this->command('world.food.consume', $payload, static function ($operation) use ($code, $revision, $node, $purchase) {
+            return WorldFood::consume(Yii::$app->db, (int)Yii::$app->user->id, $code, $revision, $operation, $node, $purchase);
         });
     }
     public function actionGoal(): array
