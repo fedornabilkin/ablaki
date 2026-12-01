@@ -108,7 +108,9 @@ class UserController extends Controller
 
     public function actionHeartbeat(): array
     {
-        // Auth persists latest_activity before this and every other authenticated action.
+        if (Yii::$app->request->isPost && Yii::$app->request->getBodyParam('visit') === true) {
+            \common\modules\world\models\domain\NpcElixirSupply::onVisit(Yii::$app->db, (int)Yii::$app->user->id, false);
+        }
         return $this->actionOnlineCount();
     }
 

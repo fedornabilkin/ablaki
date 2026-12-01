@@ -222,11 +222,21 @@ final class WorldSources
                     if ($db->createCommand()->update('world_source_work', ['status' => 'completed', 'target_storage_id' => (int)$target['id'], 'active_key' => null, 'blocked_code' => null, 'blocked_message' => null, 'completed_at' => time(), 'operation_id' => $delivery], ['id' => $work['id'], 'status' => 'pending'])->execute() !== 1) {
                         throw new \RuntimeException('Source completion write failed.');
                     }
+                    $context = WorldActivity::context($db, $node);
+                    if ($db->getTableSchema('world_automation_log')) {
+                        $context['diary_user'] = $user;
+                        CharacterAutomation::log($db, (int)$place->root_id, $user, 'source_completed', $node, null, [
+                            'work_id' => (int)$work['id'], 'action' => $work['action_code'], 'quantity' => array_sum($definition['output']),
+                            'items' => $definition['output'], 'item_names' => array_column($issuedItems, 'name', 'code'),
+                            'earned_cr' => $definition['employment']['reward_cr'] ?? '0.0000',
+                            'experience' => min($xp, max(0, 9900 - (int)($skill['experience'] ?? 0))),
+                        ]);
+                    }
                     $actor = (new Query())->select(['id', 'username'])->from('user')->where(['id' => $user])->one($db);
                     $db->createCommand()->insert('game_outbox', [
                         'id' => bin2hex(random_bytes(16)), 'operation_id' => $delivery, 'user_id' => $user,
                         'event_type' => 'world.source.completed', 'event_version' => 1, 'created_at' => time(),
-                        'payload_json' => json_encode(['activity' => WorldActivity::context($db, $node),
+                        'payload_json' => json_encode(['activity' => $context,
                             'work_id' => (int)$work['id'], 'actor' => ['id' => $user, 'name' => (string)($actor['username'] ?? '')],
                             'items' => $issuedItems], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
                     ])->execute();

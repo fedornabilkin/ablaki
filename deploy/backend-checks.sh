@@ -23,7 +23,7 @@ case "${1:?Choose isolated, database or mariadb}" in
     php tests/release/reset-ci-database.php
     php tests/release/world-rating.php
     php tests/release/reset-ci-database.php
-    php tests/release/world-character-automation.php
+    php tests/release/world-bot-automation.php
     php tests/release/user-activity.php
     ;;
   *) exit 2 ;;

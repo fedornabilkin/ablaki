@@ -11,7 +11,7 @@ use yii\db\Query;
 /** The maximum wage is reserved at start. Owner time is free; unused reserve is released. */
 final class BuildPayment
 {
-    public static function settle(Build $build, string $operation): void
+    public static function settle(Build $build, string $operation, ?int $automationFinisher = null): void
     {
         if (!$build->commitment_id) {
             return;
@@ -77,6 +77,11 @@ final class BuildPayment
             $first->paid_amount = $amount->decimal();
             if (!$first->save(false)) {
                 throw new \RuntimeException('Payroll receipt failed.');
+            }
+            // The final automated worker records this payment with its existing completion receipt.
+            if ((int)$user !== $automationFinisher && $db->getTableSchema('world_automation_log')) {
+                domain\CharacterAutomation::log($db, (int)$build->node->root_id, (int)$user, $build->isRepair() ? 'repair_paid' : 'build_paid',
+                    (int)$build->node_id, null, ['build_id' => (int)$build->id, 'earned_cr' => $amount->decimal()]);
             }
             $account['amount'] = $balance->decimal();
             $account['reserved'] = $reserved->decimal();

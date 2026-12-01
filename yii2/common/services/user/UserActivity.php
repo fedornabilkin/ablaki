@@ -1,7 +1,9 @@
 <?php
 namespace common\services\user;
 
-use yii\db\Connection;
+use common\modules\world\models\domain\AbsencePeriods;
+use common\modules\world\support\Locks;
+use yii\db\{Connection, Query};
 
 /** Legacy user.latest_activity stores Moscow wall time (DATETIME, without a zone). */
 class UserActivity
@@ -30,7 +32,24 @@ class UserActivity
     {
         if ($userId < 1 || !self::available($db)) return;
         $date = self::date($now);
-        // One atomic write on every authenticated request, even within the same minute.
+        // Most requests only advance presence. Recheck a possible return under the player lock
+        // so the login hook and simultaneous tabs capture precisely one interval.
+        if ($db->getTableSchema('world_absence')) {
+            $seen = (new Query())->select('latest_activity')->from('{{%user}}')->where(['id' => $userId])->scalar($db);
+            $previous = self::timestamp($seen ?: null);
+            if ($previous !== null && $now - $previous >= 60) {
+                $db->transaction(function () use ($db, $userId, $now, $date) {
+                    $row = (new Locks($db))->row('{{%user}}', ['id' => $userId]);
+                    $previous = self::timestamp($row['latest_activity'] ?? null);
+                    if (!$row || ($previous !== null && $previous >= $now)) return;
+                    if ($previous !== null && $now - $previous >= 60) {
+                        (new AbsencePeriods($db))->returned($userId, $previous, $now);
+                    }
+                    $db->createCommand()->update('{{%user}}', ['latest_activity' => $date], ['id' => $userId])->execute();
+                });
+                return;
+            }
+        }
         // A delayed request cannot move the timestamp backwards.
         $db->createCommand()->update('{{%user}}', ['latest_activity' => $date], [
             'and', ['id' => $userId], ['or', ['latest_activity' => null], ['<=', 'latest_activity', $date]],

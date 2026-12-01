@@ -189,6 +189,9 @@ class WorldTree
         }
         $delta = (int)$parent['depth'] + 1 - (int)$node['depth'];
         $this->db->createCommand()->update('world_node', ['depth' => new Expression('[[depth]] + :delta', [':delta' => $delta]), 'revision' => new Expression('[[revision]] + 1'), 'updated_at' => time()], ['id' => $ids])->execute();
+        if ((int)$node['parent_id'] !== $parentId && $this->db->getTableSchema('world_absence_move')) {
+            $this->db->createCommand()->insert('world_absence_move', ['node_id' => $id, 'old_parent' => $node['parent_id'], 'moved_at' => time()])->execute();
+        }
         $this->db->createCommand()->update('world_node', ['parent_id' => $parentId, 'position_x' => $position['x'], 'position_y' => $position['y']], ['id' => $id])->execute();
         if (!(new Query())->from('world_map_cell')->where(['parent_id' => $parentId, 'x' => $position['x'], 'y' => $position['y']])->exists($this->db))
             $this->db->createCommand()->insert('world_map_cell', ['parent_id' => $parentId, 'x' => $position['x'], 'y' => $position['y'], 'state' => 'open', 'price' => '0.0000', 'operation_id' => null, 'created_at' => time(), 'updated_at' => time()])->execute();

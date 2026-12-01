@@ -162,6 +162,8 @@ class Crafting
             return 'Объединено: ' . trim($item['name']) . ' × ' . $moved;
         }
 
+        if ($action === 'discard' && $this->s->db->getTableSchema('world_find_policy'))
+            throw new ConflictHttpException('Выбросить предмет можно на общественной свалке.');
         $item = $this->item($id, $action !== 'discard');
         if ($action === 'discard' && !(int)$item['destroyable']) {
             throw new ConflictHttpException('Этот предмет нельзя удалить.');

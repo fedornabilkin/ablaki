@@ -106,6 +106,7 @@ class WorldEntityCatalog
     public static function label(string $field): string
     {
         return [
+            'find_percent'=>'Вероятность находки, %', 'loss_percent'=>'Вероятность потери, %', 'long_walk_seconds'=>'Длительный переход, секунд',
             'enabled'=>'Включено', 'share_bps'=>'Доля выручки (8000 = 80%)', 'interval_seconds'=>'Интервал, секунд', 'daily_limit_cr'=>'Дневной лимит, Cr', 'target_cr'=>'Целевой свободный бюджет источника, Cr',
             'sales_cr'=>'Полученная выручка, Cr', 'eligible_cr'=>'Доступно для пополнения, Cr', 'funded_cr'=>'Всего пополнено, Cr', 'day_spent_cr'=>'Пополнено за день, Cr',
             'day_key'=>'День по Москве', 'carry'=>'Остаток округления', 'last_refill_at'=>'Последнее пополнение', 'site_id'=>'Стоянка', 'channel'=>'Канал продажи',

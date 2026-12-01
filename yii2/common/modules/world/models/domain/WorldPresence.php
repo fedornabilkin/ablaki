@@ -55,7 +55,7 @@ final class WorldPresence
         $items = [];
         foreach ($ids as $id) $items[] = ['node_id' => (int)$id, 'count' => $counts[$id] ?? 0];
         $current = $this->current($user, $now);
-        $state = ['enabled' => $this->ready(), 'current' => $current, 'items' => $items, 'ttl' => self::TTL, 'server_time' => $now];
+        $state = ['enabled' => $this->ready(), 'ground_enabled' => $this->db->getTableSchema('world_ground_item') !== null, 'current' => $current, 'items' => $items, 'ttl' => self::TTL, 'server_time' => $now];
         if ($this->timed() && $place['status'] === 'active') {
             $sameJourney = ($current['journey']['target_node_id'] ?? null) === $node;
             $to = $sameJourney ? $current['journey']['to'] : (new WorldWalk($this->db))->anchor($node);
@@ -98,8 +98,12 @@ final class WorldPresence
                     'walk_speed_mm_s' => $route['speed_mm_s']];
             }
         }
+        if ($newDestination && isset($values['walk_world_id'])) {
+            (new AbsencePeriods($this->db))->depart($user, $values['walk_world_id'], $node, $now, $values['walk_arrives_at']);
+        }
         if (!$revision) $this->db->createCommand()->insert('world_presence', ['user_id' => $user] + $values)->execute();
         else $this->db->createCommand()->update('world_presence', $values, ['user_id' => $user, 'revision' => $revision])->execute();
+        if ($newDestination && isset($route)) (new WorldFinds($this->db))->walk($user, $current, $route, $now);
         if ($newDestination) RealtimeWake::afterCommit($this->db);
         return ['current' => $this->current($user, $now)];
     }

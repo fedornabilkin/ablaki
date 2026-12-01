@@ -2,6 +2,7 @@
 namespace common\modules\world\support;
 
 use common\modules\world\models\domain\EconomyRuntime;
+use common\modules\world\models\domain\NpcElixirSupply;
 use common\modules\world\models\domain\WorldFlags;
 use yii\db\Connection;
 
@@ -39,6 +40,15 @@ final class CommandPipeline
             $following = $next;
             $next = static fn(CommandRequest $request): array => $stage->handle($request, $following);
         }
-        return $next($command);
+        $result = $next($command);
+        // Only a freshly committed interactive command can trigger a supply. Heartbeats,
+        // retries, background simulation and administrative changes are not player actions.
+        if (\Yii::$app instanceof \yii\web\Application && !$this->db->getTransaction()
+            && !$command->administrative && ($result['operation_id'] ?? null) === $command->operationId
+            && (int)\Yii::$app->user->id === $command->userId && !str_contains($command->type, 'heartbeat')
+            && empty($command->payload['heartbeat'])) {
+            NpcElixirSupply::onVisit($this->db, $command->userId, true);
+        }
+        return $result;
     }
 }

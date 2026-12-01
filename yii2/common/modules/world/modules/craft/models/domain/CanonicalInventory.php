@@ -107,12 +107,90 @@ class CanonicalInventory
     {
         (new CraftOperationJournal($this->s))->movement($user, $row, $quantity, $source, $destination, $reason);
     }
-    private function insert(int $user, array $storage, array $item, int $quantity, int $position): array
+    private function insert(?int $user, array $storage, array $item, int $quantity, int $position): array
     {
         $row = ['user_id' => $user, 'storage_id' => $storage['id'], 'container_id' => $storage['kind'] === 'chest' ? $storage['container_inventory_id'] : null, 'item_id' => $item['id'], 'item_quantity' => $quantity, 'slot' => $position];
         $this->db->createCommand()->insert('craft_inventory', $row)->execute();
         return ['id' => (int)$this->db->getLastInsertID(), 'revision' => 1] + $row;
     }
+    /** Called under the same catalog and owner locks as ordinary transfers. */
+    public function newGroundFind(int $user, array $storage, int $position, array $item): int
+    {
+        $this->transaction();
+        $row = $this->insert(null, $storage, $item, 1, $position);
+        $this->equipment->create($row, $item, 1);
+        $this->touch([(int)$storage['id']]);
+        $this->record($user, $row, 1, null, (int)$storage['id'], 'world.find');
+        return (int)$row['id'];
+    }
+
+    /** Snapshot of transferable quantities, in a bounded number of queries even at a busy dump. */
+    public function groundAvailability(array $rows, array $items, bool $dropping = true): array
+    {
+        if (!$rows) return [];
+        $ids = array_column($rows, 'id');
+        $itemIds = array_keys($items);
+        $roles = array_flip(array_merge(
+            (new Query())->select('item_id')->from('craft_station')->where(['item_id' => $itemIds])->column($this->db),
+            (new Query())->select('item_id')->from('craft_recipe_tool')->where(['item_id' => $itemIds])->column($this->db)
+        ));
+        $units = (new Query())->from('craft_equipment_instance')->where(['inventory_id' => $ids, 'status' => 'active'])->all($this->db);
+        $counts = array_count_values(array_column($units, 'inventory_id'));
+        $available = array_count_values(array_column((new ProductionReservations($this->db))->freeEquipment($units), 'inventory_id'));
+        $reserved = (new Query())->select(['amount' => new Expression('SUM([[quantity]])'), 'inventory_id'])->from('inventory_reservation')
+            ->where(['inventory_id' => $ids, 'released_at' => null])->groupBy('inventory_id')->indexBy('inventory_id')->column($this->db);
+        $nonempty = array_flip((new Query())->select('s.container_inventory_id')->distinct()->from(['s' => 'craft_storage'])
+            ->innerJoin(['i' => 'craft_inventory'], 'i.storage_id=s.id')->where(['s.container_inventory_id' => $ids])->andWhere(['>', 'i.item_quantity', 0])->column($this->db));
+        $result = [];
+        foreach ($rows as $row) {
+            $id = (int)$row['id'];
+            $item = $items[$row['item_id']];
+            $quantity = (int)$row['item_quantity'];
+            $free = max(0, $quantity - (int)($reserved[$id] ?? 0));
+            if (isset($nonempty[$id]) || $item['code'] === \common\modules\world\models\domain\ShelterCatalog::CODE || ($dropping && !(int)$item['destroyable'])) $free = 0;
+            elseif ($this->equipment->tracked($item, isset($roles[$item['id']]))) {
+                $free = ($counts[$id] ?? 0) === $quantity ? min($free, $available[$id] ?? 0) : 0;
+            }
+            $result[$id] = $free;
+        }
+        return $result;
+    }
+
+    /** The caller authorizes the node, checks presence and resolves the ground storage server-side. */
+    public function moveGround(int $user, array $row, array $item, array $target, int $position, int $quantity, ?array $merge = null): array
+    {
+        $this->transaction();
+        $pack = $this->backpack($user);
+        $dropping = $target['kind'] === 'ground';
+        $source = (new Query())->from('craft_storage')->where(['id' => $row['storage_id'], 'status' => 'active'])->one($this->db);
+        $valid = $dropping ? $pack && (int)$pack['id'] === (int)$row['storage_id'] && (int)$row['user_id'] === $user
+            : $source && $source['kind'] === 'ground' && $row['user_id'] === null && $pack && (int)$target['id'] === (int)$pack['id'];
+        if (!$valid || $quantity < 1 || $this->groundAvailability([$row], [$item['id'] => $item], $dropping)[$row['id']] < $quantity)
+            throw new ConflictHttpException('Предмет уже перемещён, занят или недоступен.');
+        $owner = $dropping ? null : $user;
+        $id = (int)$row['id'];
+        if ($item['storage_kind'] === 'chest') {
+            $this->write($id, ['storage_id' => $target['id'], 'user_id' => $owner, 'slot' => $position]);
+            $this->db->createCommand()->update('craft_storage', ['owner_user_id' => $owner, 'status' => $dropping ? 'ground' : 'active',
+                'revision' => new Expression('[[revision]]+1')], ['container_inventory_id' => $id])->execute();
+            if (!$dropping) $this->db->createCommand()->update('craft_container', ['user_id' => $user], ['id' => $id])->execute();
+            $out = $row;
+        } else {
+            $units = (new ProductionReservations($this->db))->freeEquipment($this->equipment->units($id));
+            $ids = array_column(array_slice($units, 0, $quantity), 'id');
+            $left = (int)$row['item_quantity'] - $quantity;
+            $this->write($id, ['item_quantity' => $left, 'slot' => $left ? $row['slot'] : null, 'item_id' => $left ? $item['id'] : null]);
+            if ($merge) {
+                $this->write((int)$merge['id'], ['item_quantity' => (int)$merge['item_quantity'] + $quantity]);
+                $out = $merge;
+            } else $out = $this->insert($owner, $target, $item, $quantity, $position);
+            $this->equipment->move($ids, (int)$out['id']);
+        }
+        $this->touch([(int)$source['id'], (int)$target['id']]);
+        $this->record($user, $out, $quantity, (int)$source['id'], (int)$target['id'], $dropping ? 'ground.drop' : 'ground.pick');
+        return $out;
+    }
+
     public function innerChest(int $user, int $inventory): array
     {
         $row = (new Query())->from('craft_storage')->where(['container_inventory_id' => $inventory, 'owner_user_id' => $user, 'status' => 'active'])->one($this->db);
