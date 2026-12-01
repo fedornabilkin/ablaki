@@ -1,0 +1,7 @@
+{
+  "name": "ablakin-realtime",
+  "private": true,
+  "type": "module",
+  "scripts": { "start": "node world-socket.mjs" },
+  "dependencies": { "ws": "8.23.1" }
+}

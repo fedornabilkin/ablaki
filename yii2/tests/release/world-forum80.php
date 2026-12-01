@@ -114,7 +114,17 @@ function cropCommand($service, $action, $input) {
     $quote = $service->preview(9001, $action, $input); $key = bin2hex(random_bytes(16));
     $result = $service->execute(9001, $action, $input, $key, $quote['quote_id'], (array)$quote['expected_revisions']);
     $retry = $service->execute(9001, $action, $input, $key, $quote['quote_id'], (array)$quote['expected_revisions']);
-    checkCraft($result === $retry, $action . ' retries are idempotent'); return $result;
+    checkCraft($result === $retry, $action . ' retries are idempotent');
+    if (isset($input['bed_id'])) {
+        $type = $action === 'harvest' ? 'world.crop.harvested' : 'world.crop.' . $action;
+        $events = (new yii\db\Query())->select('payload_json')->from('game_outbox')
+            ->where(['operation_id' => $result['operation_id'], 'event_type' => $type])->column(Yii::$app->db);
+        $context = count($events) === 1 ? json_decode($events[0], true, 512, JSON_THROW_ON_ERROR)['activity'] ?? null : null;
+        $expected = in_array($action, ['dig', 'sow', 'harvest'], true)
+            ? \common\modules\world\models\domain\WorldActivity::context(Yii::$app->db, $input['bed_id']) : null;
+        checkCraft(count($events) === 1 && $context == $expected && !isset($result['activity']), $action . ' emits one correctly scoped event');
+    }
+    return $result;
 }
 $published = cropCommand($cultivation, 'publish', $publication);
 try { $cultivation->preview(9001, 'sow', ['bed_id' => $bedId, 'crop_revision_id' => $published['crop_revision_id']]); throw new RuntimeException('Undug sow accepted'); } catch (\common\modules\world\support\GameError $e) {}
@@ -227,6 +237,10 @@ rejectsMarket(function () use ($market, $gardenId, $lotId) { $market->preview(90
 marketCommand($market, 9001, $gardenId, 'price', ['inventory_id' => $lotId, 'price' => '2.5000']);
 $stale = $market->preview(9002, $gardenId, 'buy', ['inventory_id' => $lotId, 'quantity' => 1]);
 marketCommand($market, 9001, $gardenId, 'price', ['inventory_id' => $lotId, 'price' => '3.0000']);
+$offers = (new yii\db\Query())->select('payload_json')->from('game_outbox')->where(['event_type' => 'world.sale.listed'])->column($db);
+$offer = count($offers) === 1 ? json_decode($offers[0], true) : [];
+checkCraft(($offer['unit_price'] ?? null) === '2.5000' && $offer['activity']['node_id'] === $gardenId && isset($offer['resource']['code']),
+    'a public lot advertises its opening unit price once across repricing and retries');
 rejectsMarket(function () use ($market, $gardenId, $lotId, $stale) { $market->execute(9002, $gardenId, 'buy', ['inventory_id' => $lotId, 'quantity' => 1], bin2hex(random_bytes(16)), $stale['quote_id'], (array)$stale['expected_revisions']); }, 'changed sale price invalidates buyer quote');
 for ($pos = 1; $pos <= 100; $pos++) $db->createCommand()->insert('craft_inventory', ['user_id' => 9002, 'storage_id' => $buyerPack, 'slot' => $pos, 'item_id' => $draft['seed_item_id'], 'item_quantity' => 1])->execute();
 rejectsMarket(function () use ($market, $gardenId, $lotId) { marketCommand($market, 9002, $gardenId, 'buy', ['inventory_id' => $lotId, 'quantity' => 1]); }, 'full backpack rejects purchase');

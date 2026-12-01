@@ -11874,7 +11874,9 @@
         "economy_request_key": "insomnia-economy-command-0001",
         "economy_quote_id": "replace-from-preview",
         "economy_expected_revisions": "{}",
-        "economy_kitchen_node_id": "1"
+        "economy_kitchen_node_id": "1",
+        "economy_meal_starts_at": "0",
+        "economy_meal_price_cr": "8.0000"
       },
       "environmentPropertyOrder": null,
       "metaSortKey": -99,
@@ -12254,7 +12256,7 @@
       "name": "GET - Kitchen meal state",
       "url": "{{ _.baseUrl }}/v1/world/economy/kitchen/{{ _.economy_kitchen_node_id }}",
       "method": "GET",
-      "description": "Current and next Moscow meal windows, per-player meal_used shared by all kitchens, and health with backpack quantities. Only an active visible field kitchen with active ancestors is accepted.",
+      "description": "Current and next Moscow meal windows, per-player meal_used shared by all kitchens, health with backpack quantities, and offer (null or code/name/unit_price/restore_hp). Only an active visible field kitchen with active ancestors is accepted.",
       "body": {},
       "parameters": [],
       "headers": [
@@ -12306,6 +12308,44 @@
         "token": "{{ _.bearer }}"
       },
       "metaSortKey": 397,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
+    },
+    {
+      "_id": "req_world_canteen_buy_meal",
+      "parentId": "fld_e1a56479acb24b0fc1782280fd0c9402",
+      "modified": 1792604220303,
+      "created": 1792604220303,
+      "name": "POST - Buy and eat at the public canteen",
+      "url": "{{ _.baseUrl }}/v1/world/economy/food",
+      "method": "POST",
+      "description": "Read GET kitchen first. Use the offered dish code, exact price, current window start and health revision. Replace the sample price and window with the current values. Retain the same body and key on retry. Success returns paid_cr and health.",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\"request_key\": \"{{ _.economy_request_key }}\", \"code\": \"world-cooked-carrot\", \"health_revision\": {{ _.economy_health_revision }}, \"kitchen_node_id\": {{ _.economy_kitchen_node_id }}, \"purchase\": {\"unit_price\": \"{{ _.economy_meal_price_cr }}\", \"starts_at\": {{ _.economy_meal_starts_at }}}}"
+      },
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Accept",
+          "value": "application/json"
+        },
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.bearer }}"
+      },
+      "metaSortKey": 397.5,
       "isPrivate": false,
       "settingStoreCookies": true,
       "settingSendCookies": true,
@@ -13184,6 +13224,202 @@
         "disabled": false
       },
       "metaSortKey": 83,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
+    },
+    {
+      "_id": "req_world_activity",
+      "parentId": "fld_d6f58c89543b181b7c51c6abb1e2af59",
+      "modified": 1791009594237,
+      "created": 1791009594237,
+      "url": "{{ baseUrl }}/v1/world/activity?scope=object&node_id={{ _.world_node_id }}",
+      "name": "История действий объекта",
+      "description": "Объект показывает свои события всех рангов. Для событий потомков мир и регион показывают ранг 1, город и стоянка — 1–2, более глубокие объекты — 1–3. Начало стройки имеет ранг 2, завершение ремонта и сбор урожая — 3, заказ на ремонт, вскапывание и посев — 4. Набор помощников на стройку или ремонт имеет ранг 1 и labor_budget с общим фондом оплаты. Поступление отсутствовавшего ресурса в склад шахты и выставление партии на продажу имеют ранг 2 и resource с code/name. При продаже unit_price содержит цену за единицу. world.canteen.serving (ранг 2) содержит meal_code, starts_at, ends_at, resource и цену порции unit_price. Поле rank содержит ранг события, node_id указывает исходный объект. Передавайте next_cursor как cursor для истории и cursor как after для новых событий. Доступ проверяется при каждом чтении.",
+      "method": "GET",
+      "body": {},
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Accept",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.bearer }}",
+        "disabled": false
+      },
+      "metaSortKey": 139,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
+    },
+    {
+      "_id": "req_world_activity-personal",
+      "parentId": "fld_d6f58c89543b181b7c51c6abb1e2af59",
+      "modified": 1791009594237,
+      "created": 1791009594237,
+      "url": "{{ baseUrl }}/v1/world/activity?scope=personal",
+      "name": "Личные сигналы",
+      "description": "Приватные notification.created; получение не отмечает прочитанным.",
+      "method": "GET",
+      "body": {},
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Accept",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.bearer }}",
+        "disabled": false
+      },
+      "metaSortKey": 139,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
+    },
+    {
+      "_id": "req_world_notifications-center",
+      "parentId": "fld_d6f58c89543b181b7c51c6abb1e2af59",
+      "modified": 1791009594237,
+      "created": 1791009594237,
+      "url": "{{ baseUrl }}/v1/notifications",
+      "name": "Общий центр: 30 уведомлений",
+      "description": "next_cursor передавать как cursor; target разрешается по текущим правам.",
+      "method": "GET",
+      "body": {},
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Accept",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.bearer }}",
+        "disabled": false
+      },
+      "metaSortKey": 139,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
+    },
+    {
+      "_id": "req_world_notifications-count",
+      "parentId": "fld_d6f58c89543b181b7c51c6abb1e2af59",
+      "modified": 1791009594237,
+      "created": 1791009594237,
+      "url": "{{ baseUrl }}/v1/notifications/unread-count",
+      "name": "Общий центр: счётчик",
+      "description": "Все непрочитанные записи владельца.",
+      "method": "GET",
+      "body": {},
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Accept",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.bearer }}",
+        "disabled": false
+      },
+      "metaSortKey": 139,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
+    },
+    {
+      "_id": "req_world_notifications-read",
+      "parentId": "fld_d6f58c89543b181b7c51c6abb1e2af59",
+      "modified": 1791009594237,
+      "created": 1791009594237,
+      "url": "{{ baseUrl }}/v1/notifications/1/read",
+      "name": "Общий центр: прочитать запись",
+      "description": "Замените ID своей записи.",
+      "method": "POST",
+      "body": {},
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Accept",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.bearer }}",
+        "disabled": false
+      },
+      "metaSortKey": 139,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
+    },
+    {
+      "_id": "req_world_notifications-read-all",
+      "parentId": "fld_d6f58c89543b181b7c51c6abb1e2af59",
+      "modified": 1791009594237,
+      "created": 1791009594237,
+      "url": "{{ baseUrl }}/v1/notifications/read-all",
+      "name": "Общий центр: прочитать все",
+      "description": "Idempotency-Key сохранять при повторе; новые уведомления остаются непрочитанными.",
+      "method": "POST",
+      "body": {},
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Accept",
+          "value": "application/json"
+        },
+        {
+          "name": "Idempotency-Key",
+          "value": "{{ _.world_request_key }}"
+        }
+      ],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.bearer }}",
+        "disabled": false
+      },
+      "metaSortKey": 139,
       "isPrivate": false,
       "settingStoreCookies": true,
       "settingSendCookies": true,

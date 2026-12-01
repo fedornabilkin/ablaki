@@ -142,9 +142,9 @@ final class WorldFood
         $meal = self::mealWindow(null, $db); $current = $meal['current'];
         $used = $current && self::events($db, $user)->andWhere(['kind' => 'food:kitchen:' . $current['code']])
             ->andWhere(['>=', 'created_at', $current['starts_at']])->andWhere(['<', 'created_at', $current['ends_at']])->exists($db);
-        return ['node_id' => $node, 'meal' => $meal, 'meal_used' => (bool)$used, 'health' => self::state($db, $user), 'server_time' => time()];
+        return ['node_id' => $node, 'meal' => $meal, 'meal_used' => (bool)$used, 'offer' => NpcCanteen::offer($db, $node), 'health' => self::state($db, $user), 'server_time' => time()];
     }
-    public static function consume(Connection $db, int $user, string $code, int $expected, string $operation, ?int $kitchen = null): array
+    public static function consume(Connection $db, int $user, string $code, int $expected, string $operation, ?int $kitchen = null, ?array $purchase = null): array
     {
         $revision = EconomyRuntime::current($db); $food = $revision['profile']['items'][$code] ?? null;
         if (!$food || !isset($food['restore_health'])) throw new GameError('NOT_FOOD', 'Выберите еду из действующего каталога.', 422);
@@ -153,19 +153,24 @@ final class WorldFood
         self::hunger($db, $user);
         $state = self::state($db, $user);
         $selected = null; foreach ($state['foods'] as $candidate) if ($candidate['code'] === $code) $selected = $candidate;
-        if (!$selected || !$selected['quantity']) throw new GameError('FOOD_UNAVAILABLE', 'Положите порцию этого блюда в рюкзак.', 409);
+        if ($purchase === null && (!$selected || !$selected['quantity'])) throw new GameError('FOOD_UNAVAILABLE', 'Положите порцию этого блюда в рюкзак.', 409);
         $meal = $kitchen === null ? null : self::kitchen($db, $user, $kitchen);
         if ($meal && (!$meal['meal']['current'] || $meal['meal_used'])) throw new GameError('MEAL_UNAVAILABLE', $meal['meal_used'] ? 'Этот приём пищи уже использован сегодня.' : 'Кухня принимает гостей в часы завтрака, обеда и ужина.', 409);
         if (!$meal && $state['disorder_until']) throw new GameError('FOOD_DISORDER', 'Пищевое расстройство: дождитесь восстановления или поешьте в полевой кухне.', 409);
         $item = (new Query())->from('craft_item')->where(['code' => $code, 'active' => 1, 'kind' => 'consumable'])->one($db);
         if (!$item) throw new GameError('FOOD_UNAVAILABLE', 'Это блюдо временно недоступно.', 409);
-        $store = new CraftStorage($db); $store->operationId = $operation; $store->move($user, $item, -1);
+        if ($purchase !== null) {
+            if (!$meal) throw new GameError('KITCHEN_UNAVAILABLE', 'Выберите общественную столовую.', 422);
+            NpcCanteen::pay($db, $user, $meal, $code, $purchase, $operation);
+        } else {
+            $store = new CraftStorage($db); $store->operationId = $operation; $store->move($user, $item, -1);
+        }
         $over = !$meal && $selected['repeat_remaining'] === 0;
         $delta = $meal ? (int)$food['restore_health'] : ($over ? -4 : $selected['restore_hp']);
         $kind = $meal ? 'food:kitchen:' . $meal['meal']['current']['code'] : ($over ? 'food:disorder:' . $code : 'food:' . $code);
         $result = self::change($db, $user, $delta, $kind, $operation);
         $db->createCommand()->insert('craft_event', ['user_id' => $user, 'action' => 'food', 'item_id' => $item['id'], 'quantity' => 1, 'credit_change' => 0, 'created_at' => time()])->execute();
-        return ['health' => $result, 'restored_hp' => $result['hp'] - $state['hp'], 'food_name' => $food['name'], 'consumed_quantity' => 1,
+        return ['health' => $result, 'restored_hp' => $result['hp'] - $state['hp'], 'food_name' => $food['name'], 'consumed_quantity' => 1, 'paid_cr' => $purchase['unit_price'] ?? null,
             'message' => $over ? 'Слишком много одинаковой еды: пищевое расстройство, −4 HP. Следите за разнообразием блюд.' : 'Порция съедена.', 'changed_node_ids' => $kitchen ? [$kitchen] : []];
     }
 }

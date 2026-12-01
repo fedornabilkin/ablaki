@@ -117,7 +117,8 @@ class WorldBuildingRepair
             $this->db->createCommand()->update('world_registry', ['content_revision' => new Expression('[[content_revision]]+1')], ['id' => 1])->execute();
             $result = ['changed_node_ids' => $ids, 'changed_storage_ids' => array_values(array_unique(array_merge($storages, $locations)))];
             (new WorldTree($this->db))->audit($user, 'world.building.repair', 'Ремонт из бюджета постройки', $terms, ['id' => $payload['node_id'], 'condition' => $terms['repair']['condition_after'], 'operational_status' => $terms['status_after'], 'transfer_id' => $transfer], $operation);
-            $bus->emit($operation, $user, 'world.building.repaired', $result); return $result;
+            $bus->emit($operation, $user, 'world.building.repaired', $result + ['activity' => WorldActivity::context($this->db, $payload['node_id'])]);
+            return $result;
         });
     }
 }

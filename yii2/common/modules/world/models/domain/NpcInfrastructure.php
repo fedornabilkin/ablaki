@@ -53,7 +53,7 @@ final class NpcInfrastructure
         $policy = $policy ?? $this->policy(); if (!$policy || !$policy['site_node_id']) return false;
         $nodes = array_column($this->nodes($policy), null, 'code');
         $codes = ['mine', 'forge', 'workshop', 'water', 'meadow', 'sand', 'clay', 'stone', 'forest', 'trap-1', 'trap-2', 'warehouse'];
-        if (!isset($nodes['npc-bot-north-site'], $nodes['npc-bot-drilling'])) return false;
+        if (!isset($nodes['npc-bot-north-site'], $nodes['npc-bot-drilling']) || !NpcCanteen::place($this->db)) return false;
         foreach ($codes as $code) if (!isset($nodes['npc-bot-' . $code]) || ($code !== 'warehouse' && !isset($nodes['npc-bot-mini-' . $nodes['npc-bot-' . $code]['id']]))) return false;
         if ((new Query())->from('world_node')->where(['root_id' => $policy['world_id'], 'status' => 'active', 'node_type' => ['WORLD', 'REGION', 'SETTLEMENT']])
             ->andWhere(['or', ['owner_user_id' => null], ['<>', 'owner_user_id', $policy['bot_user_id']]])->exists($this->db)) return false;
@@ -113,6 +113,7 @@ final class NpcInfrastructure
                 $node = $this->object($template, $site, (int)$bot['id'], $name, 'npc-bot-' . $code, $role, $author, $operation); $objects[$code] = $node;
                 if ($role !== 'warehouse') $this->mini($node, (int)$bot['id'], $author, $operation);
             }
+            $objects['canteen'] = $this->canteen($site, $author, $operation);
             $this->retireWarehouseMini($objects['warehouse'], (int)$bot['id'], $author, $operation);
             $drill = $this->object('drilling-rig', $objects['mine'], (int)$bot['id'], 'Буровая установка', 'npc-bot-drilling', 'equipment', $author, $operation);
             $this->stations($objects['forge'], ['classic-furnace', 'classic-anvil'], (int)$bot['id'], $operation);
@@ -124,6 +125,29 @@ final class NpcInfrastructure
                 'objects' => array_map(static fn($node) => (int)$node->id, $objects), 'drilling_node_id' => (int)$drill->id,
                 'funding' => 'existing_funds', 'money_created_cr' => '0.0000'];
         });
+    }
+    /** Upgrade established camps during upkeep. Leave closed canteens to the administrator. */
+    public function addMissingCanteen(array $policy, string $operation): void
+    {
+        if ((int)$policy['world_id'] !== EconomyRuntime::world($this->db)
+            || Node::find()->where(['code' => 'npc-bot-canteen'])->exists($this->db) || NpcCanteen::place($this->db)) return;
+        $site = Node::visibleTo(0)->andWhere(['id' => $policy['site_node_id'], 'owner_user_id' => $policy['bot_user_id']])->one($this->db);
+        if (!$site || !$this->managed($site->getAttributes(), ['camp']) || !NodeAvailability::activePath($this->db, (int)$site->id)) return;
+        try {
+            $this->db->transaction(function () use ($site, $policy, $operation) {
+                $this->canteen($site, (int)$policy['bot_user_id'], $operation);
+                $this->db->createCommand()->update('world_registry', ['content_revision' => new Expression('[[content_revision]]+1')], ['id' => 1])->execute();
+            });
+        } catch (GameError $error) {
+            if ($error->reason !== 'NPC_MAP_FULL') throw $error;
+            \Yii::warning(['node_id' => $site->id, 'reason' => $error->reason], 'world.npc.canteen');
+        }
+    }
+    private function canteen(Node $site, int $author, string $operation): Node
+    {
+        $existing = NpcCanteen::place($this->db);
+        if ($existing) return Node::requireOne((int)$existing['id']);
+        return $this->object('field-kitchen', $site, (int)$site->owner_user_id, 'Общественная столовая', 'npc-bot-canteen', 'canteen', $author, $operation);
     }
     private function object(string $template, Node $parent, int $bot, string $name, string $code, string $role, int $author, string $operation): Node
     {

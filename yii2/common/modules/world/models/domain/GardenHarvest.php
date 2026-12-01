@@ -134,7 +134,7 @@ class GardenHarvest
         $terms = ['node_id' => $garden, 'inventory_id' => $input['inventory_id'], 'available' => $available, 'loss' => $loss, 'price' => $action === 'price' ? $input['price'] : ($lot['price'] === null ? null : Money::parse((string)$lot['price'])->decimal())];
         $revisions = ['node:' . $garden => (int)$c['node']['revision'], 'storage:' . $c['storage']['id'] => (int)$c['storage']['revision'], 'inventory:' . $row['id'] => (int)$row['revision']];
         $p = $c + compact('terms', 'revisions', 'row', 'lot', 'owner');
-        if ($action === 'price') return $p;
+        if ($action === 'price') return $p + ['item' => $definition];
         if ($input['quantity'] > $available) throw new GameError('HARVEST_QUANTITY_CHANGED', 'На складе осталось меньше урожая.', 409);
         $store = new CraftStorage($this->db); $inventory = new CanonicalInventory($store); $backpack = $inventory->backpack($user);
         if (!$backpack) throw new GameError('BACKPACK_UNAVAILABLE', 'Рюкзак ещё не подготовлен.');
@@ -183,6 +183,10 @@ class GardenHarvest
             if ($action === 'price') {
                 if (!$this->one('world_harvest_lot', ['inventory_id' => $payload['inventory_id']])) $this->db->createCommand()->insert('world_harvest_lot', ['inventory_id' => $payload['inventory_id'], 'harvested_at' => $p['lot']['harvested_at'], 'spoiled_at' => $p['lot']['spoiled_at'], 'operation_id' => $operation, 'price' => $payload['price']])->execute();
                 else $this->db->createCommand()->update('world_harvest_lot', ['price' => $payload['price']], ['inventory_id' => $payload['inventory_id']])->execute();
+                if ($p['lot']['price'] === null && $payload['price'] !== null && $terms['available'] > 0) {
+                    WorldActivity::record($this->db, $operation, $user, $garden, 'world.sale.listed',
+                        ['resource' => ['code' => $p['item']['code'], 'name' => $p['item']['name']], 'unit_price' => Money::parse($payload['price'])->decimal()]);
+                }
             }
             else {
                 if (!$p['plan']['output_fits']) throw new GameError('BACKPACK_FULL', 'Освободите место в выбранном хранилище.');

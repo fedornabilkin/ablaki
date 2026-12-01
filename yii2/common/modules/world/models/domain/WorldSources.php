@@ -190,12 +190,14 @@ final class WorldSources
                     if (isset($definition['employment'])) (new NpcMaintenance($db))->ensureOutputStorage($place, $definition, $delivery);
                     $target = isset($definition['employment']) ? HiredExtraction::target($place, $user, $definition)
                         : (($definition['output_destination'] ?? null) === 'mini_storage' ? ExtractionStorage::nearest($place, $definition) : (new StorageAccessPolicy($db))->storage($user, (int)$work['target_storage_id'], true));
+                    $issuedItems = [];
                     foreach ($definition['output'] as $code => $quantity) {
                         $item = (new Query())->from('craft_item')->where(['code' => $code, 'active' => 1])->one($db);
                         if (!$item) throw new GameError('SOURCE_OUTPUT_UNAVAILABLE', 'Ресурс временно отключён.', 409);
                         $plan = $inventory->planCraft([], $target, [], [], $item, $quantity);
                         if (!$plan['output_fits']) throw new GameError('SOURCE_STORAGE_FULL', 'Освободите место для добытого ресурса.', 409);
                         $inventory->applyCraft(isset($definition['employment']) ? (int)$definition['employment']['owner_user_id'] : $user, $plan, $target, [], $item, 'source:' . $work['action_code']);
+                        $issuedItems[] = ['code' => $code, 'name' => (string)$item['name'], 'quantity' => $quantity];
                     }
                     HiredExtraction::pay($user, (int)$work['id'], $definition, $delivery);
                     $npc = new NpcMaintenance($db);
@@ -212,7 +214,17 @@ final class WorldSources
                         else $db->createCommand()->insert('craft_skill', $where + ['experience' => min(9900, $xp)])->execute();
                     }
                     $db->createCommand()->insert('craft_event', ['user_id' => $user, 'action' => 'source', 'item_id' => $item['id'], 'quantity' => array_sum($definition['output']), 'credit_change' => 0, 'created_at' => time()])->execute();
-                    $db->createCommand()->update('world_source_work', ['status' => 'completed', 'target_storage_id' => (int)$target['id'], 'active_key' => null, 'blocked_code' => null, 'blocked_message' => null, 'completed_at' => time(), 'operation_id' => $delivery], ['id' => $work['id']])->execute();
+                    if ($db->createCommand()->update('world_source_work', ['status' => 'completed', 'target_storage_id' => (int)$target['id'], 'active_key' => null, 'blocked_code' => null, 'blocked_message' => null, 'completed_at' => time(), 'operation_id' => $delivery], ['id' => $work['id'], 'status' => 'pending'])->execute() !== 1) {
+                        throw new \RuntimeException('Source completion write failed.');
+                    }
+                    $actor = (new Query())->select(['id', 'username'])->from('user')->where(['id' => $user])->one($db);
+                    $db->createCommand()->insert('game_outbox', [
+                        'id' => bin2hex(random_bytes(16)), 'operation_id' => $delivery, 'user_id' => $user,
+                        'event_type' => 'world.source.completed', 'event_version' => 1, 'created_at' => time(),
+                        'payload_json' => json_encode(['activity' => WorldActivity::context($db, $node),
+                            'work_id' => (int)$work['id'], 'actor' => ['id' => $user, 'name' => (string)($actor['username'] ?? '')],
+                            'items' => $issuedItems], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
+                    ])->execute();
                     $transaction->commit();
                 } catch (GameError $error) {
                     $transaction->rollBack();

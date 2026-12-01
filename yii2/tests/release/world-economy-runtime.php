@@ -109,6 +109,29 @@ $forestProject = \common\modules\world\models\Build::requireOne($forestBuild['id
     $forestProject->worked_seconds = $forestProject->required_seconds; $forestProject->finish($operation); return ['completed' => true];
 });
 $forestId = (int)$forestProject->node_id;
+$start = (new Query())->select('payload_json')->from('game_outbox')->where(['operation_id' => $forestBuild['operation_id'], 'event_type' => 'world.construction.started'])->scalar($db);
+economyCheck((json_decode($start, true)['activity']['node_id'] ?? null) === $forestId, 'the new construction site is the origin of its chronicle entry');
+$repairFixture = $db->beginTransaction();
+try {
+    $db->createCommand()->update('world_node', ['condition' => 1], ['id' => $forestId])->execute();
+    $beginRepair = static function ($op) use ($freshUser, $forestId) {
+        return ['id' => (int)\common\modules\world\models\Build::repair($freshUser, $forestId, $op)->id];
+    };
+    foreach ([true, false] as $cancel) {
+        $request = bin2hex(random_bytes(16));
+        $repair = \common\modules\world\models\Command::run($freshUser, $request, 'world.repair.create', ['node_id' => $forestId], $beginRepair);
+        \common\modules\world\models\Command::run($freshUser, $request, 'world.repair.create', ['node_id' => $forestId], $beginRepair);
+        $finish = \common\modules\world\models\Command::run($freshUser, bin2hex(random_bytes(16)), 'fixture.repair.finish', [], static function ($op) use ($repair, $cancel) {
+            $job = \common\modules\world\models\Build::requireOne($repair['id']);
+            if (!$cancel) $job->worked_seconds = $job->required_seconds;
+            $job->finish($op, $cancel);
+            return [];
+        });
+        $types = (new Query())->select('event_type')->from('game_outbox')->where(['operation_id' => [$repair['operation_id'], $finish['operation_id']],
+            'event_type' => ['world.repair.started', 'world.building.repaired', 'world.construction.finished']])->orderBy('event_type')->column($db);
+        economyCheck($types === ($cancel ? ['world.repair.started'] : ['world.building.repaired', 'world.repair.started']), 'only completed repair issues a completion event and retry does not duplicate its start');
+    }
+} finally { $repairFixture->rollBack(); }
 \common\modules\world\models\Command::run($freshUser, bin2hex(random_bytes(16)), 'world.mining.start', ['mining_node_id' => $forestId, 'action_code' => 'gather-log'], function ($operation) use ($forestId, $freshUser) {
     return \common\modules\world\models\Mining::start($forestId, $freshUser, $operation, 'gather-log');
 });

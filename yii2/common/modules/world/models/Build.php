@@ -63,6 +63,8 @@ class Build extends Record
             'materials_json' => Json::encode((object)$template->materials()), 'status' => 'building', 'revision' => 1, 'created_at' => time()], false);
         if ($build->hasAttribute('active_node_id')) $build->active_node_id = $node->id;
         if (!$build->save(false)) throw new \RuntimeException('Build write failed.');
+        $build->publishActivity($operation, 'world.construction.started');
+        $build->announceHiringIfOpen($operation);
         return $build;
     }
     public function isRepair(): bool { return $this->getAttribute('job_kind') === 'repair'; }
@@ -93,6 +95,7 @@ class Build extends Record
             'job_kind'=>'repair','initial_condition'=>(int)$node->condition,'required_seconds'=>max(1,WorldTime::realSeconds((int)ceil($missing * 60 / 100), WorldTime::rate((int)$node->root_id))),
             'worked_seconds'=>0,'labor_budget'=>'0.0000','materials_json'=>'{}','status'=>'building','revision'=>1,'created_at'=>time()], false);
         if (!$build->save(false)) throw new \RuntimeException('Repair write failed.');
+        $build->publishActivity($operation, 'world.repair.started');
         return $build;
     }
     public function assertOpen(): void
@@ -111,6 +114,7 @@ class Build extends Record
         $form = new BuildSettingsForm(); $form->setAttributes(['name'=>$name,'labor_budget'=>$budgetValue,'top_up'=>$topUp]);
         $validated = $form->input(); $name = $validated['name'];
         $budget = Money::parse($budgetValue); $old = Money::parse((string)$this->labor_budget);
+        $mayOpenHiring = $budget->compare($old) > 0 && !$this->hasPaidOpening();
         if (!$budget->isZero() && $budget->compare(Money::parse($this->minimumLaborBudget())) < 0) throw new GameError('MINIMUM_BUILD_BUDGET', 'Для найма укажите принятый минимум или 0 для самостоятельной стройки.', 422);
         if ($budget->isNegative()) throw new GameError('INVALID_BUDGET', 'Бюджет не может быть отрицательным.', 422);
         if ($budget->compare($old) !== 0) {
@@ -136,6 +140,7 @@ class Build extends Record
         if ($this->isRepair()) { if (!$node->save(false)) throw new \RuntimeException('Repair settings write failed.'); }
         else $node->persist();
         $this->revision++; if (!$this->save(false)) throw new \RuntimeException('Build settings write failed.');
+        if ($mayOpenHiring) $this->announceHiringIfOpen($operation);
         return ['build' => $this->toArray(), 'node' => $node->toArray()];
     }
     public function fundingNode(): Node
@@ -180,8 +185,12 @@ class Build extends Record
             if (Node::updateAllCounters(['revision' => 1], ['id' => $this->parent_id]) !== 1)
                 throw new \RuntimeException('Cancelled build parent update failed.');
         }
-        if (!$cancel && !$this->isRepair()) {
+        if ($cancel) return;
+        if ($this->isRepair()) {
+            $this->publishActivity($operation, 'world.building.repaired');
+        } else {
             BuildFacilities::provision($node, $operation);
+            $this->publishActivity($operation, 'world.construction.finished');
             domain\EconomyRuntime::fact(self::getDb(), (int)$this->owner_user_id, 'built:' . $node->template->code, 1, $operation);
             if ($node->template->code !== 'starter-site') {
                 (new \common\modules\world\modules\progression\models\domain\WorldRatingAwards(self::getDb()))->award(
@@ -190,6 +199,21 @@ class Build extends Record
                     'Завершено строительство объекта №' . $node->id);
             }
         }
+    }
+    private function hasPaidOpening(): bool
+    {
+        return $this->status === 'building' && $this->commitment_id && (int)$this->worked_seconds < (int)$this->required_seconds
+            && !Money::parse((string)$this->labor_budget)->isZero() && BuildWork::hasSlot($this);
+    }
+    public function announceHiringIfOpen(string $operation): void
+    {
+        if (!$this->hasPaidOpening()) return;
+        $this->publishActivity($operation, $this->isRepair() ? 'world.repair.hiring' : 'world.build.hiring',
+            ['labor_budget' => Money::parse((string)$this->labor_budget)->decimal()]);
+    }
+    private function publishActivity(string $operation, string $type, array $facts = []): void
+    {
+        domain\WorldActivity::record(self::getDb(), $operation, (int)$this->owner_user_id, (int)$this->node_id, $type, ['build_id' => (int)$this->id] + $facts);
     }
     public static function listing(int $user, array $filter): \yii\data\ActiveDataProvider
     {

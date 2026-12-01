@@ -37,10 +37,18 @@ class BuildWork extends Record
     }
     private static function requireSlot(Build $build, int $user): void
     {
-        $db = self::getDb(); $limit = $build->builderLimit();
-        if ($user !== (int)$build->owner_user_id && $limit !== null && (int)(new Query())->from(['b' => 'world_builder'])->innerJoin(['w' => 'world_build_work'], 'w.id=b.work_id')
-            ->where(['w.build_id' => $build->id])->andWhere(['not in', 'w.user_id', [$build->owner_user_id, $user]])->andWhere(['>', 'w.last_seen_at', time() - self::HEARTBEAT_SECONDS])->count('*', $db) >= $limit)
-            throw new GameError('BUILDERS_LIMIT', 'Все места оплачиваемых строителей заняты. Владельцу нужно увеличить бюджет.', 409, ['builder_limit' => $limit]);
+        if ($user !== (int)$build->owner_user_id && !self::hasSlot($build, $user))
+            throw new GameError('BUILDERS_LIMIT', 'Все места оплачиваемых строителей заняты. Владельцу нужно увеличить бюджет.', 409, ['builder_limit' => $build->builderLimit()]);
+    }
+    public static function hasSlot(Build $build, ?int $returningUser = null): bool
+    {
+        $limit = $build->builderLimit();
+        if ($limit === null) return true;
+        $active = (new Query())->from(['b' => 'world_builder'])->innerJoin(['w' => 'world_build_work'], 'w.id=b.work_id')
+            ->where(['w.build_id' => $build->id])->andWhere(['<>', 'w.user_id', $build->owner_user_id])
+            ->andWhere(['>', 'w.last_seen_at', time() - self::HEARTBEAT_SECONDS]);
+        if ($returningUser !== null) $active->andWhere(['<>', 'w.user_id', $returningUser]);
+        return (int)$active->count('*', self::getDb()) < $limit;
     }
     public static function heartbeat(Build $build, int $user, string $operation, bool $stop): array
     {
@@ -63,12 +71,14 @@ class BuildWork extends Record
             self::requireSlot($build, $user);
             if (!$active) self::getDb()->createCommand()->insert('world_builder', ['user_id' => $user, 'work_id' => $work->id])->execute();
         }
+        $mightFreeSlot = $stop && $user !== (int)$build->owner_user_id && !self::hasSlot($build);
         $now = time(); BuildClock::checkpoint($build, $now); $work->refresh();
         $work->last_seen_at = max((int)$work->last_seen_at, $now); $work->accounted_at = max((int)$work->accounted_at, $now);
         if ($stop) $work->ended_at = $now;
         if (!$work->save(false)) throw new \RuntimeException('Work checkpoint failed.');
         if ($stop) self::getDb()->createCommand()->delete('world_builder', ['user_id' => $user, 'work_id' => $work->id])->execute();
         $build->finish($operation);
+        if ($mightFreeSlot) $build->announceHiringIfOpen($operation);
         $work->refresh();
         return ['build' => $build->toArray(), 'work' => $work->toArray()];
     }

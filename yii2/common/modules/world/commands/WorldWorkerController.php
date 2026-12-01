@@ -16,6 +16,9 @@ class WorldWorkerController extends \yii\console\Controller
         $handlers = $module->params['jobHandlers'] ?? [];
         $flags = new \common\modules\world\models\domain\WorldFlags(Yii::$app->db, $module);
         if ($flags->capabilities()['world_read']) {
+            $activity = new \common\modules\world\models\domain\WorldActivity(Yii::$app->db);
+            foreach ($activity::TYPES as $type) $subscriptions[$type] = array_values(array_unique(array_merge($subscriptions[$type] ?? [], ['world.activity.v1'])));
+            $consumers['world.activity.v1'] = function (array $payload, array $event) use ($activity) { $activity->consume($payload, $event); };
             $notifications = new \common\modules\world\models\domain\WorldNotifications(Yii::$app->db, $flags);
             foreach (array_keys(\common\modules\world\models\domain\WorldNotifications::EVENTS) as $type) $subscriptions[$type] = array_values(array_unique(array_merge($subscriptions[$type] ?? [], ['world.notifications.v1'])));
             $consumers['world.notifications.v1'] = function (array $payload, array $event) use ($notifications) { $notifications->consume($payload, $event); };
@@ -24,6 +27,7 @@ class WorldWorkerController extends \yii\console\Controller
             \common\modules\world\models\Mining::discover();
             $npc = new \common\modules\world\models\domain\NpcMaintenance(Yii::$app->db);
             $npc->discover();
+            \common\modules\world\models\domain\NpcCanteen::announce(Yii::$app->db);
             $handlers['world.npc.maintain'] = function (array $payload, array $job) use ($npc) { $npc->perform($payload, $job); };
             $construction = new \common\modules\world\models\domain\WorldConstruction(Yii::$app->db, $flags);
             $handlers['world.construction.finish'] = function (array $payload, array $job) use ($construction) { $construction->finish($payload, $job); };

@@ -13,7 +13,8 @@ foreach ([
     'game_actor (id INTEGER PRIMARY KEY, user_id INTEGER, kind TEXT)',
     'profession (id INTEGER PRIMARY KEY, name TEXT)',
     'actor_profession (actor_id INTEGER, profession_id INTEGER, level INTEGER, xp INTEGER)',
-    'world_node (id INTEGER PRIMARY KEY, name TEXT)',
+    "world_node (id INTEGER PRIMARY KEY, name TEXT, hierarchy_level INTEGER, root_id INTEGER, status TEXT DEFAULT 'active', visibility TEXT DEFAULT 'public', owner_user_id INTEGER)",
+    'world_node_closure (ancestor_id INTEGER, descendant_id INTEGER, distance INTEGER, PRIMARY KEY (ancestor_id, descendant_id))',
     'world_mining_worker (user_id INTEGER, node_id INTEGER, last_seen_at INTEGER)',
     'world_build (id INTEGER PRIMARY KEY, node_id INTEGER, status TEXT)',
     'world_build_work (id INTEGER PRIMARY KEY, build_id INTEGER, ended_at INTEGER)',
@@ -24,7 +25,7 @@ $db->createCommand('INSERT INTO craft_skill VALUES (1,1,150),(2,1,900)')->execut
 $db->createCommand("INSERT INTO game_actor VALUES (1,1,'player'),(2,2,'player'),(3,1,'npc')")->execute();
 $db->createCommand("INSERT INTO profession VALUES (1,'Исследователь')")->execute();
 $db->createCommand('INSERT INTO actor_profession VALUES (1,1,2,50),(2,1,8,900),(3,1,99,999)')->execute();
-$db->createCommand("INSERT INTO world_node VALUES (10,'Шахта')")->execute();
+$db->createCommand("INSERT INTO world_node (id, name) VALUES (10,'Шахта')")->execute();
 $db->createCommand('INSERT INTO world_mining_worker VALUES (1,10,1000)')->execute();
 $db->createCommand("INSERT INTO world_build VALUES (1,10,'constructing'),(2,20,'constructing')")->execute();
 $db->createCommand('INSERT INTO world_build_work VALUES (1,1,1000),(2,2,1000)')->execute();
@@ -40,4 +41,174 @@ $check($state['construction']['active'] === null && $reader->activeConstruction(
 $check($reader->overview(3)['construction']['active'] === null && $reader->progression(3)['craft'] === [], 'new players have explicit empty and null states');
 $db->createCommand('UPDATE world_build_work SET ended_at=1001 WHERE id=1')->execute();
 $check($reader->activeConstruction(1) === null, 'completed work is not returned as active');
+
+require dirname(__DIR__, 2) . '/console/world-migrations/m261130_120000_world_activity.php';
+ob_start();
+(new m261130_120000_world_activity(['db' => $db]))->up();
+ob_end_clean();
+$feed = new common\modules\world\models\domain\WorldActivity($db);
+// A public chain through seven levels, a private sibling campsite, and a second world.
+$paths = [8 => [1, 2, 3, 8], 9 => [1, 2, 3, 8, 9], 11 => [11]];
+for ($id = 1; $id <= 7; $id++) $paths[$id] = range(1, $id);
+foreach ($paths as $id => $path) {
+    $db->createCommand()->insert('world_node', ['id' => $id, 'name' => "Node $id", 'root_id' => $path[0],
+        'hierarchy_level' => count($path), 'owner_user_id' => 1, 'visibility' => $id === 8 ? 'private' : 'public'])->execute();
+    foreach (array_reverse($path) as $distance => $ancestor) {
+        $db->createCommand()->insert('world_node_closure', ['ancestor_id' => $ancestor, 'descendant_id' => $id, 'distance' => $distance])->execute();
+    }
+}
+$publish = static function (int $node, string $type, string $id) use ($db, $feed) {
+    $payload = ['activity' => $feed::context($db, $node)];
+    $db->transaction(fn() => $feed->consume($payload, ['id' => $id, 'event_type' => $type, 'created_at' => time()]));
+};
+$publish(1, 'world.mining.completed', 'world-local');
+$publish(4, 'world.construction.finished', 'camp');
+$publish(6, 'world.construction.finished', 'room');
+$publish(7, 'world.source.completed', 'source');
+$publish(7, 'world.mining.completed', 'batch');
+$publish(8, 'world.construction.finished', 'private-camp');
+$publish(9, 'world.construction.finished', 'private-building');
+$publish(11, 'world.construction.finished', 'other-world');
+$expected = [
+    1 => ['camp' => 1, 'world-local' => 4],
+    2 => ['camp' => 1],
+    3 => ['room' => 2, 'camp' => 1],
+    4 => ['room' => 2, 'camp' => 1],
+    5 => ['source' => 3, 'room' => 2],
+    6 => ['source' => 3, 'room' => 2],
+    7 => ['batch' => 4, 'source' => 3],
+];
+foreach ($expected as $node => $events) {
+    $scope = $node === 1 ? 'world' : 'object';
+    $history = $feed->history(2, $scope, $node);
+    $ids = array_map(fn($id) => $id . ':object', array_keys($events));
+    $check(array_column($history['items'], 'id') === $ids && array_column($history['items'], 'rank') === array_values($events), "ranked history for level $node");
+    $live = $feed->history(2, $scope, $node, null, 0);
+    $check($live['items'] === array_reverse($history['items']), "ranked replay for level $node");
+}
+$ownerCity = $feed->history(1, 'object', 3);
+$check(in_array('private-building:object', array_column($ownerCity['items'], 'id'), true), 'owner can see a private descendant');
+$db->createCommand()->update('world_node', ['visibility' => 'public'], ['id' => 8])->execute();
+$check(count($feed->history(2, 'object', 3)['items']) === 2, 'old private events stay private after opening the campsite');
+$db->createCommand()->update('world_node', ['status' => 'archived'], ['id' => 6])->execute();
+$check($feed->history(2, 'object', 5)['items'] === [], 'archived branch is excluded from parent history');
+for ($i = 1; $i <= 32; $i++) {
+    $publish(5, 'world.construction.finished', "build-$i");
+    $publish(5, 'world.mining.completed', "mining-$i");
+}
+$first = $feed->history(2, 'object', 4);
+$publish(5, 'world.construction.finished', 'new-build');
+$second = $feed->history(2, 'object', 4, $first['next_cursor']);
+$expectedIds = array_map(fn($i) => "build-$i:object", range(32, 1));
+$expectedIds[] = 'camp:object';
+$check(count($first['items']) === 30 && array_column(array_merge($first['items'], $second['items']), 'id') === $expectedIds,
+    'pagination filters before the limit and preserves the snapshot');
+$after = $feed->history(2, 'object', 4, null, $first['cursor']);
+$check(array_column($after['items'], 'id') === ['new-build:object'], 'parent receives a new ranked descendant after the snapshot');
+
+$payload = ['activity' => $feed::context($db, 5), 'body' => 'Draft story',
+    'actor' => ['id' => 1, 'name' => 'demix', 'title' => 'Private title'],
+    'items' => [['code' => 'stone', 'name' => 'Камень', 'quantity' => 2, 'description' => 'Draft description']]];
+$source = ['id' => 'story-fixture', 'event_type' => 'world.source.completed', 'created_at' => 12345];
+$db->transaction(fn() => $feed->consume($payload, $source));
+$stored = (new yii\db\Query())->select('payload_json')->from('world_activity')->where(['source_id' => $source['id']])->scalar($db);
+$fact = json_decode($stored, true, 512, JSON_THROW_ON_ERROR);
+$check($fact === ['version' => 1, 'type' => $source['event_type'], 'server_time' => 12345, 'node_id' => 5,
+    'world_id' => 1, 'node_name' => 'Node 5', 'actor' => ['id' => 1, 'name' => 'demix'],
+    'items' => [['code' => 'stone', 'name' => 'Камень', 'quantity' => 2]]], 'only factual fields are written to the chronicle');
+
+foreach ([
+    'user (id INTEGER PRIMARY KEY, blocked_at INTEGER)',
+    'persone (user_id INTEGER PRIMARY KEY)',
+    'world_registry (id INTEGER PRIMARY KEY, schema_version INTEGER, world_read INTEGER)',
+    'game_outbox (id TEXT PRIMARY KEY, event_type TEXT)',
+    'game_notification (id INTEGER PRIMARY KEY, user_id INTEGER, notification_type TEXT, source_event_id TEXT, title TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER, read_at INTEGER)',
+    'notification_preference (user_id INTEGER, notification_type TEXT, channel TEXT, enabled INTEGER)',
+] as $schema) $db->createCommand('CREATE TABLE ' . $schema)->execute();
+$db->createCommand()->insert('user', ['id' => 1])->execute();
+$db->createCommand()->insert('world_registry', ['id' => 1, 'schema_version' => common\modules\world\models\domain\WorldFlags::SCHEMA_VERSION, 'world_read' => 1])->execute();
+$module = new common\modules\world\Module('world', $app, ['flags' => ['world_read' => true]]);
+$flags = new common\modules\world\models\domain\WorldFlags($db, $module);
+$notices = new common\modules\world\models\domain\WorldNotifications($db, $flags);
+$center = new common\modules\world\models\domain\NotificationCenter($db);
+$event = ['id' => 'build-fixture', 'event_type' => 'world.construction.finished'];
+$db->createCommand()->insert('game_outbox', $event)->execute();
+for ($i = 0; $i < 2; $i++) $db->transaction(fn() => $notices->consume(['body' => 'Draft'], $event + ['user_id' => 1]));
+$rows = (new yii\db\Query())->from('game_notification')->all($db);
+$check(count($rows) === 1 && $rows[0]['title'] === '' && $rows[0]['body'] === '' && $rows[0]['source_event_id'] === $event['id'],
+    'a retried delivery stores one reference and no wording');
+$legacy = ['user_id' => 1, 'source_event_id' => 'legacy-build', 'notification_type' => 'construction',
+    'title' => 'Старая запись', 'body' => 'Сохранённое сообщение', 'created_at' => 1];
+$db->createCommand()->insert('game_outbox', ['id' => 'legacy-build', 'event_type' => $event['event_type']])->execute();
+$db->createCommand()->insert('game_notification', $legacy)->execute();
+$items = $center->listing(1, null)['items'];
+$check($items[0]['body'] === $legacy['body'] && $items[1]['body'] === 'Постройка готова к использованию.', 'history preserves legacy copy and renders new facts');
+$check($center->listing(2, null)['items'] === [], 'personal stories belong to the recipient');
+$search = $notices->listing(1, 1, 'ГОТОВА', 'unread', 'construction');
+$check($search['_meta']['totalCount'] === 1 && $search['items'][0]['title'] === $items[1]['title'], 'search matches the rendered notice only');
+$check($notices->listing(1, 1, 'Сохранённое', 'all', '')['items'][0]['body'] === $legacy['body'], 'legacy wording stays searchable');
+$read = $center->read(1, $items[1]['id']);
+$check($read['item']['body'] === $items[1]['body'] && $read['item']['read_at'] !== null && $read['unread_count'] === 1, 'marking a fact-based notice read returns the same text');
+$db->createCommand()->update('game_outbox', ['event_type' => 'world.future'], ['id' => $event['id']])->execute();
+$fallback = $notices->listing(1, 1, 'новое уведомление', 'read', '')['items'];
+$check(count($fallback) === 1 && $fallback[0]['title'] === 'Событие мира', 'the fallback for an unknown event is searchable');
+
+$db->createCommand()->update('world_node', ['status' => 'active'], ['id' => 6])->execute();
+$db->createCommand()->update('world_node', ['visibility' => 'private'], ['id' => 8])->execute();
+$cursor = $feed->history(2, 'object', 7)['cursor'];
+$ranks = ['world.construction.started' => 2, 'world.repair.started' => 4, 'world.building.repaired' => 3,
+    'world.crop.dig' => 4, 'world.crop.sow' => 4, 'world.crop.harvested' => 3];
+foreach ($ranks as $type => $rank) {
+    foreach ([7, 9] as $node) {
+        $event = ['id' => "$node/$type", 'event_type' => $type, 'created_at' => time()];
+        $facts = ['activity' => $feed::context($db, $node)] + $payload;
+        $db->transaction(fn() => $feed->consume($facts, $event));
+        $db->transaction(fn() => $feed->consume($facts, $event));
+    }
+}
+$local = $feed->history(2, 'object', 7, null, $cursor)['items'];
+$check(count($local) === 6 && array_column($local, 'rank', 'type') === $ranks, 'all six local events replay once with their ranks');
+$check(array_unique(array_column($local, 'actor'), SORT_REGULAR) === [null] && array_unique(array_column($local, 'items'), SORT_REGULAR) === [[]],
+    'non-extraction activity omits workers and inventory even when present in the source');
+$check(array_column($feed->history(2, 'object', 5, null, $cursor)['items'], 'type') === ['world.construction.started', 'world.building.repaired', 'world.crop.harvested'],
+    'only milestones from a deeper node reach a building');
+$check(array_column($feed->history(2, 'object', 3, null, $cursor)['items'], 'id') === ['7/world.construction.started:object']
+    && $feed->history(2, 'world', 1, null, $cursor)['items'] === [], 'settlement hides private works and world hides routine activity');
+$check(count($feed->history(1, 'object', 9, null, $cursor)['items']) === 6, 'the owner sees work on a private branch');
+$repair = ['id' => 'notice-repair', 'event_type' => 'world.building.repaired'];
+$db->createCommand()->insert('game_outbox', $repair)->execute();
+$db->transaction(fn() => $notices->consume([], $repair + ['user_id' => 1]));
+$check($center->count(1)['unread_count'] === 1, 'legacy repairs do not generate late alerts');
+$db->transaction(fn() => $notices->consume(['activity' => $feed::context($db, 7)], $repair + ['user_id' => 1]));
+$check($notices->listing(1, 1, 'Ремонт', 'unread', 'construction')['items'][0]['title'] === 'Ремонт завершён'
+    && $center->count(2)['unread_count'] === 0, 'a completed repair alerts only its owner under the construction preference');
+$db->createCommand()->insert('notification_preference', ['user_id' => 1, 'notification_type' => 'construction', 'channel' => 'in_app', 'enabled' => 0])->execute();
+$unread = $center->count(1);
+$db->transaction(fn() => $notices->consume(['activity' => $feed::context($db, 7)], ['id' => 'muted-repair', 'event_type' => 'world.building.repaired', 'user_id' => 1]));
+$check($center->count(1) === $unread, 'muting construction also mutes repairs in the bell');
+$cursor = $feed->history(2, 'world', 1)['cursor'];
+foreach ([7, 9] as $node) {
+    foreach (['world.build.hiring', 'world.repair.hiring', 'world.mine.stock-arrived', 'world.sale.listed'] as $type) {
+        $facts = ['activity' => $feed::context($db, $node), 'labor_budget' => '6.0000', 'unit_price' => '2.5000',
+            'resource' => ['code' => 'ore', 'name' => 'Руда', 'inventory_id' => 999], 'balance' => 99];
+        $source = ['id' => "$node/$type", 'event_type' => $type, 'created_at' => time()];
+        $db->transaction(fn() => $feed->consume($facts, $source));
+    }
+}
+$world = $feed->history(2, 'world', 1, null, $cursor)['items'];
+$check(array_column($world, 'type') === ['world.build.hiring', 'world.repair.hiring'] && $world[0]['labor_budget'] === '6.0000'
+    && !isset($world[0]['unit_price']) && !isset($world[0]['resource']) && !isset($world[0]['balance']), 'world shows public work terms without private finances');
+$settlement = $feed->history(2, 'object', 3, null, $cursor)['items'];
+$check(count($settlement) === 4 && $settlement[2]['resource'] === ['code' => 'ore', 'name' => 'Руда']
+    && !isset($settlement[2]['unit_price']) && $settlement[3]['unit_price'] === '2.5000'
+    && array_unique(array_column($settlement, 'node_id')) === [7], 'stock and trade reach settlement observers with separate facts and exclude private branches');
+$mealCursor = $feed->history(2, 'object', 3)['cursor'];
+$meal = ['activity' => $feed::context($db, 5), 'resource' => ['code' => 'carrot', 'name' => 'Морковь'], 'unit_price' => '8.0000',
+    'meal_code' => 'breakfast', 'starts_at' => 100, 'ends_at' => 200, 'wallet' => 'private'];
+$serving = ['id' => 'first-breakfast', 'event_type' => 'world.canteen.serving', 'created_at' => 110];
+$db->transaction(fn() => $feed->consume($meal, $serving));
+$db->transaction(fn() => $feed->consume($meal, $serving));
+$invitations = $feed->history(2, 'object', 3, null, $mealCursor)['items'];
+$check(count($invitations) === 1 && $invitations[0]['rank'] === 2 && $invitations[0]['meal_code'] === 'breakfast' && $invitations[0]['unit_price'] === '8.0000'
+    && $invitations[0]['ends_at'] === 200 && !isset($invitations[0]['wallet']) && $feed->history(2, 'world', 1, null, $mealCursor)['items'] === [], 'settlement receives one actionable meal invitation without publishing any private wallet facts');
 echo "World player read: $checks checks passed.\n";

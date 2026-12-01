@@ -62,6 +62,7 @@ final class WorldPresence
             if ($updated !== 1 && !(new Query())->from('world_presence')->where(['user_id' => $user] + $position)->exists($this->db))
                 throw new \RuntimeException('Presence update failed.');
         }
+        if (!$heartbeat) \common\modules\world\support\RealtimeWake::afterCommit($this->db);
         return ['current' => ['node_id' => $node, 'revision' => $next]];
     }
 }

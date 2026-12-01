@@ -1,0 +1,183 @@
+import http from 'node:http';
+import dgram from 'node:dgram';
+import { spawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
+import { WebSocket, WebSocketServer } from 'ws';
+
+const port = Number(process.env.WORLD_SOCKET_PORT || 5275);
+const origins = new Set((process.env.WORLD_SOCKET_ORIGINS || 'http://localhost:5273,http://127.0.0.1:5273').split(',').map(s => s.trim()));
+const yii = process.env.WORLD_SOCKET_YII || fileURLToPath(new URL('../yii2/yii', import.meta.url));
+const args = process.env.WORLD_SOCKET_PHP_INI ? ['-c', process.env.WORLD_SOCKET_PHP_INI] : [];
+const bridge = spawn(process.env.WORLD_SOCKET_PHP || 'php', [...args, yii, 'realtime/serve'], { stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true });
+const calls = new Map();
+let serial = 0;
+function rpc(action, fields = {}) {
+  if (calls.size >= 1024 || bridge.stdin.destroyed) return Promise.reject(503);
+  return new Promise((resolve, reject) => {
+    const id = ++serial;
+    const timeout = setTimeout(() => { calls.delete(id); reject(503); }, 15000);
+    calls.set(id, message => {
+      clearTimeout(timeout);
+      if (message.status) reject(message.status); else resolve(message.data);
+    });
+    bridge.stdin.write(JSON.stringify({ id, action, ...fields }) + '\n');
+  });
+}
+createInterface({ input: bridge.stdout }).on('line', line => {
+  let message;
+  try { message = JSON.parse(line); } catch { return; }
+  calls.get(message.id)?.(message);
+  calls.delete(message.id);
+});
+bridge.stdin.on('error', () => {});
+bridge.on('error', error => {
+  console.error('Realtime PHP bridge could not start:', error.code);
+  process.exit(1);
+});
+bridge.on('exit', (code, signal) => {
+  console.error('Realtime PHP bridge stopped:', signal || code);
+  process.exit(1);
+});
+process.on('exit', () => bridge.kill());
+// A local dev server owns this child through IPC. Closing the parent also releases both listener ports.
+if (process.connected) process.once('disconnect', () => process.exit(0));
+
+const server = http.createServer((req, res) => res.writeHead(404).end());
+const sockets = new WebSocketServer({ noServer: true, maxPayload: 8192, perMessageDeflate: false });
+const clients = new Set();
+const positive = value => Number.isSafeInteger(value) && value > 0 && value <= 2147483647;
+server.on('upgrade', (req, stream, head) => {
+  if (req.url !== '/world-socket' || !origins.has(req.headers.origin) || clients.size >= 500) {
+    stream.destroy(); return;
+  }
+  sockets.handleUpgrade(req, stream, head, ws => sockets.emit('connection', ws));
+});
+function send(client, msg) {
+  if (client.ws.readyState !== WebSocket.OPEN) return;
+  if (client.ws.bufferedAmount > 262144) { client.ws.terminate(); return; }
+  client.ws.send(JSON.stringify(msg));
+}
+let high = 0, online, occupancy = '', ticking = false, tickAgain = false, wakeTimer;
+async function tick() {
+  if (!clients.size) return;
+  if (ticking) { tickAgain = true; return; }
+  ticking = true;
+  try {
+    const state = await rpc('changes', { after: high });
+    const newOccupancy = JSON.stringify(state.occupancy);
+    const moved = newOccupancy !== occupancy, onlineChanged = state.online.count !== online?.count;
+    const gap = high !== state.high && !state.changed.length;
+    online = state.online; occupancy = newOccupancy; high = state.high;
+    for (const c of clients) for (const s of c.subs.values()) {
+      if (s.channel === 'online' && onlineChanged) send(c, { key: s.key, data: online });
+      if (s.channel === 'presence' && moved) refresh(c, s);
+      if (['world', 'object', 'inbox'].includes(s.channel) && (gap || state.changed.some(change =>
+        (change.scope === 'object' && s.channel !== 'inbox' && (change.user_id == null || Number(change.user_id) === c.user)) ||
+        (change.scope !== 'object' && s.channel === 'inbox' && Number(change.user_id) === c.user)))) refresh(c, s);
+    }
+  } catch { for (const c of clients) c.ws.close(1013, 'unavailable'); }
+  finally { ticking = false; if (tickAgain) { tickAgain = false; wake(); } }
+}
+function wake() {
+  if (!wakeTimer) wakeTimer = setTimeout(() => { wakeTimer = undefined; void tick(); }, 100);
+}
+let pulses = 0, deliveries = 0;
+async function refresh(c, s) {
+  if (s.busy) { s.dirty = true; return; }
+  s.busy = true;
+  try {
+    do {
+      s.dirty = false;
+      const data = await rpc(s.channel, { token: c.token, node: s.node, after: s.after });
+      if (c.subs.get(s.key) !== s) return;
+      if (s.channel === 'presence') {
+        s.revision = data.enabled && data.current.node_id === s.node ? data.current.revision : null;
+        delete data.server_time;
+      }
+      const history = s.channel === 'world' || s.channel === 'object';
+      const fingerprint = history ? null : JSON.stringify(data);
+      if (history ? (!s.sent || data.items.length || data.reset) : fingerprint !== s.last) {
+        send(c, { key: s.key, data }); deliveries++; s.last = fingerprint;
+        s.sent = true;
+      }
+      if (history) {
+        s.after = data.cursor;
+        if (!data.reset && data.items.length === 30) s.dirty = true;
+      }
+    } while (s.dirty && c.subs.get(s.key) === s);
+  } catch (status) {
+    if (c.subs.get(s.key) !== s) return;
+    if (status === 401) c.ws.close(1008, 'session');
+    else if (status === 403 || status === 404) {
+      c.subs.delete(s.key); send(c, { key: s.key, revoked: true });
+    } else c.ws.close(1013, 'unavailable');
+  } finally { s.busy = false; }
+}
+
+const channels = new Set(['object', 'world', 'presence', 'inbox', 'online']);
+sockets.on('connection', ws => {
+  const c = { ws, subs: new Map(), user: 0, token: null, authenticating: false, lastPulse: 0, touched: 0, alive: true };
+  clients.add(c);
+  const deadline = setTimeout(() => { if (!c.user) ws.terminate(); }, 10000);
+  ws.on('pong', () => { c.alive = true; });
+  ws.on('close', () => { clearTimeout(deadline); clients.delete(c); c.subs.clear(); c.token = null; });
+  ws.on('error', () => ws.terminate());
+  let windowStart = Date.now(), messages = 0;
+  ws.on('message', async (raw, binary) => {
+    if (Date.now() - windowStart >= 10000) { windowStart = Date.now(); messages = 0; }
+    if (binary || ++messages > 45) { ws.close(1008); return; }
+    try {
+      const m = JSON.parse(raw.toString());
+      if (!c.user) {
+        if (m.op !== 'auth' || c.authenticating || typeof m.token !== 'string' || !m.token.length || m.token.length > 4096) { ws.close(1008); return; }
+        c.authenticating = true;
+        const identity = await rpc('auth', { token: m.token });
+        if (!clients.has(c)) return;
+        if ([...clients].filter(other => other.user === identity.user).length >= 12) { ws.close(1013); return; }
+        c.token = m.token; c.user = identity.user; clearTimeout(deadline); send(c, { ready: true }); wake(); return;
+      }
+      if (m.op === 'pulse') {
+        const now = Date.now();
+        if (now - c.lastPulse < 15000) return;
+        c.lastPulse = now; pulses++;
+        if (m.active === true && now - c.touched >= 59000) {
+          c.touched = now; await rpc('touch', { token: c.token });
+        }
+        for (const s of c.subs.values()) {
+          if (s.channel !== 'presence' || s.revision == null) continue;
+          try { await rpc('lease', { token: c.token, node: s.node, revision: s.revision }); }
+          catch (status) { if (status === 401) throw status; refresh(c, s); }
+        }
+        wake(); return;
+      }
+      if (!positive(m.key)) { ws.close(1008); return; }
+      if (m.op === 'unsub') { c.subs.delete(m.key); return; }
+      if (m.op !== 'sub' || !channels.has(m.channel) || c.subs.has(m.key) || c.subs.size >= 8 ||
+          (['object','world','presence'].includes(m.channel) && !positive(m.node)) ||
+          (['object','world'].includes(m.channel) && (!Number.isSafeInteger(m.after) || m.after < 0))) { ws.close(1008); return; }
+      const s = { key: m.key, channel: m.channel, node: m.node, after: m.after, dirty: false, busy: false };
+      c.subs.set(m.key, s);
+      if (s.channel === 'online') { if (online) send(c, { key: s.key, data: online }); wake(); }
+      else void refresh(c, s);
+    } catch (status) { ws.close(status === 503 ? 1013 : 1008); }
+  });
+});
+const hints = dgram.createSocket('udp4');
+hints.on('message', msg => { if (msg.length === 7 && msg.toString() === 'changed') wake(); });
+hints.bind(port, '127.0.0.1');
+setInterval(tick, 10000);
+setInterval(() => {
+  for (const c of clients) {
+    if (!c.alive) { c.ws.terminate(); continue; }
+    c.alive = false; c.ws.ping();
+    // Revoked access must also clear an idle view. No API polling or unsolicited browser data on unchanged snapshots.
+    if (c.user) rpc('auth', { token: c.token }).catch(() => c.ws.close(1008, 'session'));
+    for (const s of c.subs.values()) if (s.channel === 'presence' || s.channel === 'object' || s.channel === 'world') refresh(c, s);
+  }
+  if (process.env.WORLD_SOCKET_METRICS === '1') {
+    console.log(JSON.stringify({ clients: clients.size, channels: [...clients].flatMap(c => [...c.subs.values()].map(s => s.channel)), pulses, deliveries }));
+    pulses = 0; deliveries = 0;
+  }
+}, 60000);
+server.listen(port, '127.0.0.1', () => console.log('Ablakin WebSocket listening on ' + port));

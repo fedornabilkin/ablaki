@@ -56,7 +56,7 @@ final class EconomyHistory
                     $out = in_array((int)$row['source_account_id'], $ownedAccounts, true) || (int)$row['source_user_id'] === $user;
                     $in = in_array((int)$row['destination_account_id'], $ownedAccounts, true);
                     $entry['amount_cr'] = Money::parse((string)$row['amount'])->decimal();
-                    $entry['classification'] = $out && $in ? 'internal' : ($in ? ($row['kind'] === 'starter_goal' ? 'reward' : (in_array($row['kind'], ['order_payment', 'crop_purchase'], true) ? 'earned' : 'incoming')) : 'expense');
+                    $entry['classification'] = $out && $in ? 'internal' : ($in ? ($row['kind'] === 'starter_goal' ? 'reward' : (in_array($row['kind'], ['order_payment', 'crop_purchase', 'meal_purchase'], true) ? 'earned' : 'incoming')) : 'expense');
                     // Foreign account balances are never included, even when its payment is visible.
                     if ($in) $entry['balance_after_cr'] = $row['destination_after'] === null ? null : Money::parse((string)$row['destination_after'])->decimal();
                     elseif ($out) $entry['balance_after_cr'] = $row['source_after'] === null ? null : Money::parse((string)$row['source_after'])->decimal();
