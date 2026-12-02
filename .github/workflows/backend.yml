@@ -437,7 +437,9 @@ jobs:
   full_after:
     name: Extended checks after test deployment
     needs: [deploy, plan]
-    if: ${{ always() && needs.deploy.result == 'success' && needs.plan.outputs.database == 'true' && (github.ref == 'refs/heads/test' || inputs.target == 'test') }}
+    if: >-
+      always() && needs.plan.outputs.database == 'true' && (github.ref == 'refs/heads/test' || inputs.target == 'test')
+      && (needs.deploy.result == 'success' || (github.event_name == 'push' && needs.plan.outputs.publish == 'false' && needs.deploy.result == 'skipped'))
     uses: ./.github/workflows/backend-full.yml
     with:
       target: test

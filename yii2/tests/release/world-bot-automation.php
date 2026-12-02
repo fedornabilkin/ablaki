@@ -34,11 +34,14 @@ try {
     $tick();
     $state = $engine->view($bot);
     $travel = (new WorldPresence($db))->current($bot);
-    economyCheck($state['phase'] === 'travel' && !empty($travel['journey']) && $count() === 0 && $state['until_at'] > Clock::$at,
-        'the bot consumes its dose and walks to a real job under normal travel rules');
+    $bed = (int)(new Query())->select('id')->from('world_node')->where(['code'=>'npc-bot-garden-bed'])->scalar($db);
+    economyCheck($bed && $state['phase'] === 'food_travel' && (int)($travel['journey']['target_node_id'] ?? 0) === $bed
+        && $count() === 0 && $state['until_at'] > Clock::$at,
+        'the bot consumes one dose and walks to its public garden bed');
     Clock::$at = $travel['journey']['arrives_at'] + 30;
     $tick();
-    economyCheck(in_array($engine->view($bot)['phase'], ['source','build','repair'], true), 'the arrived bot can actually begin work');
+    economyCheck($engine->view($bot)['phase'] === 'dig' && (new Query())->from('world_bed')->where(['node_id'=>$bed])->andWhere(['not', ['dug_at'=>null]])->exists($db),
+        'the arrived bot actually prepares the public bed');
     $trial = $db->beginTransaction();
     try {
         $db->createCommand()->update('world_npc_policy', ['elixir_supplied_at' => $start - 172800], ['id' => $policy['id']])->execute();
