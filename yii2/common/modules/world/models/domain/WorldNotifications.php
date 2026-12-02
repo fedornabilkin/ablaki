@@ -39,7 +39,8 @@ class WorldNotifications
         if ($event['event_type'] === 'world.building.repaired' && !isset($payload['activity']['node_id'])) return;
         $type = self::EVENTS[$event['event_type']];
         $user = (int)$event['user_id'];
-        (new Locks($this->db))->owners([$user]);
+        $locks = new Locks($this->db);
+        $locks->owners([$user]);
         $preference = (new Query())->from('notification_preference')->where(['user_id' => $user, 'notification_type' => $type, 'channel' => 'in_app'])->one($this->db);
         if ($preference && !(bool)$preference['enabled']) return;
         $identity = ['user_id' => $user, 'source_event_id' => $event['id'], 'notification_type' => $type];
@@ -47,8 +48,10 @@ class WorldNotifications
         // A notification survives ownership changes; avoid persisting a private node link.
         // Legacy NOT NULL columns. Wording is resolved from the linked event on read.
         $private = in_array($type, ['absence', 'autonomy'], true);
-        if ($type === 'autonomy' && (new Query())->from('game_notification')
-            ->where(['user_id' => $user, 'notification_type' => $type, 'body' => $payload['body']])->exists($this->db)) return;
+        // Delivery may already have a MySQL snapshot from before another worker committed the same alert.
+        if ($type === 'autonomy' && $locks->row('game_notification', [
+            'user_id' => $user, 'notification_type' => $type, 'body' => $payload['body'],
+        ])) return;
         $extra = $type === 'absence' && isset($payload['period_id'], $this->db->getTableSchema('game_notification')->columns['absence_period_id'])
             ? ['absence_period_id' => (int)$payload['period_id']] : [];
         $this->db->createCommand()->insert('game_notification', $identity + $extra + [

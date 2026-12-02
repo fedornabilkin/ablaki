@@ -78,12 +78,14 @@ try {
     $help = ['body'=>'Проверьте запасы.'];
     $bus = new \common\modules\world\support\CommandBus($db, new \common\modules\world\models\domain\WorldFlags($db, $app->getModule('world')));
     $outbox = new \common\modules\world\support\Outbox($db);
+    $alerts = (new Query())->from('game_notification')->where(['user_id'=>$user, 'notification_type'=>'autonomy', 'body'=>$help['body']]);
     for ($i = 0; $i < 2; $i++) {
         $op = CharacterAutomation::operation($db, $user, $site);
         $eventId = $bus->emit($op, $user, 'world.automation.stuck', $help);
         $outbox->deliver(['event_id'=>$eventId, 'consumer'=>'notification'], ['notification'=>[$notifications, 'consume']]);
+        if ($i === 0) $center->read($user, (int)(clone $alerts)->select('id')->scalar($db));
     }
-    economyCheck((int)(new Query())->from('game_notification')->where(['user_id'=>$user,'notification_type'=>'autonomy','body'=>$help['body']])->count('*',$db)===1,'distinct deliveries of the same request for help leave one notice');
+    economyCheck((int)$alerts->count('*',$db)===1 && $alerts->one($db)['read_at'] !== null, 'a repeated request for help leaves the original read notice alone');
     $center->read($user,$items[0]['id']);
     $archive = \common\modules\world\models\domain\WorldNotificationView::page($db,$user,1,'','read','absence',
         [\common\modules\world\models\domain\WorldNotificationView::class,'present']);
