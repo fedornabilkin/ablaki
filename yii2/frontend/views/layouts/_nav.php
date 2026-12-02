@@ -25,8 +25,6 @@ if (Yii::$app->user->isGuest) {
 
     $menuItems[] = ['label' => Yii::t('app', 'Advertising'), 'url' => Url::to(['/advertising/company'])];
     $menuItems[] = ['label' => Yii::t('app', 'Balance'), 'url' => Url::to(['/balance'])];
-    $menuItems[] = ['label' => Yii::t('app', 'Orel'), 'url' => Url::to(['/games/orel'])];
-    $menuItems[] = ['label' => Yii::t('app', 'Saper'), 'url' => Url::to(['/games/saper'])];
     $menuItems[] = [
         'label' => Yii::$app->user->identity->username,
         'url' => Url::to(['/user/wall', 'login' => Yii::$app->user->identity->username])

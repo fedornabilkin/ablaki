@@ -750,8 +750,12 @@ echo 'Node-context, single-builder and one-click lodging checks passed.' . PHP_E
     $infrastructure = new \common\modules\world\models\domain\NpcInfrastructure($db);
     economyReject(static function () use ($infrastructure, $freshUser) { $infrastructure->install($freshUser); }, 'NPC_ADMIN_REQUIRED');
     $installed = $infrastructure->install(9001); $policy = $infrastructure->policy();
-    economyCheck($installed['changed'] && count($infrastructure->nodes($policy)) === 31 && $npcTotal() === $npcMoneyBefore, 'NPC setup builds the complete starting infrastructure without a redundant mini inside the warehouse, using existing money only');
+    economyCheck($installed['changed'] && count($infrastructure->nodes($policy)) === 32 && $npcTotal() === $npcMoneyBefore, 'NPC setup builds the complete starting infrastructure without a redundant mini inside the warehouse, using existing money only');
     economyCheck(!$infrastructure->install(9001)['changed'] && $npcTotal() === $npcMoneyBefore, 'NPC setup is repeatable without duplicate buildings, equipment or funding');
+    $casino = new \common\modules\world\models\domain\Casino($db);
+    $building = $casino->building();
+    economyCheck((int)$building['parent_id'] === (int)$policy['site_node_id'] && $building['building_kind'] === 'casino',
+        'active casino is built directly on the bot campsite');
     $npcWarehouse = Node::requireOne(['code' => 'npc-bot-warehouse']);
     $miniTemplate = NodeTemplate::requireOne(['code' => 'mini-storage-level-6']);
     economyCheck(!$miniTemplate->permits($npcWarehouse) && !(new Query())->from('world_node')->where(['parent_id' => $npcWarehouse->id, 'node_type' => 'CHEST', 'status' => 'active'])->exists($db), 'a full warehouse neither contains nor permits a mini-storage');

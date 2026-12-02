@@ -22,6 +22,7 @@ class WorldQuery
     {
         $row = $this->visible()->andWhere(['n.id' => $id])->one($this->db);
         if (!$row) throw new GameError('NODE_NOT_FOUND', 'Объект не найден.', 404);
+        (new Casino($this->db))->requireNodeEntry($this->policy->userId(), $row['code']);
         return $row;
     }
     public function children(int $id, array $filter = []): array
@@ -208,6 +209,7 @@ class WorldQuery
                 $policy = new NodeFacilitiesDecorator(new CommonNodePolicy());
                 $dto = (new WorldComposite($row))->accept(new NodePresentationVisitor($policy, $this->policy->userId(), $dto));
             }
+            if ($row['code'] === Casino::CODE && ($settings['npc_role'] ?? null) === 'casino') $dto['extensions'][] = 'casino';
             if (($settings['npc_role'] ?? null) === 'workshop' && (new NpcInfrastructure($this->db))->managed($row, ['workshop'])) $dto['extensions'][] = 'public_workspace';
             if (($settings['npc_role'] ?? null) === 'source' && (new NpcInfrastructure($this->db))->managed($row, ['source'])) $dto['extensions'][] = 'public_work';
             if (in_array($row['id'], $marketCities)) $dto['extensions'][] = 'market';

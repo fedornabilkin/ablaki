@@ -55,7 +55,7 @@ final class NpcInfrastructure
         $nodes = array_column($this->nodes($policy), null, 'code');
         if ($this->db->getTableSchema('world_inn_stay') && !$this->facilitiesReady($nodes)) return false;
         $codes = ['mine', 'forge', 'workshop', 'water', 'meadow', 'sand', 'clay', 'stone', 'forest', 'trap-1', 'trap-2', 'warehouse'];
-        if (!isset($nodes['npc-bot-north-site'], $nodes['npc-bot-drilling']) || !NpcCanteen::place($this->db)) return false;
+        if (!isset($nodes['npc-bot-north-site'], $nodes['npc-bot-drilling'], $nodes[Casino::CODE]) || !NpcCanteen::place($this->db)) return false;
         foreach ($codes as $code) if (!isset($nodes['npc-bot-' . $code]) || ($code !== 'warehouse' && !isset($nodes['npc-bot-mini-' . $nodes['npc-bot-' . $code]['id']]))) return false;
         if ((new Query())->from('world_node')->where(['root_id' => $policy['world_id'], 'status' => 'active', 'node_type' => ['WORLD', 'REGION', 'SETTLEMENT']])
             ->andWhere(['or', ['owner_user_id' => null], ['<>', 'owner_user_id', $policy['bot_user_id']]])->exists($this->db)) return false;
@@ -119,6 +119,7 @@ final class NpcInfrastructure
                 if ($role !== 'warehouse') $this->mini($node, (int)$bot['id'], $author, $operation);
             }
             $this->addCampFacilities($this->policy($world), $operation);
+            $this->addCasino($this->policy($world), $operation);
             $objects['canteen'] = $this->canteen($site, $author, $operation);
             $this->retireWarehouseMini($objects['warehouse'], (int)$bot['id'], $author, $operation);
             $drill = $this->object('drilling-rig', $objects['mine'], (int)$bot['id'], 'Буровая установка', 'npc-bot-drilling', 'equipment', $author, $operation);
@@ -132,6 +133,23 @@ final class NpcInfrastructure
                 'funding' => 'existing_funds', 'money_created_cr' => '0.0000'];
         });
     }
+    public function addCasino(array $policy, string $operation): void
+    {
+        if (Node::find()->where(['code' => Casino::CODE])->exists($this->db)) return;
+        $bot = (int)$policy['bot_user_id'];
+        $site = Node::findOne(['id' => $policy['site_node_id'], 'owner_user_id' => $bot, 'status' => 'active']);
+        if (!$site || !$this->managed($site->getAttributes(), ['camp']) || !NodeAvailability::activePath($this->db, (int)$site->id)) throw new GameError('NPC_CAMP_REQUIRED', 'Не найдена стоянка бота.');
+        $this->db->createCommand()->upsert('world_template', [
+            'code' => 'casino', 'name' => 'Казино', 'kind' => 'BUILDING', 'hierarchy_level' => (int)$site->hierarchy_level + 1,
+            'build_seconds' => 1, 'materials_json' => '{}', 'defaults_json' => '{"building_kind":"casino"}',
+            'enabled' => 1, 'player_buildable' => 0,
+        ], false)->execute();
+        $template = NodeTemplate::requireOne(['code' => 'casino']);
+        $this->db->createCommand()->upsert('world_template_parent', ['template_id' => $template->id, 'parent_template_id' => $site->template_id], false)->execute();
+        $this->object('casino', $site, $bot, 'Казино', Casino::CODE, 'casino', $bot, $operation);
+        $this->db->createCommand()->update('world_registry', ['content_revision' => new Expression('[[content_revision]]+1')], ['id' => 1])->execute();
+    }
+
     private function facilitiesReady(array $nodes): bool
     {
         $garden = $nodes['npc-bot-garden']['id'] ?? null;

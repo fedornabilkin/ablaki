@@ -9,6 +9,13 @@ use Yii;
 
 class NodeController extends LegacyController
 {
+    public function actionCasino(): array
+    {
+        $this->flags()->requireFlag('world_read');
+        $node = (new \common\modules\world\models\domain\Casino(Yii::$app->db))->building();
+        return ['node_id' => (int)$node['id']];
+    }
+
     public function actionGround($id): array
     {
         $this->flags()->requireFlag('world_read');

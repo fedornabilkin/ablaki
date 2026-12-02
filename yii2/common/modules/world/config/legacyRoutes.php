@@ -3,6 +3,7 @@
 return [
     'GET v1/world/markets/<id:\d+>' => 'world/api-market/index',
     'POST v1/world/markets/<id:\d+>/trade' => 'world/api-market/create',
+    'GET v1/world/casino' => 'world/api-node/casino',
     'GET v1/world/nodes/<id:\d+>/ground' => 'world/api-node/ground',
     'POST v1/world/nodes/<id:\d+>/ground-drop' => 'world/api-node/ground-drop',
     'POST v1/world/nodes/<id:\d+>/ground-pick' => 'world/api-node/ground-pick',

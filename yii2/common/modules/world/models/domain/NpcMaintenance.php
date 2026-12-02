@@ -40,6 +40,14 @@ final class NpcMaintenance
         $operation = $this->operation((int)$policy['bot_user_id'], (int)$policy['world_id'], 'world.npc.maintain');
         $infrastructure->addMissingDump($policy, $operation);
         $infrastructure->addMissingCanteen($policy, $operation);
+        if ((int)$policy['world_id'] === EconomyRuntime::world($this->db)) {
+            try {
+                $this->db->transaction(fn() => $infrastructure->addCasino($policy, $operation));
+            } catch (GameError $error) {
+                if (!in_array($error->reason, ['NPC_MAP_FULL', 'NPC_CAMP_REQUIRED'], true)) throw $error;
+                \Yii::warning(['node_id' => $policy['site_node_id'], 'reason' => $error->reason], 'world.npc.casino');
+            }
+        }
         $infrastructure->addCampFacilities($policy, $operation);
         $nodes = $infrastructure->nodes($policy);
         (new NpcStockLogistics($this->db))->consolidate($policy, $nodes, $operation);
