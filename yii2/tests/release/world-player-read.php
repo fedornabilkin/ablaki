@@ -13,7 +13,7 @@ foreach ([
     'game_actor (id INTEGER PRIMARY KEY, user_id INTEGER, kind TEXT)',
     'profession (id INTEGER PRIMARY KEY, name TEXT)',
     'actor_profession (actor_id INTEGER, profession_id INTEGER, level INTEGER, xp INTEGER)',
-    "world_node (id INTEGER PRIMARY KEY, name TEXT, hierarchy_level INTEGER, root_id INTEGER, status TEXT DEFAULT 'active', visibility TEXT DEFAULT 'public', owner_user_id INTEGER)",
+    "world_node (id INTEGER PRIMARY KEY, code TEXT NOT NULL UNIQUE, name TEXT, hierarchy_level INTEGER, root_id INTEGER, status TEXT DEFAULT 'active', visibility TEXT DEFAULT 'public', owner_user_id INTEGER)",
     'world_node_closure (ancestor_id INTEGER, descendant_id INTEGER, distance INTEGER, PRIMARY KEY (ancestor_id, descendant_id))',
     'world_mining_worker (user_id INTEGER, node_id INTEGER, last_seen_at INTEGER)',
     'world_build (id INTEGER PRIMARY KEY, node_id INTEGER, status TEXT)',
@@ -25,7 +25,7 @@ $db->createCommand('INSERT INTO craft_skill VALUES (1,1,150),(2,1,900)')->execut
 $db->createCommand("INSERT INTO game_actor VALUES (1,1,'player'),(2,2,'player'),(3,1,'npc')")->execute();
 $db->createCommand("INSERT INTO profession VALUES (1,'Исследователь')")->execute();
 $db->createCommand('INSERT INTO actor_profession VALUES (1,1,2,50),(2,1,8,900),(3,1,99,999)')->execute();
-$db->createCommand("INSERT INTO world_node (id, name) VALUES (10,'Шахта')")->execute();
+$db->createCommand("INSERT INTO world_node (id, code, name) VALUES (10,'mine-10','Шахта')")->execute();
 $db->createCommand('INSERT INTO world_mining_worker VALUES (1,10,1000)')->execute();
 $db->createCommand("INSERT INTO world_build VALUES (1,10,'constructing'),(2,20,'constructing')")->execute();
 $db->createCommand('INSERT INTO world_build_work VALUES (1,1,1000),(2,2,1000)')->execute();
@@ -53,7 +53,7 @@ $feed = new common\modules\world\models\domain\WorldActivity($db);
 $paths = [8 => [1, 2, 3, 8], 9 => [1, 2, 3, 8, 9], 11 => [11]];
 for ($id = 1; $id <= 7; $id++) $paths[$id] = range(1, $id);
 foreach ($paths as $id => $path) {
-    $db->createCommand()->insert('world_node', ['id' => $id, 'name' => "Node $id", 'root_id' => $path[0],
+    $db->createCommand()->insert('world_node', ['id' => $id, 'code' => "node-$id", 'name' => "Node $id", 'root_id' => $path[0],
         'hierarchy_level' => count($path), 'owner_user_id' => 1, 'visibility' => $id === 8 ? 'private' : 'public'])->execute();
     foreach (array_reverse($path) as $distance => $ancestor) {
         $db->createCommand()->insert('world_node_closure', ['ancestor_id' => $ancestor, 'descendant_id' => $id, 'distance' => $distance])->execute();
