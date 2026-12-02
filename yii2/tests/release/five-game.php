@@ -59,12 +59,6 @@ $db = $app->db;
 foreach ([
     'user' => 'id INTEGER PRIMARY KEY, username TEXT, email TEXT, created_at INTEGER, last_login_at INTEGER',
     'persone' => 'id INTEGER PRIMARY KEY, user_id INTEGER, credit NUMERIC, balance NUMERIC, rating NUMERIC, bonus_count INTEGER, refovod INTEGER, description TEXT',
-    'world_registry' => 'id INTEGER PRIMARY KEY, active_world_id INTEGER, schema_version INTEGER, world_read INTEGER',
-    'world_npc_policy' => 'world_id INTEGER, site_node_id INTEGER, bot_user_id INTEGER, enabled INTEGER',
-    'world_node' => 'id INTEGER PRIMARY KEY, root_id INTEGER, parent_id INTEGER, owner_user_id INTEGER, code TEXT, node_type TEXT, status TEXT, operational_status TEXT, condition INTEGER, settings_json TEXT',
-    'world_node_closure' => 'ancestor_id INTEGER, descendant_id INTEGER',
-    'world_player_health' => 'world_id INTEGER, user_id INTEGER, hp INTEGER',
-    'world_presence' => 'user_id INTEGER PRIMARY KEY, node_id INTEGER, revision INTEGER',
     'game_five' => 'id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, user_gamer INTEGER, kon NUMERIC, status TEXT, user_amount INTEGER, gamer_amount INTEGER, created_at INTEGER, updated_at INTEGER',
     'game_five_hod' => 'id INTEGER PRIMARY KEY AUTOINCREMENT, game_five_id INTEGER, user_id INTEGER, user_gamer INTEGER, user_ball INTEGER, gamer_ball INTEGER, status TEXT, user_amount INTEGER, gamer_amount INTEGER, created_at INTEGER',
     'history_balance' => 'id INTEGER PRIMARY KEY, user_id INTEGER, balance NUMERIC, credit NUMERIC, balance_up NUMERIC, credit_up NUMERIC, type TEXT, comment TEXT, created_at INTEGER',
@@ -74,12 +68,8 @@ foreach ([
 ] as $table => $columns) $db->createCommand('CREATE TABLE ' . $table . ' (' . $columns . ')')->execute();
 $db->createCommand("INSERT INTO user VALUES (1,'Creator','private1',1,1),(2,'Player','private2',1,1),(3,'Other','private3',1,1)")->execute();
 $db->createCommand("INSERT INTO persone VALUES (1,1,100,50,1,0,0,''),(2,2,100,50,1,0,0,''),(3,3,100,50,1,0,0,'')")->execute();
-$db->createCommand()->insert('world_registry', ['id'=>1, 'active_world_id'=>1, 'schema_version'=>\common\modules\world\models\domain\WorldFlags::SCHEMA_VERSION, 'world_read'=>1])->execute();
-$db->createCommand("INSERT INTO world_npc_policy VALUES (1,20,4,1)")->execute();
-$db->createCommand()->insert('world_node', ['id'=>21, 'root_id'=>1, 'parent_id'=>20, 'owner_user_id'=>4, 'code'=>'npc-bot-casino', 'node_type'=>'BUILDING',
-    'status'=>'active', 'operational_status'=>'active', 'condition'=>100, 'settings_json'=>'{"npc_role":"casino"}'])->execute();
-$db->createCommand("INSERT INTO world_node_closure VALUES (21,21)")->execute();
-$db->createCommand("INSERT INTO world_presence VALUES (1,21,1),(2,21,1),(3,21,1)")->execute();
+require_once __DIR__ . '/fixtures/casino.php';
+installCasinoFixture($db, [1, 2, 3]);
 $balance = static function ($id) use ($db) { return (float)$db->createCommand('SELECT credit FROM persone WHERE user_id=:id', [':id'=>$id])->queryScalar(); };
 $count = static function ($table) use ($db) { return (int)$db->createCommand('SELECT COUNT(*) FROM ' . $table)->queryScalar(); };
 checkFive(fiveRequest('GET', '', 0)[0] === 401, 'game lists require authentication');
