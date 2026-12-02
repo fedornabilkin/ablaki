@@ -40,7 +40,14 @@ if [[ -e "$control/world-release.pending" ]]; then
   # Resume the same release, or a checked fast-forward correction of the exact
   # interrupted checkout. Unrelated/stale maintenance markers remain blocked.
   pending_sha=$(cat "$control/world-release.pending")
-  [[ "$pending_sha" = "$expected_sha" || "$pending_sha" = "$actual" ]]
+  if [[ "$pending_sha" != "$expected_sha" && "$pending_sha" != "$actual" ]]; then
+    # A drain can fail before checkout. Only the release runner and its fixture
+    # may change while resuming that exact application from its old checkout.
+    git merge-base --is-ancestor "$actual" "$pending_sha"
+    git merge-base --is-ancestor "$pending_sha" "$expected_sha"
+    git diff --quiet "$pending_sha" "$expected_sha" -- . \
+      ':(exclude)deploy/production-release.sh' ':(exclude)deploy/tests/production-release.sh'
+  fi
 fi
 # An older successful baseline is safe (a superset); a newer baseline than the
 # actual checkout could hide unapplied code and must not shorten verification.
@@ -70,6 +77,15 @@ if [[ "$world_update" = true ]]; then
   worker=ablaki-world-worker-production
   [[ "$(docker inspect -f '{{index .Config.Labels "ablaki.world.worker"}}' "$worker")" = production ]]
   docker stop --time 180 "$worker"
+  # realtime/serve is a long-lived PHP process in a separate container. Its
+  # shared writer lease survives draining the PHP-FPM container.
+  socket=ablaki-world-socket-production
+  if docker container inspect "$socket" >/dev/null 2>&1; then
+    [[ "$(docker inspect -f '{{index .Config.Labels "ablaki.world.socket"}}' "$socket")" = production ]]
+    docker stop --time 20 "$socket"
+  else
+    socket=''
+  fi
   docker-compose exec -T php service cron stop
   docker-compose exec -T php sh < deploy/php-drain.sh
   [[ -f "$control/writers.lock" && ! -L "$control/writers.lock" ]]
@@ -98,6 +114,7 @@ if [[ "$world_update" = true ]]; then
   curl --fail --silent --show-error --max-time 30 http://127.0.0.1:2180/v1/stat >/dev/null
   rm -- "$control/paused"
   flock -u 9
+  if [[ -n "$socket" ]]; then docker start "$socket"; fi
   rm -- "$control/world-release.pending"
   printf '[production-release] World migrations/profile verified; protected state preserved; operations resumed.\n'
 fi
