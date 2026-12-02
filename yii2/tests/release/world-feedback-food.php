@@ -87,10 +87,18 @@ $economyController = new \common\modules\world\apiControllers\EconomyApiControll
 $rootIdentity = (new Query())->from('world_node')->where(['id' => EconomyRuntime::world($db)])->one($db);
 $economyState = $economyController->actionIndex();
 $app->request->setQueryParams(['include' => 'character']);
+$started = time();
 $characterScreen = $economyController->actionIndex();
 $playerRead = new \common\modules\world\models\domain\WorldPlayerRead($db);
+$expected = $playerRead->overview((int)$app->user->id);
+$actual = $characterScreen['character'];
+foreach ([$actual, $expected] as $projection) {
+    $stamp = $projection['progression']['server_time'];
+    economyCheck(is_int($stamp) && $stamp >= $started && $stamp <= time(), 'progression reports the time of its own read');
+}
+unset($actual['progression']['server_time'], $expected['progression']['server_time']);
 economyCheck($characterScreen['contract_version'] === 1 && $characterScreen['economy']['world_instance'] === $economyState['world_instance']
-    && $characterScreen['character'] === $playerRead->overview((int)$app->user->id), 'character overview combines the existing private projections');
+    && $actual === $expected, 'character overview combines the existing private projections');
 $app->request->setQueryParams(['include' => ['character']]);
 economyReject(static function () use ($economyController) { $economyController->actionIndex(); }, 'INVALID_INCLUDE');
 $app->request->setQueryParams([]);
