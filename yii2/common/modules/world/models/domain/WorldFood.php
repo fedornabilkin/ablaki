@@ -58,6 +58,12 @@ final class WorldFood
         $nutrition = self::nutrition($db, $user);
         return $nutrition && WorldTime::gameAt($db, time()) - WorldTime::gameAt($db, $nutrition['anchor']) >= self::HUNGER_AFTER;
     }
+    public static function hitPoints(Connection $db, int $world, int $user): int
+    {
+        $hp = (new Query())->select('hp')->from('world_player_health')->where(['world_id' => $world, 'user_id' => $user])->scalar($db);
+        return $hp === false ? 100 : (int)$hp;
+    }
+
     public static function state(Connection $db, int $user): array
     {
         $revision = EconomyRuntime::current($db);

@@ -162,6 +162,7 @@ class Node extends LockedRecord
     {
         $node = self::visibleTo($user)->andWhere(['id' => $id])->one();
         if (!$node) throw new GameError('NODE_NOT_FOUND', 'Объект не найден.', 404);
+        (new domain\Casino(static::getDb()))->requireNodeEntry($user, $node->code);
         return $node;
     }
     public function requireOwner(int $user): void

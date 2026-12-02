@@ -44,6 +44,7 @@ class OrelController extends ActiveController
             Auth::class => [
                 'class' => Auth::class,
             ],
+            ['class' => CasinoAccess::class, 'except' => ['options']],
         ]);
     }
 

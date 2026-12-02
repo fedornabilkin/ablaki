@@ -31,8 +31,7 @@ function fiveRequest(string $method, string $path, int $user = 1, array $body = 
     $app->request->setQueryParams($query);
     $app->request->setBodyParams($body);
     $app->request->setPathInfo('v1/five' . $path);
-    $route = $app->urlManager->parseRequest($app->request);
-    if ($route === false) return [404, null];
+    $route = $app->request->resolve();
     try {
         $data = $app->runAction($route[0], $route[1]);
         return [$app->response->statusCode, $data];
@@ -44,7 +43,8 @@ $api = require dirname(__DIR__, 2) . '/api/config/main.php';
 $app = new \yii\web\Application([
     'id' => 'five-game-test', 'basePath' => dirname(__DIR__, 2), 'timeZone' => 'Europe/Moscow',
     'runtimePath' => sys_get_temp_dir() . '/ablakin-five-' . uniqid(),
-    'modules' => array_merge($api['modules'], ['user' => ['class' => \dektrium\user\Module::class]]), 'container' => $api['container'],
+    'modules' => array_merge($api['modules'], ['user' => ['class' => \dektrium\user\Module::class],
+        'world' => ['class' => \common\modules\world\Module::class, 'flags' => ['world_read' => true]]]), 'container' => $api['container'],
     'components' => [
         'db' => ['class' => \yii\db\Connection::class, 'dsn' => 'sqlite::memory:'],
         'request' => ['class' => \yii\web\Request::class, 'cookieValidationKey' => 'test', 'scriptFile' => __FILE__, 'scriptUrl' => '/index.php'],
@@ -59,6 +59,12 @@ $db = $app->db;
 foreach ([
     'user' => 'id INTEGER PRIMARY KEY, username TEXT, email TEXT, created_at INTEGER, last_login_at INTEGER',
     'persone' => 'id INTEGER PRIMARY KEY, user_id INTEGER, credit NUMERIC, balance NUMERIC, rating NUMERIC, bonus_count INTEGER, refovod INTEGER, description TEXT',
+    'world_registry' => 'id INTEGER PRIMARY KEY, active_world_id INTEGER, schema_version INTEGER, world_read INTEGER',
+    'world_npc_policy' => 'world_id INTEGER, site_node_id INTEGER, bot_user_id INTEGER, enabled INTEGER',
+    'world_node' => 'id INTEGER PRIMARY KEY, root_id INTEGER, parent_id INTEGER, owner_user_id INTEGER, code TEXT, node_type TEXT, status TEXT, operational_status TEXT, condition INTEGER, settings_json TEXT',
+    'world_node_closure' => 'ancestor_id INTEGER, descendant_id INTEGER',
+    'world_player_health' => 'world_id INTEGER, user_id INTEGER, hp INTEGER',
+    'world_presence' => 'user_id INTEGER PRIMARY KEY, node_id INTEGER, revision INTEGER',
     'game_five' => 'id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, user_gamer INTEGER, kon NUMERIC, status TEXT, user_amount INTEGER, gamer_amount INTEGER, created_at INTEGER, updated_at INTEGER',
     'game_five_hod' => 'id INTEGER PRIMARY KEY AUTOINCREMENT, game_five_id INTEGER, user_id INTEGER, user_gamer INTEGER, user_ball INTEGER, gamer_ball INTEGER, status TEXT, user_amount INTEGER, gamer_amount INTEGER, created_at INTEGER',
     'history_balance' => 'id INTEGER PRIMARY KEY, user_id INTEGER, balance NUMERIC, credit NUMERIC, balance_up NUMERIC, credit_up NUMERIC, type TEXT, comment TEXT, created_at INTEGER',
@@ -68,9 +74,23 @@ foreach ([
 ] as $table => $columns) $db->createCommand('CREATE TABLE ' . $table . ' (' . $columns . ')')->execute();
 $db->createCommand("INSERT INTO user VALUES (1,'Creator','private1',1,1),(2,'Player','private2',1,1),(3,'Other','private3',1,1)")->execute();
 $db->createCommand("INSERT INTO persone VALUES (1,1,100,50,1,0,0,''),(2,2,100,50,1,0,0,''),(3,3,100,50,1,0,0,'')")->execute();
+$db->createCommand()->insert('world_registry', ['id'=>1, 'active_world_id'=>1, 'schema_version'=>\common\modules\world\models\domain\WorldFlags::SCHEMA_VERSION, 'world_read'=>1])->execute();
+$db->createCommand("INSERT INTO world_npc_policy VALUES (1,20,4,1)")->execute();
+$db->createCommand()->insert('world_node', ['id'=>21, 'root_id'=>1, 'parent_id'=>20, 'owner_user_id'=>4, 'code'=>'npc-bot-casino', 'node_type'=>'BUILDING',
+    'status'=>'active', 'operational_status'=>'active', 'condition'=>100, 'settings_json'=>'{"npc_role":"casino"}'])->execute();
+$db->createCommand("INSERT INTO world_node_closure VALUES (21,21)")->execute();
+$db->createCommand("INSERT INTO world_presence VALUES (1,21,1),(2,21,1),(3,21,1)")->execute();
 $balance = static function ($id) use ($db) { return (float)$db->createCommand('SELECT credit FROM persone WHERE user_id=:id', [':id'=>$id])->queryScalar(); };
 $count = static function ($table) use ($db) { return (int)$db->createCommand('SELECT COUNT(*) FROM ' . $table)->queryScalar(); };
 checkFive(fiveRequest('GET', '', 0)[0] === 401, 'game lists require authentication');
+$db->createCommand("INSERT INTO world_player_health VALUES (1,3,99)")->execute();
+checkFive(fiveRequest('GET', '', 3)[0] === 403, 'partial health blocks direct game access');
+$db->createCommand("UPDATE world_player_health SET hp=100 WHERE user_id=3")->execute();
+$db->createCommand("UPDATE world_presence SET node_id=20 WHERE user_id=3")->execute();
+checkFive(fiveRequest('GET', '', 3)[0] === 403, 'visiting the campsite alone does not grant game access');
+$db->createCommand("UPDATE world_presence SET node_id=21 WHERE user_id=3")->execute();
+$db->createCommand("UPDATE persone SET credit=0.0001 WHERE user_id=3")->execute();
+checkFive(fiveRequest('GET', '', 3)[0] === 200, 'full health and a positive fractional credit permit entry');
 checkFive(fiveRequest('POST', '', 1, ['kon'=>10, 'ball'=>6])[0] === 400, 'invalid first move rejected');
 list($status, $game) = fiveRequest('POST', '', 1, ['kon'=>10, 'ball'=>4]);
 checkFive($status === 201 && $balance(1) === 90.0 && $game['status'] === 'free', 'creating a game reserves one stake');
@@ -127,6 +147,8 @@ list($status, $available) = fiveRequest('GET', '', 2, [], ['envelope'=>1, 'page'
 checkFive($status === 200 && count($available['items'])===1 && $available['_meta']['totalCount']===3 && $available['_meta']['pageCount']===3, 'available list searches and paginates on server');
 checkFive(fiveRequest('GET', '/my', 3, [], ['envelope'=>1])[1]['_meta']['totalCount']===0, 'my list excludes other players');
 $db->createCommand('UPDATE persone SET credit=0 WHERE user_id=3')->execute();
+checkFive(fiveRequest('POST', '', 3, ['kon'=>1, 'ball'=>1])[0] === 403, 'positive kilograms cannot replace zero casino credits');
+$db->createCommand("UPDATE persone SET credit=0.5 WHERE user_id=3")->execute();
 checkFive(fiveRequest('POST', '', 3, ['kon'=>1, 'ball'=>1])[0] === 409, 'insufficient funds rejected before game creation');
 
 // The opponent can also win; commission failure must roll back the final round and payout.
@@ -167,6 +189,15 @@ checkFive($settled[0] === 200 && $settled[1]['game']['turn'] === null && count($
     && $settled[1]['game']['rounds'][0]['id'] === $pendingRound, 'creator completes opponent-first round and history is newest first');
 checkFive(fiveRequest('POST', '/play/' . $independentId, 1, ['ball'=>4, 'round_id'=>$pendingRound, 'round_status'=>'wait'])[0] === 409,
     'retrying a settled move cannot start another round');
+
+// Existing participants can finish a funded round or cancel their stake after reserving their last credit.
+$db->createCommand("UPDATE persone SET credit=1 WHERE user_id=3")->execute();
+$lastCredit = fiveRequest('POST', '', 3, ['kon'=>1, 'ball'=>1])[1];
+checkFive($balance(3) === 0.0 && fiveRequest('GET', '', 3)[0] === 403, 'no new games after reserving the last credit');
+checkFive(fiveRequest('DELETE', '/' . $lastCredit['id'], 3)[0] === 204 && $balance(3) === 1.0, 'last reserved credit can be refunded');
+$lastCredit = fiveRequest('POST', '', 3, ['kon'=>1, 'ball'=>1])[1];
+fiveRequest('POST', '/play/' . $lastCredit['id'], 1, ['ball'=>3,'round_id'=>$lastCredit['last_hod']['id']]);
+checkFive(fiveRequest('POST', '/play/' . $lastCredit['id'], 3, ['ball'=>4,'round_id'=>$lastCredit['last_hod']['id']])[0] === 200, 'participant can continue a paid round after reserving the last credit');
 
 // Exhaustively verify all 25 combinations of round rules.
 foreach (range(1,5) as $a) foreach (range(1,5) as $b) {
