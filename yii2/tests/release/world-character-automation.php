@@ -103,6 +103,22 @@ try {
         $alerts = (new Query())->from('game_outbox')->where(['user_id'=>$freshUser,'event_type'=>'world.automation.stuck']);
         economyCheck($presence->current($freshUser)['node_id']===(int)$shelter->id && (int)$alerts->count('*',$db)===1,
             'arrival requires no browser heartbeat and a persistent shortage sends one alert');
+        $visit = $db->beginTransaction();
+        $beforeVisit = Clock::$at;
+        try {
+            $returned = ++Clock::$at;
+            UserActivity::touch($db, $freshUser, $returned);
+            UserActivity::touch($db, $freshUser, $returned);
+            $tick();
+            economyCheck((int)$alerts->count('*',$db)===1, 'returning in two tabs does not send another help request');
+            Clock::$at += max(300, $rules['absence_seconds']) + 31;
+            $tick();
+            Clock::$at += 301;
+            $tick();
+            $scopes = array_map(static fn($json)=>json_decode($json,true)['absent_since'], (clone $alerts)->select('payload_json')->column($db));
+            sort($scopes);
+            economyCheck($scopes === [$start, $returned], 'the same unresolved shortage is requested once again after the next departure');
+        } finally { $visit->rollBack(); Clock::$at = $beforeVisit; }
 
         $garden = $create('garden',$site);
         $bed = $create('garden-bed',$garden);

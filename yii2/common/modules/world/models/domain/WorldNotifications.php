@@ -48,10 +48,7 @@ class WorldNotifications
         // A notification survives ownership changes; avoid persisting a private node link.
         // Legacy NOT NULL columns. Wording is resolved from the linked event on read.
         $private = in_array($type, ['absence', 'autonomy'], true);
-        // Delivery may already have a MySQL snapshot from before another worker committed the same alert.
-        if ($type === 'autonomy' && $locks->row('game_notification', [
-            'user_id' => $user, 'notification_type' => $type, 'body' => $payload['body'],
-        ])) return;
+        if ($type === 'autonomy' && $this->alreadyAsked($locks, $event, $payload)) return;
         $extra = $type === 'absence' && isset($payload['period_id'], $this->db->getTableSchema('game_notification')->columns['absence_period_id'])
             ? ['absence_period_id' => (int)$payload['period_id']] : [];
         $this->db->createCommand()->insert('game_notification', $identity + $extra + [
@@ -68,6 +65,28 @@ class WorldNotifications
             'unread_count' => (int)(new Query())->from('game_notification')->where(['user_id' => $user, 'read_at' => null])->count('*', $this->db),
         ], $user);
     }
+    private function alreadyAsked(Locks $locks, array $event, array $payload): bool
+    {
+        $user = (int)$event['user_id'];
+        $at = (int)$event['created_at'];
+        $since = $payload['absent_since'] ?? null;
+        $until = null;
+        if ($this->db->getTableSchema('world_absence')) {
+            $returns = (new Query())->from('world_absence')->where(['user_id' => $user]);
+            // Older outbox events carry no departure time. Recover their interval from recorded returns.
+            $since ??= (int)(clone $returns)->andWhere(['<', 'ended_at', $at])->max('ended_at', $this->db);
+            $until = $returns->andWhere(['>=', 'ended_at', $at])->min('ended_at', $this->db);
+        }
+        // A worker may deliver yesterday's event after today's. Compare source times, not delivery times.
+        $sources = (new Query())->select('id')->from('game_outbox')
+            ->where(['user_id' => $user, 'event_type' => $event['event_type']])
+            ->andWhere(['>', 'created_at', (int)$since]);
+        if ($until !== null && $until !== false) $sources->andWhere(['<=', 'created_at', (int)$until]);
+        return $locks->row('game_notification', [
+            'user_id' => $user, 'notification_type' => 'autonomy', 'body' => $payload['body'], 'source_event_id' => $sources,
+        ]) !== null;
+    }
+
     public function listing(int $user, int $page, string $search, string $status, string $type): array
     {
         return (new FinanceReadSnapshot($this->db))->run(function () use ($user, $page, $search, $status, $type) {

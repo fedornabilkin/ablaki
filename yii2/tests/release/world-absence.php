@@ -79,13 +79,25 @@ try {
     $bus = new \common\modules\world\support\CommandBus($db, new \common\modules\world\models\domain\WorldFlags($db, $app->getModule('world')));
     $outbox = new \common\modules\world\support\Outbox($db);
     $alerts = (new Query())->from('game_notification')->where(['user_id'=>$user, 'notification_type'=>'autonomy', 'body'=>$help['body']]);
-    for ($i = 0; $i < 2; $i++) {
+    $emitHelp = static function (int $at, ?int $since) use ($db, $user, $site, $bus, $help) {
         $op = CharacterAutomation::operation($db, $user, $site);
-        $eventId = $bus->emit($op, $user, 'world.automation.stuck', $help);
-        $outbox->deliver(['event_id'=>$eventId, 'consumer'=>'notification'], ['notification'=>[$notifications, 'consume']]);
-        if ($i === 0) $center->read($user, (int)(clone $alerts)->select('id')->scalar($db));
-    }
-    economyCheck((int)$alerts->count('*',$db)===1 && $alerts->one($db)['read_at'] !== null, 'a repeated request for help leaves the original read notice alone');
+        $eventId = $bus->emit($op, $user, 'world.automation.stuck', $help + ($since === null ? [] : ['absent_since'=>$since]));
+        $db->createCommand()->update('game_outbox', ['created_at'=>$at], ['id'=>$eventId])->execute();
+        return $eventId;
+    };
+    $deliver = static fn($eventId) => $outbox->deliver(['event_id'=>$eventId, 'consumer'=>'notification'], ['notification'=>[$notifications, 'consume']]);
+    $old = $emitHelp($start+650, null); // A queued request from before the release.
+    $current = $emitHelp($end+650, $end);
+    $deliver($current);
+    $deliver($old);
+    $previousNotice = (clone $alerts)->andWhere(['source_event_id'=>$old]);
+    $center->read($user, (int)$previousNotice->select('id')->scalar($db));
+    $deliver($emitHelp($start+700, $start));
+    $deliver($emitHelp($end+700, $end));
+    $deliver($old);
+    economyCheck((int)$alerts->count('*',$db)===2 && $previousNotice->select('read_at')->scalar($db) !== null
+        && (clone $alerts)->andWhere(['source_event_id'=>$current, 'read_at'=>null])->exists($db),
+        'out-of-order deliveries and a legacy event leave one help notice per absence with independent read status');
     $center->read($user,$items[0]['id']);
     $archive = \common\modules\world\models\domain\WorldNotificationView::page($db,$user,1,'','read','absence',
         [\common\modules\world\models\domain\WorldNotificationView::class,'present']);

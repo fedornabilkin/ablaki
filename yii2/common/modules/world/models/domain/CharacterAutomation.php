@@ -196,18 +196,21 @@ final class CharacterAutomation
         return $schedule === 'lunch' ? ['lunch',null] : null;
     }
 
-    private function assistance(int $world,array $member,?string $reason,?int $node,?string $op): void
+    private function assistance(int $world,array $member,int $absentSince,?string $reason,?int $node,?string $op): void
     {
         $db = $this->db;
         $user = (int)$member['user_id'];
         $last = (new Query())->from('world_automation_log')->where(['world_id'=>$world,'user_id'=>$user,'kind'=>['needs_help','resumed']])
+            ->andWhere(['>', 'created_at', $absentSince])
             ->orderBy(['id'=>SORT_DESC])->one($db);
-        $previous = $last && $last['kind'] === 'needs_help' ? json_decode($last['facts_json'],true)['reason'] : null;
+        $facts = json_decode($last['facts_json'] ?? '{}', true);
+        $previous = $facts['reason'] ?? null;
         $previousReasons = $previous ? explode('+',$previous) : [];
+        $announced = $facts['announced'] ?? $previousReasons;
         if (!$reason && in_array('no_lodging',$previousReasons,true) && !$this->home($member)) $reason = 'no_lodging';
         if ($reason === $previous) return;
         if (!$reason) {
-            self::log($db,$world,$user,'resumed',$node);
+            self::log($db,$world,$user,'resumed',$node,null,['announced'=>$announced]);
             return;
         }
         $messages = [
@@ -218,12 +221,12 @@ final class CharacterAutomation
             'blocked'=>'Персонаж исчерпал доступные варианты работы. Проверьте рабочее место и запасы.',
             'no_lodging'=>'Назначьте кровать в своём укрытии или проверьте свободные места и баланс для общественного ночлега.',
         ];
-        $new = array_diff(explode('+',$reason),$previousReasons);
-        self::log($db,$world,$user,'needs_help',$node,null,['reason'=>$reason]);
+        $new = array_diff(explode('+',$reason),$announced);
+        self::log($db,$world,$user,'needs_help',$node,null,['reason'=>$reason,'announced'=>array_merge($announced,$new)]);
         if (!$new) return;
-        $body = implode(' ',array_map(static fn($part)=>$messages[$part],explode('+',$reason)));
+        $body = implode(' ',array_map(static fn($part)=>$messages[$part],$new));
         $op ??= self::operation($db,$user,$node);
-        (new CommandBus($db,new WorldFlags($db,\Yii::$app->getModule('world'))))->emit($op,$user,'world.automation.stuck',['body'=>$body]);
+        (new CommandBus($db,new WorldFlags($db,\Yii::$app->getModule('world'))))->emit($op,$user,'world.automation.stuck',['body'=>$body,'absent_since'=>$absentSince]);
     }
 
     private function home(array $member): ?int
@@ -376,9 +379,9 @@ final class CharacterAutomation
                         (new PublicInn($db))->checkIn($user, $node);
                     }
                 } else $reasons[] = 'no_lodging';
-                if ($reasons) $this->assistance($world,$member,implode('+',$reasons),$node,$op);
-                elseif ($phase === 'idle') $this->assistance($world,$member,null,$node,$op);
-            } elseif (!in_array($phase,['travel','food_travel','supply_travel'],true)) $this->assistance($world,$member,null,$node,$op);
+                if ($reasons) $this->assistance($world,$member,$seen,implode('+',$reasons),$node,$op);
+                elseif ($phase === 'idle') $this->assistance($world,$member,$seen,null,$node,$op);
+            } elseif (!in_array($phase,['travel','food_travel','supply_travel'],true)) $this->assistance($world,$member,$seen,null,$node,$op);
         }
         if (in_array($phase,self::FOOD_ACTIONS,true) || in_array($phase,['gather','eating','tool_repaired','chest','furnishing'],true) || $state['phase'] !== $phase || (int)$state['target_id'] !== (int)$node) self::log($db,$world,$user,$phase,$node,null,$facts);
         $db->createCommand()->update('world_automation',['phase'=>$phase,'target_id'=>$node,'until_at'=>$until,'carry'=>$carry,'step_id'=>$step,'tick_at'=>$now,'due_at'=>max($now+1,$next)],$key)->execute();
