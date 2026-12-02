@@ -12,7 +12,7 @@ final class CharacterAutomation
 {
     private const PERIOD = 30;
     public const JOB = 'world.automation.tick';
-    private const FOOD_ACTIONS = ['dig','sow','water','harvest','cancel','cook','make_seeds','fetch_harvest'];
+    private const FOOD_ACTIONS = ['dig','sow','water','harvest','cancel','cook','make_seeds','fetch_harvest','buy_supplies','buy_meal','make_shovel'];
     private const WITHOUT_TASK = ['idle','rest','lunch','waiting_food','food_recovery','crop_growing','waiting_materials','missing_tool','blocked','no_elixir'];
     // An event type acquires a scope, predicate and priority when its handler is implemented.
     public const EVENT_RULES = ['fire'=>null,'flood'=>null,'conversation'=>null,'caravan'=>null,'festival'=>null];
@@ -168,7 +168,6 @@ final class CharacterAutomation
     private function needs(int $user,array $member,array $food,string $schedule,string $op): ?array
     {
         $db = $this->db;
-        if ($schedule === 'rest') return ['rest',null];
         $hungry = WorldFood::hungry($db,$user) || $food['hp'] < 60;
         $hasLunched = $food['last_food_at'] && (WorldFood::mealWindow($food['last_food_at'],$db)['current']['starts_at'] ?? 0) === (WorldFood::mealWindow(time(),$db)['current']['starts_at'] ?? -1);
         if ($hungry || ($schedule === 'lunch' && !$hasLunched)) {
@@ -178,9 +177,19 @@ final class CharacterAutomation
                     return ['eating',null];
                 } catch (GameError|HttpException $ignored) { /* Another available, unreserved portion may be edible. */ }
             }
-            $task = (new AutomationFood($db,$user,$op))->plan((int)$member['starter_site_id'],$food);
+            $planner = new AutomationFood($db,$user,$op);
+            $task = $schedule === 'rest' ? null : $planner->plan((int)$member['starter_site_id'],$food);
+            if (!$task || $task[0] === 'food_recovery' || ($task[0] === 'crop_growing' && $food['hp'] <= 15)) {
+                if ($meal = $planner->buyMeal($food)) return $meal;
+            }
             if ($task) return $task;
+            if ($schedule === 'rest') return ['rest',null];
             if ($hungry) return ['waiting_food',null];
+        }
+        if ($schedule === 'rest') return ['rest',null];
+        if ($schedule === 'shift' && $member['username'] === 'bot') {
+            $farm = (new AutomationFood($db,$user,$op))->plan((int)$member['starter_site_id'],$food,false,true);
+            if ($farm && $farm[0] !== 'crop_growing') return $farm;
         }
         if ($schedule === 'shift' && (new Query())->from('world_crop_cycle')->where(['owner_user_id'=>$user,'closed_at'=>null])->exists($db))
             return (new AutomationFood($db,$user,$op))->plan((int)$member['starter_site_id'],$food,true);
@@ -207,7 +216,7 @@ final class CharacterAutomation
             'missing_tool'=>'Для доступной работы нужен исправный инструмент. Проверьте снаряжение.',
             'waiting_materials'=>'Для ремонта не хватает материалов. Пополните запас на объекте.',
             'blocked'=>'Персонаж исчерпал доступные варианты работы. Проверьте рабочее место и запасы.',
-            'no_lodging'=>'Назначьте доступное место ночлега, чтобы персонаж мог вернуться туда на отдых.',
+            'no_lodging'=>'Назначьте кровать в своём укрытии или проверьте свободные места и баланс для общественного ночлега.',
         ];
         $new = array_diff(explode('+',$reason),$previousReasons);
         self::log($db,$world,$user,'needs_help',$node,null,['reason'=>$reason]);
@@ -221,6 +230,10 @@ final class CharacterAutomation
     {
         $lodging = (new LodgingAssignments($this->db))->current((int)$member['actor']);
         $id = $lodging['node_id'] ?? null;
+        if (!$id) {
+            $offer = (new PublicInn($this->db))->offer((int)$member['user_id'], (int)$member['world_id']);
+            return !empty($offer['available']) ? $offer['node_id'] : null;
+        }
         return $id && NodeAvailability::activePath($this->db,$id) && Node::visibleTo((int)$member['user_id'])->andWhere(['id'=>$id])->exists() ? $id : null;
     }
 
@@ -303,11 +316,23 @@ final class CharacterAutomation
                 $phase = 'no_elixir';
                 $until = 0;
                 $next = $now+300;
+                $food = WorldFood::state($db,$user);
+                if ($food['hp'] <= 15 || WorldFood::hungry($db,$user)) {
+                    // Basic survival continues even when the work elixir has run out.
+                    $op ??= self::operation($db,$user);
+                    $foodTask = $this->needs($user,$member,$food,'rest',$op);
+                    if (in_array($foodTask[0] ?? null,['eating','buy_meal','food_travel'],true)) {
+                        [$phase,$node] = $foodTask;
+                        $next = $now + self::PERIOD;
+                    }
+                }
             } else {
                 $next = min($next,$boundary);
                 $op ??= self::operation($db,$user);
-                $food = $schedule === 'rest' ? [] : WorldFood::state($db,$user);
+                $food = WorldFood::state($db,$user);
                 $foodTask = $this->needs($user,$member,$food,$schedule,$op);
+                if (!$foodTask && $schedule === 'shift' && !$food['can_eat'] && in_array($state['phase'], ['harvest','fetch_harvest','make_seeds','food_travel'], true))
+                    $foodTask = (new AutomationFood($db,$user,$op))->plan((int)$member['starter_site_id'],$food);
                 if ($foodTask) {
                     [$phase,$node] = $foodTask;
                     if (isset($foodTask[2])) $next = min($next,$foodTask[2]);
@@ -346,7 +371,10 @@ final class CharacterAutomation
                         $facts['home_eta'] = (int)$home['journey']['arrives_at'];
                         $next = min($next,$facts['home_eta']);
                         if ($phase === 'rest') $phase = 'travel';
-                    } else $facts['reason'] = 'at_lodging';
+                    } else {
+                        $facts['reason'] = 'at_lodging';
+                        (new PublicInn($db))->checkIn($user, $node);
+                    }
                 } else $reasons[] = 'no_lodging';
                 if ($reasons) $this->assistance($world,$member,implode('+',$reasons),$node,$op);
                 elseif ($phase === 'idle') $this->assistance($world,$member,null,$node,$op);

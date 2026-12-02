@@ -182,6 +182,12 @@ class GardenHarvest
         $this->apply($user, $node, 'withdraw', $input, $operation);
     }
 
+    public function buy(int $user, int $node, int $inventory, int $quantity, string $operation): void
+    {
+        $input = ['node_id'=>$node] + $this->input(['inventory_id'=>$inventory,'quantity'=>$quantity], 'buy');
+        $this->apply($user, $node, 'buy', $input, $operation);
+    }
+
     private function apply(int $user, int $garden, string $action, array $payload, string $operation, ?array $terms = null): array
     {
         if (!$this->db->getTransaction()) throw new \LogicException('A transaction is required.');

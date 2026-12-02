@@ -742,7 +742,7 @@ echo 'Node-context, single-builder and one-click lodging checks passed.' . PHP_E
     $infrastructure = new \common\modules\world\models\domain\NpcInfrastructure($db);
     economyReject(static function () use ($infrastructure, $freshUser) { $infrastructure->install($freshUser); }, 'NPC_ADMIN_REQUIRED');
     $installed = $infrastructure->install(9001); $policy = $infrastructure->policy();
-    economyCheck($installed['changed'] && count($infrastructure->nodes($policy)) === 26 && $npcTotal() === $npcMoneyBefore, 'NPC setup builds the complete starting infrastructure without a redundant mini inside the warehouse, using existing money only');
+    economyCheck($installed['changed'] && count($infrastructure->nodes($policy)) === 31 && $npcTotal() === $npcMoneyBefore, 'NPC setup builds the complete starting infrastructure without a redundant mini inside the warehouse, using existing money only');
     economyCheck(!$infrastructure->install(9001)['changed'] && $npcTotal() === $npcMoneyBefore, 'NPC setup is repeatable without duplicate buildings, equipment or funding');
     $npcWarehouse = Node::requireOne(['code' => 'npc-bot-warehouse']);
     $miniTemplate = NodeTemplate::requireOne(['code' => 'mini-storage-level-6']);

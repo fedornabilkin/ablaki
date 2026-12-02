@@ -39,6 +39,10 @@ class NotificationCenter
 
     private function present(array $row, int $user): array
     {
+        if ($row['notification_type'] === 'absence') {
+            $period = $row['absence_period_id'] ?? null;
+            return WorldNotificationView::present($row) + ['target' => '/notifications/absence' . ($period ? '/' . (int)$period : '')];
+        }
         $target = null;
         // The inbox predates the activity journal. Only its optional link needs the new table.
         if ($row['source_event_id'] !== null && $this->db->schema->getTableSchema('world_activity') !== null) {

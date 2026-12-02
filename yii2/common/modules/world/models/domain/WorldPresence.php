@@ -151,12 +151,14 @@ final class WorldPresence
                 $this->arrive($arrival);
             }
         }
+        if (!$newDestination && $place['code'] === 'npc-bot-inn') (new PublicInn($this->db))->checkIn($user,$node);
         if ($newDestination) RealtimeWake::afterCommit($this->db);
         return ['current' => $this->current($user, $now)];
     }
 
     public function arrive(array $arrival): void
     {
+        (new PublicInn($this->db))->checkIn((int)$arrival['actor']['id'], (int)$arrival['node']);
         WorldActivity::record($this->db, $arrival['operation'], $arrival['actor']['id'], $arrival['node'],
             'world.character.arrived', ['actor' => $arrival['actor']], $arrival['at']);
     }

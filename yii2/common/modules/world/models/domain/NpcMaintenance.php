@@ -40,6 +40,7 @@ final class NpcMaintenance
         $operation = $this->operation((int)$policy['bot_user_id'], (int)$policy['world_id'], 'world.npc.maintain');
         $infrastructure->addMissingDump($policy, $operation);
         $infrastructure->addMissingCanteen($policy, $operation);
+        $infrastructure->addCampFacilities($policy, $operation);
         $nodes = $infrastructure->nodes($policy);
         (new NpcStockLogistics($this->db))->consolidate($policy, $nodes, $operation);
         $this->refresh($policy, $operation, true);
@@ -94,7 +95,7 @@ final class NpcMaintenance
         foreach ($nodes as $node) if (NpcInfrastructure::role($node) === 'source') $this->fund($node, $policy, $operation, $this->minimumWage((int)$node['id'], $policy), true);
         usort($nodes, static fn($a, $b) => [NpcInfrastructure::role($a) !== 'source', $a['id']] <=> [NpcInfrastructure::role($b) !== 'source', $b['id']]);
         $shortfall = Money::parse('0');
-        foreach ($nodes as $node) if (in_array(NpcInfrastructure::role($node), ['camp', 'source', 'workshop', 'equipment', 'warehouse'], true)) {
+        foreach ($nodes as $node) if (in_array(NpcInfrastructure::role($node), ['camp', 'source', 'workshop', 'equipment', 'warehouse', 'garden'], true)) {
             if (\common\modules\world\domain\NodeStructure::isLeaf($node)) continue;
             $this->fund($node, $policy, $operation);
             $accounts = (new EconomyHierarchy($this->db))->accounts((int)$node['id']);
@@ -216,7 +217,7 @@ final class NpcMaintenance
             ->where(['s.node_id' => $node, 's.kind' => 'stockpile', 's.owner_user_id' => $place['owner_user_id'], 'd.active' => 1, 'd.kind' => 'material', 'd.storage_kind' => 'none'])
             ->andWhere(['>', 'i.item_quantity', 0])->all($this->db);
         foreach ($rows as $row) {
-            $price = $profile['profile']['items'][$row['code']]['reference_price_cr'] ?? null;
+            $price = $profile['profile']['items'][$row['code']]['reference_price_cr'] ?? $profile['profile']['items'][$row['code']]['sale_price_cr'] ?? null;
             if ($price === null || Money::parse($price)->isZero()) continue;
             $old = (new Query())->from('world_harvest_lot')->where(['inventory_id' => $row['id']])->one($this->db);
             if (!$old) $this->db->createCommand()->insert('world_harvest_lot', ['inventory_id' => $row['id'], 'harvested_at' => time(), 'spoiled_at' => time(), 'price' => $price, 'operation_id' => $operation])->execute();

@@ -27,12 +27,23 @@ final class AbsenceSummary
                 ['and', ['lane' => 2], ['>', 'id', (int)$period['read_activity']]]]);
         }
         $rows = $facts->select(['section', 'kind', 'n' => new Expression('COUNT(*)')])->groupBy(['section', 'kind'])->all($this->db);
-        $work = $supplies = $meals = $garden = $finds = $lost = $near = 0;
+        $work = $supplies = $meals = $garden = $finds = $lost = 0;
+        $nearby = [];
         foreach ($rows as $row) {
             $n = (int)$row['n'];
-            if ($row['section'] !== 'personal') $near += $n;
+            if ($row['section'] !== 'personal') {
+                $label = match ($row['kind']) {
+                    'world.construction.finished' => 'Завершённые постройки рядом', 'world.construction.started' => 'Новые стройки рядом',
+                    'world.crop.harvested' => 'Сборы урожая рядом', 'world.sale.listed' => 'Новые товары рядом',
+                    'world.character.arrived', 'world.character.departed' => 'Перемещения рядом',
+                    'world.source.completed', 'world.mining.completed' => 'Добыча ресурсов рядом',
+                    'world.building.repaired' => 'Завершённые ремонты рядом', 'world.canteen.serving' => 'Открытия столовой',
+                    default => 'Другие записи в хронике местности',
+                };
+                $nearby[$label] = ($nearby[$label] ?? 0) + $n;
+            }
             elseif (in_array($row['kind'], ['source_completed', 'build_completed', 'tool_repaired', 'furnishing', 'chest'], true)) $work += $n;
-            elseif ($row['kind'] === 'eating') $meals += $n;
+            elseif (in_array($row['kind'], ['eating','buy_meal'], true)) $meals += $n;
             elseif ($row['kind'] === 'gather') $supplies += $n;
             elseif (in_array($row['kind'], ['dig', 'sow', 'water', 'harvest', 'cook', 'make_seeds', 'fetch_harvest'], true)) $garden += $n;
             elseif ($row['kind'] === 'world.item.found') $finds += $n;
@@ -40,13 +51,13 @@ final class AbsenceSummary
         }
         $parts = [];
         foreach (['Завершённые работы' => $work, 'Собрано ежедневных наборов' => $supplies, 'Огород и готовка' => $garden, 'Приёмы пищи' => $meals,
-            'Находки' => $finds, 'Потери в пути' => $lost, 'События поблизости' => $near] as $label => $count) {
+            'Находки' => $finds, 'Потери в пути' => $lost] + $nearby as $label => $count) {
             if ($count) $parts[] = "$label — $count";
         }
         if (!$parts) return;
         $op = CharacterAutomation::operation($this->db, $user, null, 'world.absence.summary');
         (new CommandBus($this->db, new WorldFlags($this->db, \Yii::$app->getModule('world'))))
-            ->emit($op, $user, 'world.absence.summary', ['body' => implode('. ', $parts) . '.']);
+            ->emit($op, $user, 'world.absence.summary', ['body' => implode('. ', $parts) . '.', 'period_id' => (int)$period['id']]);
     }
 
     private function periods(int $user): Query

@@ -74,7 +74,11 @@ try {
     $center = new \common\modules\world\models\domain\NotificationCenter($db);
     $digestItems = static fn()=>array_values(array_filter($center->listing($user,null)['items'],static fn($item)=>$item['type']==='absence'));
     $items = $digestItems();
-    economyCheck(count($items)===1 && str_contains($items[0]['body'],'Завершённые работы — 1') && str_contains($items[0]['body'],'События поблизости — 4'), 'one compact notice contains only visible totals, even on redelivery');
+    economyCheck(count($items)===1 && str_contains($items[0]['body'],'Завершённые работы — 1') && str_contains($items[0]['body'],'Завершённые постройки рядом — 4') && $items[0]['target'] === '/notifications/absence/'.$id, 'one compact notice contains only visible totals, even on redelivery');
+    $help = ['body'=>'Проверьте запасы.']; $event = ['event_type'=>'world.automation.stuck','user_id'=>$user];
+    $notifications->consume($help,$event+['id'=>bin2hex(random_bytes(16))]);
+    $notifications->consume($help,$event+['id'=>bin2hex(random_bytes(16))]);
+    economyCheck((int)(new Query())->from('game_notification')->where(['user_id'=>$user,'notification_type'=>'autonomy','body'=>$help['body']])->count('*',$db)===1,'distinct deliveries of the same request for help leave one notice');
     $center->read($user,$items[0]['id']);
     $archive = \common\modules\world\models\domain\WorldNotificationView::page($db,$user,1,'','read','absence',
         [\common\modules\world\models\domain\WorldNotificationView::class,'present']);

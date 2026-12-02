@@ -53,6 +53,7 @@ final class NpcInfrastructure
         $policy = $policy ?? $this->policy(); if (!$policy || !$policy['site_node_id']) return false;
         if ($this->db->getTableSchema('world_find_policy') && !Node::find()->where(['code' => 'npc-public-dump', 'parent_id' => $policy['city_node_id'], 'plot_kind' => 'dump', 'status' => 'active'])->exists()) return false;
         $nodes = array_column($this->nodes($policy), null, 'code');
+        if ($this->db->getTableSchema('world_inn_stay') && !$this->facilitiesReady($nodes)) return false;
         $codes = ['mine', 'forge', 'workshop', 'water', 'meadow', 'sand', 'clay', 'stone', 'forest', 'trap-1', 'trap-2', 'warehouse'];
         if (!isset($nodes['npc-bot-north-site'], $nodes['npc-bot-drilling']) || !NpcCanteen::place($this->db)) return false;
         foreach ($codes as $code) if (!isset($nodes['npc-bot-' . $code]) || ($code !== 'warehouse' && !isset($nodes['npc-bot-mini-' . $nodes['npc-bot-' . $code]['id']]))) return false;
@@ -117,6 +118,7 @@ final class NpcInfrastructure
                 $node = $this->object($template, $site, (int)$bot['id'], $name, 'npc-bot-' . $code, $role, $author, $operation); $objects[$code] = $node;
                 if ($role !== 'warehouse') $this->mini($node, (int)$bot['id'], $author, $operation);
             }
+            $this->addCampFacilities($this->policy($world), $operation);
             $objects['canteen'] = $this->canteen($site, $author, $operation);
             $this->retireWarehouseMini($objects['warehouse'], (int)$bot['id'], $author, $operation);
             $drill = $this->object('drilling-rig', $objects['mine'], (int)$bot['id'], 'Буровая установка', 'npc-bot-drilling', 'equipment', $author, $operation);
@@ -130,6 +132,35 @@ final class NpcInfrastructure
                 'funding' => 'existing_funds', 'money_created_cr' => '0.0000'];
         });
     }
+    private function facilitiesReady(array $nodes): bool
+    {
+        $garden = $nodes['npc-bot-garden']['id'] ?? null;
+        return isset($nodes['npc-bot-inn'], $nodes['npc-bot-cookfire'], $nodes['npc-bot-garden-bed'], $nodes['npc-bot-mini-' . $garden]);
+    }
+
+    public function addCampFacilities(array $policy, string $operation): void
+    {
+        if (!$this->db->getTableSchema('world_inn_stay') || $this->facilitiesReady(array_column($this->nodes($policy), null, 'code'))) return;
+        $bot = (int)$policy['bot_user_id'];
+        $site = Node::requireOne(['id' => $policy['site_node_id'], 'owner_user_id' => $bot, 'status' => 'active']);
+        $this->object('house', $site, $bot, 'Общественный ночлег', 'npc-bot-inn', 'inn', $bot, $operation);
+        $this->object('cookfire', $site, $bot, 'Общественный костёр', 'npc-bot-cookfire', 'workshop', $bot, $operation);
+        $garden = $this->object('garden', $site, $bot, 'Огород бота', 'npc-bot-garden', 'garden', $bot, $operation);
+        $newBed = !Node::find()->where(['code'=>'npc-bot-garden-bed'])->exists();
+        $this->object('garden-bed', $garden, $bot, 'Общественная грядка', 'npc-bot-garden-bed', 'garden_bed', $bot, $operation);
+        $this->mini($garden, $bot, $bot, $operation);
+        if ($newBed) {
+            $store = new CraftStorage($this->db);
+            $store->operationId = $operation;
+            foreach (['world-shovel'=>1, 'world-carrot-seed'=>3, 'classic-water'=>6] as $code => $quantity) {
+                $item = (new Query())->from('craft_item')->where(['code'=>$code, 'active'=>1])->one($this->db);
+                if (!$item) throw new GameError('NPC_GARDEN_SUPPLIES', 'В каталоге отсутствует предмет для огорода: ' . $code);
+                $store->move($bot, $item, $quantity);
+            }
+        }
+        $this->db->createCommand()->update('world_registry', ['content_revision' => new Expression('[[content_revision]]+1')], ['id' => 1])->execute();
+    }
+
     /** Upgrade established camps during upkeep. Leave closed canteens to the administrator. */
     public function addMissingCanteen(array $policy, string $operation): void
     {

@@ -169,6 +169,10 @@ class WorldQuery
             }
             if (!$owned) $detail = array_intersect_key($detail, array_flip(['building_kind', 'settlement_kind', 'population', 'climate', 'plot_kind', 'ordinal', 'unlocked']));
             $settings = json_decode($row['settings_json'] ?? '{}', true) ?: [];
+            if (($settings['npc_role'] ?? null) === 'inn' && (new NpcInfrastructure($this->db))->managed($row,['inn'])) {
+                $detail['inn_capacity'] = PublicInn::CAPACITY;
+                $detail['inn_price_cr'] = PublicInn::PRICE;
+            }
             $detail['production_enabled'] = ($settings['production_enabled'] ?? false) === true;
             $detail['field_kitchen'] = ($settings['field_kitchen'] ?? false) === true;
             $detail['storage_capacity'] = (int)($settings['storage_capacity'] ?? 0);

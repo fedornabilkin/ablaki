@@ -56,11 +56,11 @@ final class NpcFunding
         $total = Money::parse('0'); $allocations = []; $targets = [];
         $spending = new BudgetSpending($this->db); $hierarchy = new EconomyHierarchy($this->db);
         foreach ($nodes as $node) {
-            if (NpcInfrastructure::role($node) !== 'source' || !NodeAvailability::activePath($this->db,(int)$node['id'])) continue;
+            if (!in_array(NpcInfrastructure::role($node), ['garden', 'source'], true) || !NodeAvailability::activePath($this->db,(int)$node['id'])) continue;
             $place = Node::findOne((int)$node['id']);
             $account = $hierarchy->provision((int)$node['id'], $operation)['budget'];
             $targets[] = ['id'=>(int)$node['id'], 'available'=>$spending->available((int)$account['id']),
-                'wage'=>Money::parse(HiredExtraction::rates($place)['reward_cr'])];
+                'wage'=>Money::parse(NpcInfrastructure::role($node) === 'garden' ? (EconomyRuntime::current($this->db)['profile']['crop']['dig_wage_cr'] ?? '1.0000') : HiredExtraction::rates($place)['reward_cr'])];
         }
         // One payable batch per source first, then equal shares of the remaining allowance.
         usort($targets, static fn($a,$b) => $a['available']->compare($b['available']) ?: $a['id'] <=> $b['id']);

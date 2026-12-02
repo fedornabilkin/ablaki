@@ -47,7 +47,11 @@ class WorldNotifications
         // A notification survives ownership changes; avoid persisting a private node link.
         // Legacy NOT NULL columns. Wording is resolved from the linked event on read.
         $private = in_array($type, ['absence', 'autonomy'], true);
-        $this->db->createCommand()->insert('game_notification', $identity + [
+        if ($type === 'autonomy' && (new Query())->from('game_notification')
+            ->where(['user_id' => $user, 'notification_type' => $type, 'body' => $payload['body']])->exists($this->db)) return;
+        $extra = $type === 'absence' && isset($payload['period_id'], $this->db->getTableSchema('game_notification')->columns['absence_period_id'])
+            ? ['absence_period_id' => (int)$payload['period_id']] : [];
+        $this->db->createCommand()->insert('game_notification', $identity + $extra + [
             'title' => $private ? ($type === 'absence' ? 'Пока вас не было' : 'Персонажу нужна помощь') : '',
             'body' => $private ? $payload['body'] : '', 'created_at' => time(),
         ])->execute();

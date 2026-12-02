@@ -124,13 +124,21 @@ try {
         $noKitchen = $db->beginTransaction();
         $beforeTest = Clock::$at;
         try {
-            $db->createCommand()->update('world_node',['condition'=>0],['template_id'=>$fire->template_id,'owner_user_id'=>$freshUser])->execute();
+            $db->createCommand()->update('world_node',['condition'=>0],['template_id'=>$fire->template_id])->execute();
+            $db->createCommand()->update('persone',['credit'=>'0.0000'],['user_id'=>$freshUser])->execute();
             Clock::$at += 30;
             $blocked = $tick();
             Clock::$at += 30;
             $tick();
             economyCheck($blocked['phase']==='waiting_food' && (int)$alerts->count('*',$db)===2,
-                'a missing cookfire reports the food deadlock once instead of farming indefinitely');
+                'a missing cookfire and empty wallet report the food deadlock once');
+            $db->createCommand()->update('persone',['credit'=>'20.0000'],['user_id'=>$freshUser])->execute();
+            $canteen = (int)NpcCanteen::place($db)['id'];
+            $walk = $presence->visit($freshUser,$canteen,$presence->current($freshUser)['revision'],false,true)['current'];
+            Clock::$at = max(Clock::$at+30,($walk['journey']['arrives_at'] ?? 0)+1);
+            $bought = $tick();
+            economyCheck($bought['phase']==='buy_meal' && (float)(new Query())->select('credit')->from('persone')->where(['user_id'=>$freshUser])->scalar($db)===12.0
+                && WorldFood::state($db,$freshUser)['hp']>35, 'the hungry character buys and eats one canteen serving when cooking is unavailable');
         } finally { $noKitchen->rollBack(); Clock::$at=$beforeTest; }
         $actions = [];
         for ($i=0;$i<55;$i++) {
@@ -156,6 +164,63 @@ try {
         economyCheck(WorldFood::state($db,$freshUser)['hp']>35 && UserActivity::timestamp((new Query())->select('latest_activity')->from('user')->where(['id'=>$freshUser])->scalar($db))===$start,
             'a real portion restores health without refreshing the logged-out player session');
     } finally { $app->user->setIdentity($previousIdentity); $survival->rollBack(); Clock::$at=$start; }
+    $publicFacilities = $db->beginTransaction();
+    try {
+        $inn = new \common\modules\world\models\domain\PublicInn($db);
+        $bed = Node::requireOne(['code'=>'npc-bot-garden-bed']);
+        $innNode = (int)Node::requireOne(['code'=>'npc-bot-inn'])->id;
+        $db->createCommand()->insert('world_night_policy',['world_id'=>$world,'version'=>1,'activated_at'=>$start-10,
+            'day_seconds'=>86400,'night_seconds'=>21600,'night_offset'=>0,'max_severity'=>3,'recovery_nights'=>2,
+            'mild_efficiency_bps'=>8000,'severe_efficiency_bps'=>5000,'operation_id'=>$op])->execute();
+        $db->createCommand()->update('persone',['credit'=>'20.0000'],['user_id'=>$freshUser])->execute();
+        $actor = (int)(new Query())->select('id')->from('game_actor')->where(['user_id'=>$freshUser])->scalar($db);
+        $db->createCommand()->update('world_housing_interval',['active_actor_id'=>null,'active_place_id'=>null,'ended_at'=>$start],['active_actor_id'=>$actor])->execute();
+        $db->createCommand()->update('world_lodging_interval',['active_actor_id'=>null,'active_deployment_id'=>null,'ended_at'=>$start],['active_actor_id'=>$actor])->execute();
+        $offer = $inn->offer($freshUser,$world);
+        economyCheck($offer && $offer['free'] === 50 && $offer['available'],'public lodging offers 50 paid places');
+        $sameNight = ['inn_id'=>$innNode,'policy_id'=>$offer['policy_id'],'sequence'=>$offer['sequence']];
+        for ($i=1;$i<50;$i++) $db->createCommand()->insert('world_inn_stay',$sameNight+['bed'=>$i,'actor_id'=>10000+$i,'operation_id'=>$op,'price_cr'=>'1.0000','checked_in_at'=>$start])->execute();
+        $presence = new \common\modules\world\models\domain\WorldPresence($db);
+        $walk = $presence->visit($freshUser,$innNode,$presence->current($freshUser)['revision'],false,true)['current'];
+        if (!empty($walk['journey'])) Clock::$at = $walk['journey']['arrives_at'];
+        $inn->checkIn($freshUser,$innNode);
+        $inn->checkIn($freshUser,$innNode);
+        $after = $inn->offer($freshUser,$world);
+        economyCheck($after['booked'] && $after['free']===0 && (float)(new Query())->select('credit')->from('persone')->where(['user_id'=>$freshUser])->scalar($db)===19.0
+            && $inn->coverage($actor,$offer['policy_id'],$offer['sequence'])['bed']===50,'the last bed protects the night and is charged exactly once');
+        $outsider = $inn->offer((int)$bed->owner_user_id,$world);
+        economyCheck(!$outsider['available'] && !$outsider['booked'],'the 51st guest cannot take an occupied bed');
+
+        $garden = new \common\modules\world\models\domain\WorldCultivation($db,new WorldFlags($db,$app->getModule('world')),new \common\modules\world\models\domain\WorldAccessPolicy($freshUser));
+        $db->createCommand()->update('world_bed',['dug_at'=>$start],['node_id'=>$bed->id])->execute();
+        $crop = (int)(new Query())->select('id')->from('world_crop_revision')->where(['status'=>'published'])->max('id',$db);
+        $store->move($freshUser,(new Query())->from('craft_item')->where(['code'=>'world-carrot-seed'])->one($db),2);
+        $garden->tend($freshUser,'sow',['bed_id'=>(int)$bed->id,'crop_revision_id'=>$crop,'top_up'=>true],CharacterAutomation::operation($db,$freshUser));
+        $guest = $garden->inspect($freshUser,(int)$bed->id);
+        economyCheck($guest['shared'] && !$guest['owner'] && $guest['cycle'] && $guest['writable'],'a visitor can grow a personal crop on the bot garden');
+        $actorBot = (int)$bed->owner_user_id;
+        if (!(new Query())->from('world_membership')->where(['user_id'=>$actorBot,'world_id'=>$world])->exists($db))
+            $db->createCommand()->insert('world_membership',['user_id'=>$actorBot,'world_id'=>$world,'starter_site_id'=>Node::requireOne(['code'=>'npc-bot-north-site'])->id,'joined_at'=>$start,'grace_until'=>$start])->execute();
+        economyCheck($garden->inspect($actorBot,(int)$bed->id)['occupied_by_other'],'the bot respects the visiting gardener’s crop');
+        economyReject(fn()=>$garden->tend($actorBot,'cancel',['bed_id'=>(int)$bed->id],$op),'BED_OCCUPIED');
+        Clock::$at = $guest['cycle']['expires_at']+1;
+        $farmOp = static fn()=>CharacterAutomation::operation($db,$actorBot,(int)$bed->id);
+        $tend = static fn($action,$input=[])=>$garden->tend($actorBot,$action,['bed_id'=>(int)$bed->id,'top_up'=>true]+$input,$farmOp());
+        $tend('cancel');
+        $tend('dig');
+        $tend('sow',['crop_revision_id'=>$crop]);
+        $tend('water');
+        $cycle = $garden->inspect($actorBot,(int)$bed->id)['cycle'];
+        Clock::$at = $cycle['ready_at'];
+        $tend('harvest');
+        $storeNode = (int)Node::requireOne(['code'=>'npc-bot-mini-'.$bed->parent_id])->id;
+        $market = new \common\modules\world\models\domain\GardenHarvest($db,new WorldFlags($db,$app->getModule('world')));
+        $lot = (new Query())->select(['l.inventory_id','l.price','quantity'=>'i.item_quantity'])->from(['l'=>'world_harvest_lot'])
+            ->innerJoin(['i'=>'craft_inventory'],'i.id=l.inventory_id')->innerJoin(['s'=>'craft_storage'],'s.id=i.storage_id')
+            ->where(['s.node_id'=>$storeNode])->one($db);
+        $market->buy($freshUser,$storeNode,$lot['inventory_id'],1,CharacterAutomation::operation($db,$freshUser,$storeNode));
+        economyCheck((float)$lot['price']>0 && $lot['quantity']>0, 'a guest can buy actual produce from the bot harvest');
+    } finally { $publicFacilities->rollBack(); Clock::$at=$start; }
     $supplies = new SupplyGrant($db);
     $plan = $supplies->plan($freshUser,'gather');
     $daily = array_column($plan['items'],null,'code');
@@ -219,6 +284,12 @@ try {
         $migration->safeUp(); $migration->safeUp();
         $equipment = (new Query())->from('craft_equipment_instance')->where(['inventory_id'=>$inventoryId,'status'=>'active']);
         economyCheck((int)$equipment->count('*',$db)===1,'migrating an old bed twice creates exactly one physical unit');
+        \common\modules\world\models\domain\FurnishingPlacement::synchronize($db,[(int)$shelter->id],$op);
+        $housing = new \common\modules\world\models\domain\WorldHousing($db,new WorldFlags($db,$app->getModule('world')));
+        $input = ['node_id'=>(int)$shelter->id,'replace_current'=>true];
+        $quote = $housing->preview($freshUser,$input,'lodge');
+        $housing->execute($freshUser,bin2hex(random_bytes(16)),$input,$quote['quote_id'],(array)$quote['expected_revisions'],'lodge');
+        economyCheck($housing->state($freshUser,(int)$shelter->id)['lodging']['protects_now'], 'the current owner can select an installed bed without a historical build receipt');
         $bedBefore = $equipment->one($db);
         $profile = EconomyRuntime::current($db)['raw_profile'];
         $profile['automation']['absence_seconds']++;
@@ -249,7 +320,7 @@ try {
     $db->createCommand()->update('world_player_health',['hp'=>35],$key)->execute();
     Clock::$at += 30;
     $need=$tick();
-    $nutritionPhases = ['waiting_food','eating','food_travel','dig','sow','water','harvest','cook','make_seeds','fetch_harvest','crop_growing','food_recovery'];
+    $nutritionPhases = ['buy_meal','waiting_food','eating','food_travel','dig','sow','water','harvest','cook','make_seeds','fetch_harvest','crop_growing','food_recovery'];
     economyCheck(in_array($need['phase'],$nutritionPhases,true),'personal nutrition preempts an active repair: '.$need['phase']);
     Clock::$at = $start+14400;
     $renewed=$tick();

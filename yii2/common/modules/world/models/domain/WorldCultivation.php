@@ -64,17 +64,30 @@ class WorldCultivation
         $node = (new WorldQuery($this->db, new WorldAccessPolicy($user)))->node($id);
         $bed = $this->one('world_bed', ['node_id' => $id]);
         $foreign = !$node['permissions']['storage'];
-        if (!$bed || !(int)$bed['unlocked'] || $node['type'] !== 'BED' || ($foreign && !$allowDig) || $node['status'] !== 'active') throw new GameError('BED_UNAVAILABLE', 'Выберите доступную открытую грядку.', 403);
+        $shared = $node['code'] === 'npc-bot-garden-bed' && (new NpcInfrastructure($this->db))->managed($this->one('world_node', ['id'=>$id]), ['garden_bed']);
+        if (!$bed || !(int)$bed['unlocked'] || $node['type'] !== 'BED' || ($foreign && !$allowDig && !$shared) || $node['status'] !== 'active') throw new GameError('BED_UNAVAILABLE', 'Выберите доступную открытую грядку.', 403);
         if (!(new Query())->from('world_membership')->where(['user_id' => $user, 'world_id' => $node['root_id']])->exists($this->db)
             || (new Query())->from(['n' => 'world_node'])->innerJoin(['c' => 'world_node_closure'], '[[c.ancestor_id]]=[[n.id]]')->where(['c.descendant_id' => $id])->andWhere(['<>', 'n.status', 'active'])->exists($this->db)) throw new GameError('BED_UNAVAILABLE', 'Территория грядки недоступна.');
         $entitlement = $this->one('world_expansion_entitlement', ['node_id' => $id]);
         if (!$entitlement && !\common\modules\world\models\Build::find()->where(['node_id' => $id, 'status' => 'completed'])->exists()) throw new GameError('BED_NOT_PURCHASED', 'Сначала постройте грядку.');
         $guard = $this->one('world_bed_active_cycle', ['bed_id' => $id]);
-        if ($foreign && ($guard || $bed['dug_at'] !== null) && !$readOnly) throw new GameError('BED_WORK_UNAVAILABLE', 'Помочь можно только со вскапыванием свободной невскопанной грядки.', 403);
-        if ($foreign && $readOnly) $guard = null;
+        if ($foreign && !$shared && ($guard || $bed['dug_at'] !== null) && !$readOnly) throw new GameError('BED_WORK_UNAVAILABLE', 'Помочь можно только со вскапыванием свободной невскопанной грядки.', 403);
+        if ($foreign && !$shared && $readOnly) $guard = null;
         $cycle = $guard ? $this->one('world_crop_cycle', ['id' => $guard['cycle_id'], 'owner_user_id' => $user, 'closed_at' => null]) : null;
-        if ($guard && !$cycle) throw new GameError('CROP_STATE_INVALID', 'Цикл выращивания требует сверки.');
-        return compact('node', 'bed', 'cycle', 'foreign');
+        $occupied = $shared && $guard && !$cycle;
+        if ($occupied) {
+            $other = $this->one('world_crop_cycle',['id'=>$guard['cycle_id'],'closed_at'=>null]);
+            if ($other) {
+                $rules = $this->timedRules($this->one('world_crop_revision',['id'=>$other['crop_revision_id']]),$other);
+                if (time() >= (int)$other['ready_at'] + (int)$rules['harvest_window_seconds']) {
+                    $cycle = $other;
+                    $occupied = false;
+                }
+            }
+        }
+        if ($occupied && !$readOnly) throw new GameError('BED_OCCUPIED', 'За этим посевом ухаживает другой персонаж.');
+        if (!$occupied && $guard && !$cycle) throw new GameError('CROP_STATE_INVALID', 'Цикл выращивания требует сверки.');
+        return compact('node', 'bed', 'cycle', 'foreign', 'shared', 'occupied');
     }
     public function crops(int $page, string $search, int $user = 0): array
     {
@@ -112,8 +125,8 @@ class WorldCultivation
             $result = array_merge($result, CultivationClock::project($cycle, $rules, $now));
             $result['name'] = $this->one('world_crop', ['id' => $rules['crop_id']])['name'];
         }
-        $workAvailable = !$c['foreign'] || ($c['bed']['dug_at'] === null && !(new Query())->from('world_bed_active_cycle')->where(['bed_id' => $bed])->exists($this->db));
-        return ['bed_id' => $bed, 'owner' => !$c['foreign'], 'dug' => $c['bed']['dug_at'] !== null, 'cycle' => $result, 'writable' => $workAvailable && $this->flags->capabilities()['world_write'], 'server_time' => $now];
+        $workAvailable = $c['shared'] ? !$c['occupied'] : (!$c['foreign'] || ($c['bed']['dug_at'] === null && !(new Query())->from('world_bed_active_cycle')->where(['bed_id' => $bed])->exists($this->db)));
+        return ['bed_id' => $bed, 'owner' => !$c['foreign'], 'shared' => $c['shared'], 'occupied_by_other' => $c['occupied'], 'dug' => $c['bed']['dug_at'] !== null, 'cycle' => $result, 'writable' => $workAvailable && $this->flags->capabilities()['world_write'], 'server_time' => $now];
     }
     private function prepare(int $user, string $action, array $input): array
     {
@@ -141,7 +154,10 @@ class WorldCultivation
             $wage = $c['foreign'] ? (string)($profile['profile']['crop']['dig_wage_cr'] ?? '1.0000') : '0.0000';
             if ($c['foreign']) {
                 $accounts = (new \common\modules\world\modules\economy\models\domain\EconomyHierarchy($this->db))->accounts((int)$c['bed']['garden_node_id']);
-                if (empty($accounts['budget']) || (new \common\modules\world\modules\economy\models\domain\BudgetSpending($this->db))->available((int)$accounts['budget']['id'])->compare(\common\modules\world\modules\economy\value\Money::parse($wage)) < 0) throw new GameError('GARDEN_WAGE_UNAVAILABLE', 'Владелец должен пополнить бюджет огорода для оплаты вскапывания.');
+                if (empty($accounts['budget']) || (new \common\modules\world\modules\economy\models\domain\BudgetSpending($this->db))->available((int)$accounts['budget']['id'])->compare(\common\modules\world\modules\economy\value\Money::parse($wage)) < 0) {
+                    if (!$c['shared']) throw new GameError('GARDEN_WAGE_UNAVAILABLE', 'Владелец должен пополнить бюджет огорода для оплаты вскапывания.');
+                    $wage = '0.0000';
+                }
             }
             return $c + ['terms' => ['bed_id' => $input['bed_id'], 'action' => 'dig', 'tool' => $shovel['result'],
                 'price_cr' => '0.0000', 'worker_reward_cr' => $wage, 'payer_node_id' => (int)$c['bed']['garden_node_id']], 'revisions' => $revisions + $shovel['revisions']];
@@ -165,6 +181,9 @@ class WorldCultivation
         if ($action === 'sow') $terms['watering_schedule'] = CultivationSchedule::forSowing($rules);
         $accepted = json_decode($rules['config_json'], true) ?: [];
         $terms += ['price_cr' => $action === 'cancel' ? '0.0000' : ($accepted['fees'][$action] ?? '0.0000'), 'payer_node_id' => (int)$c['bed']['garden_node_id']];
+        if ($c['foreign'] && $c['shared']) {
+            $terms['payer_node_id'] = (int)$this->one('world_membership', ['user_id'=>$user, 'world_id'=>$c['node']['root_id']])['starter_site_id'];
+        }
         // The first watering used to be included in sowing. Splitting the UI must not add a fee.
         if ($action === 'water' && CultivationSchedule::step($cycle) === 1) $terms['price_cr'] = '0.0000';
         $terms['environment'] = $environment; $terms['event_loss_bps'] = $cycle['event_loss_bps'] ?? 0;
@@ -185,7 +204,7 @@ class WorldCultivation
         $store = new CraftStorage($this->db); $inventory = new CanonicalInventory($store); $backpack = $inventory->backpack($user);
         if (!$backpack) throw new GameError('BACKPACK_UNAVAILABLE', 'Рюкзак ещё не подготовлен.');
         $source = (new StorageAccessPolicy($this->db))->storage($user, (int)$backpack['id'], true);
-        $target = $action === 'harvest' ? GardenHarvest::provision($this->db, (int)$c['bed']['garden_node_id'], $user) : $source;
+        $target = $action === 'harvest' && !$c['foreign'] ? GardenHarvest::provision($this->db, (int)$c['bed']['garden_node_id'], $user) : $source;
         $plan = $inventory->planCraft([$source], $target, $required, $items, $output, $quantity);
         $revisions['storage:' . $source['id']] = (int)$source['revision'];
         $revisions['storage:' . $target['id']] = (int)$target['revision']; $revisions['catalog'] = (int)$this->one('craft_meta', ['id' => 1])['revision'];
@@ -225,7 +244,7 @@ class WorldCultivation
         if ($action === 'dig') {
             if (!$terms['tool']['available']) throw new GameError('SHOVEL_REQUIRED', 'Для вскапывания нужна исправная лопата в рюкзаке.');
             (new \common\modules\world\modules\craft\models\domain\EquipmentExposure($this->db))->use($terms['tool']['instance_id'], 1, 1, false);
-            if ($p['foreign']) {
+            if ($p['foreign'] && $terms['worker_reward_cr'] !== '0.0000') {
                 $accounts = (new \common\modules\world\modules\economy\models\domain\EconomyHierarchy($this->db))->accounts((int)$p['bed']['garden_node_id']);
                 (new \common\modules\world\modules\economy\models\domain\BudgetDisbursement($this->db))->wage((int)$accounts['budget']['id'], $user,
                     \common\modules\world\modules\economy\value\Money::parse($terms['worker_reward_cr']), $operation, 'dig-' . $payload['bed_id'], 'Вскапывание грядки #' . $payload['bed_id']);
@@ -254,7 +273,11 @@ class WorldCultivation
             $this->db->createCommand()->update('world_registry', ['content_revision' => new Expression('[[content_revision]]+1')], ['id' => 1])->execute();
         } else {
             if ($action !== 'cancel') { $p['store']->operationId = $operation; (new CanonicalInventory($p['store']))->applyCraft($user, $p['plan'], $p['target'], $p['items'], $p['output'], 'cultivation.' . $action); }
-            if ($action === 'harvest') (new GardenHarvest($this->db, $this->flags))->recordHarvest($p['target'], $p['plan'], $operation);
+            if ($action === 'harvest') {
+                (new GardenHarvest($this->db, $this->flags))->recordHarvest($p['target'], $p['plan'], $operation);
+                if ($p['shared'] && !$p['foreign'] && $p['target']['kind'] === 'stockpile')
+                    (new NpcMaintenance($this->db))->priceStorage((int)$p['target']['node_id'], $operation);
+            }
             if ($action === 'sow' || $action === 'harvest') EconomyRuntime::fact($this->db, $user, $action === 'sow' ? 'carrot_sown' : 'carrot_harvested', 1, $operation);
             if ($action === 'sow') {
                 $this->db->createCommand()->insert('world_crop_cycle', ['bed_id' => $payload['bed_id'], 'owner_user_id' => $user, 'crop_revision_id' => $p['rules']['id'], 'operation_id' => $operation, 'status' => 'growing', 'planted_at' => $now, 'ready_at' => $now + (int)$p['rules']['grow_seconds'], 'water_due_at' => $p['rules']['water_item_id'] === null ? null : $now, 'terms_json' => CanonicalJson::encode($terms)])->execute();

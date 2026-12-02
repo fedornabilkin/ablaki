@@ -48,6 +48,7 @@ class WorldNights
         $result = ['node_id' => $node, 'enabled' => (bool)$policy, 'processing_available' => false, 'enrollment_pending' => false, 'catching_up' => false,
             'policy' => null, 'grace_until' => null, 'first_eligible_night' => null, 'current_or_next_night' => null, 'protection_forecast' => null, 'health' => null,
             'history' => ['items' => [], '_meta' => ['totalCount' => 0, 'pageCount' => 0, 'currentPage' => $page, 'perPage' => $size]], 'server_time' => $now];
+        $result['public_inn'] = (new PublicInn($this->db))->offer($user, (int)$membership['world_id'], $policy);
         if (!$policy) return $result;
         $registry = $this->one('world_registry', ['id' => 1]); $flags = $this->flags->capabilities();
         $result['processing_available'] = $flags['world_write'] && $flags['storage_v2'] && (int)$registry['active_world_id'] === (int)$policy['world_id'];
@@ -57,7 +58,7 @@ class WorldNights
         $result['grace_until'] = $grace;
         $result['first_eligible_night'] = NightCalendar::bounds($policy, NightCalendar::firstStartingAt($policy, $grace));
         $result['current_or_next_night'] = NightCalendar::currentOrNext($policy, $now);
-        $result['protection_forecast'] = $actor && $this->coverage((int)$actor['id'], $membership, $result['current_or_next_night'])['protected'];
+        $result['protection_forecast'] = $actor && $this->coverage((int)$actor['id'], $membership, $result['current_or_next_night'], (int)$policy['id'])['protected'];
         $result['enrollment_pending'] = !$health;
         $sequence = $health ? max((int)$health['next_sequence'], $result['first_eligible_night']['sequence']) : $result['first_eligible_night']['sequence'];
         $result['catching_up'] = NightCalendar::bounds($policy, $sequence)['ended_at'] <= $now;
@@ -161,7 +162,7 @@ class WorldNights
         }
     }
     /** Coverage is historical. A currently folded/broken shelter may have protected a past night. */
-    private function coverage(int $actor, array $membership, array $night): array
+    private function coverage(int $actor, array $membership, array $night, int $policy): array
     {
         $start = $night['started_at']; $end = $night['ended_at'];
         $query = (new Query())->select(['l.id', 'l.deployment_id', 'l.started_at', 'l.ended_at', 'protection_id' => 'p.id', 'protection_start' => 'p.started_at', 'protection_end' => 'p.ended_at', 'p.protected_until'])->from(['l' => 'world_lodging_interval'])
@@ -181,7 +182,8 @@ class WorldNights
             $until = max($until, $to); $evidence[] = (int)$interval['id']; $protection[] = (int)$interval['protection_id'];
             if ($until >= $end) return ['protected' => true, 'deployment_id' => $deployment, 'housing_place_id' => null, 'interval_ids' => array_values(array_unique($evidence)), 'protection_ids' => array_values(array_unique($protection))];
         }
-        return (new WorldHousing($this->db, $this->flags))->coverage($actor, (int)$membership['starter_site_id'], $start, $end)
+        return (new WorldHousing($this->db, $this->flags))->coverage($actor, (int)$membership['world_id'], $start, $end)
+            ?? (new PublicInn($this->db))->coverage($actor, $policy, $night['sequence'])
             ?? ['protected' => false, 'deployment_id' => null, 'housing_place_id' => null, 'interval_ids' => [], 'protection_ids' => []];
     }
     /** JobQueue holds craft/owner/registry/job locks and commits health, journal and successor together. */
@@ -218,7 +220,7 @@ class WorldNights
                 $period = ['id' => (int)$this->db->getLastInsertID()];
             }
             if ($this->one('world_night_resolution', ['actor_id' => $id, 'period_id' => $period['id']])) throw new \LogicException('Health checkpoint differs from the night journal.');
-            $coverage = $this->coverage($id, $membership, $night); $protected = $coverage['protected'];
+            $coverage = $this->coverage($id, $membership, $night, (int)$policy['id']); $protected = $coverage['protected'];
             $next = NightCalendar::advance($policy, $health, $protected, $night['ended_at']); $operation = bin2hex(random_bytes(16));
             $this->db->createCommand()->insert('game_operation', ['id' => $operation, 'user_id' => $membership['user_id'], 'type' => 'world.night.resolved', 'created_at' => $now] + \common\modules\world\models\domain\EconomyRuntime::operationContext($this->db, ['node_id' => (int)$membership['starter_site_id']]))->execute();
             $this->db->createCommand()->insert('world_night_resolution', ['actor_id' => $id, 'period_id' => $period['id'], 'outcome' => $protected ? 'protected' : 'unprotected', 'severity_before' => $health['severity'], 'severity_after' => $next['severity'], 'recovery_progress' => $next['recovery_progress'], 'deployment_id' => $coverage['deployment_id'], 'coverage_json' => CanonicalJson::encode($coverage), 'operation_id' => $operation, 'resolved_at' => $now])->execute();

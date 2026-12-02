@@ -33,10 +33,9 @@ class WorldHousing
         $active = false; $lodging = null;
         if ($place) {
             $purchase = $this->one('world_premises_purchase', ['id' => $place['purchase_id'], 'room_id' => $node, 'plot_id' => $place['plot_id'], 'user_id' => $user]);
-            $constructed = $place['purchase_id'] === null && \common\modules\world\models\Build::find()->where(['node_id' => $node, 'owner_user_id' => $user, 'status' => 'completed'])->exists();
-            $purchase = $purchase ?: $constructed;
-            $membership = $this->one('world_membership', ['user_id' => $user, 'world_id' => $room['root_id']] + ($constructed ? [] : ['starter_site_id' => $place['plot_id']]));
-            if (!$purchase || !$membership || !(new Query())->from('world_node_closure')->where(['ancestor_id' => $place['plot_id'], 'descendant_id' => $node])->exists($this->db)) throw new GameError('HOUSING_STATE_INVALID', 'Принадлежность жилья требует сверки.');
+            // A placed bed attaches to its current owner and campsite, including legacy rooms without a build receipt.
+            $membership = $this->one('world_membership', ['user_id' => $user, 'world_id' => $room['root_id']]);
+            if (($place['purchase_id'] !== null && !$purchase) || !$membership || !(new Query())->from('world_node_closure')->where(['ancestor_id' => $place['plot_id'], 'descendant_id' => $node])->exists($this->db)) throw new GameError('HOUSING_STATE_INVALID', 'Принадлежность жилья требует сверки.');
             $active = (!$this->db->schema->getTableSchema('world_furnishing_rule') || FurnishingPlacement::hasBed($this->db, $node))
                 && in_array(((array)$room['details'])['exposure_class'] ?? null, ['indoor', 'covered'], true)
                 && !(new Query())->from(['n' => 'world_node'])->innerJoin(['c' => 'world_node_closure'], '[[c.ancestor_id]]=[[n.id]]')->where(['c.descendant_id' => $node])->andWhere(['<>', 'n.status', 'active'])->exists($this->db)
@@ -108,10 +107,10 @@ class WorldHousing
         });
     }
     /** Saved assignments are the protection evidence; current state never rewrites past nights. */
-    public function coverage(int $actor, int $plot, int $start, int $end): ?array
+    public function coverage(int $actor, int $world, int $start, int $end): ?array
     {
         $rows = (new Query())->select(['l.*'])->from(['l' => 'world_housing_interval'])->innerJoin(['p' => 'world_housing_place'], '[[p.id]]=[[l.place_id]]')
-            ->where(['l.actor_id' => $actor, 'p.plot_id' => $plot])->andWhere(['<=', 'p.created_at', $start])
+            ->innerJoin(['n' => 'world_node'], 'n.id=p.room_id')->where(['l.actor_id' => $actor, 'n.root_id' => $world])->andWhere(['<=', 'p.created_at', $start])
             ->andWhere(['<', 'l.started_at', $end])->andWhere(['or', ['l.ended_at' => null], ['>', 'l.ended_at', $start]])
             ->orderBy(['l.place_id' => SORT_ASC, 'l.started_at' => SORT_ASC, 'l.id' => SORT_ASC]);
         $place = null; $until = $start; $evidence = [];
