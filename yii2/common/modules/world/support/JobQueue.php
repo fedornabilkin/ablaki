@@ -23,17 +23,28 @@ class JobQueue
         $this->db->createCommand()->insert('game_job', ['type' => $type, 'business_key' => $key, 'owner_user_id' => $owner, 'payload_json' => $json, 'available_at' => $at ?? time(), 'created_at' => time()])->execute();
         return (int)$this->db->getLastInsertID();
     }
+    private function due(array $types): Query
+    {
+        $now = time();
+        return (new Query())->from('game_job')->where(['type' => $types])->andWhere(['or',
+            ['and', ['status' => 'pending'], ['<=', 'available_at', $now]],
+            ['and', ['status' => 'running'], ['<=', 'lease_until', $now]]]);
+    }
+
+    public function hasDue(array $types): bool
+    {
+        return $types && $this->due($types)->exists($this->db);
+    }
+
     public function claim(array $types, int $leaseSeconds = 120): ?array
     {
         if (!$types) return null;
         return $this->db->transaction(function () use ($types, $leaseSeconds) {
             $this->locks->row('world_registry', ['id' => 1]);
             if (\common\modules\world\modules\craft\models\domain\StorageMaintenance::frozen($this->db) || \common\modules\world\modules\economy\models\domain\WalletMaintenance::frozen($this->db)) return null;
-            $job = (new Query())->from('game_job')->where(['type' => $types])->andWhere(['or',
-                ['and', ['status' => 'pending'], ['<=', 'available_at', time()]], ['and', ['status' => 'running'], ['<=', 'lease_until', time()]]])
-                ->orderBy(['available_at' => SORT_ASC, 'id' => SORT_ASC])->one($this->db);
-            if (!$job) return null;
-            $job = $this->locks->row('game_job', ['id' => $job['id']]);
+            $id = $this->due($types)->select('id')->orderBy(['available_at' => SORT_ASC, 'id' => SORT_ASC])->limit(1)->scalar($this->db);
+            if ($id === false) return null;
+            $job = $this->locks->row('game_job', ['id' => $id]);
             $values = ['status' => 'running', 'lease_until' => time() + max(10, min(600, $leaseSeconds)), 'fencing_token' => (int)$job['fencing_token'] + 1, 'attempts' => (int)$job['attempts'] + 1];
             $this->db->createCommand()->update('game_job', $values, ['id' => $job['id']])->execute();
             return array_merge($job, $values);

@@ -50,6 +50,7 @@ class StatController extends Controller
 
     public function actionRecentGames($kind = null): array
     {
+        if ($kind === 'all') return \common\modules\games\service\HomeRecentGames::forCards();
         return \common\modules\games\service\HomeRecentGames::forKind($kind);
     }
 

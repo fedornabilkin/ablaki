@@ -7,7 +7,7 @@ use Yii;
 
 class WorldWorkerController extends \yii\console\Controller
 {
-    public function actionRun(int $limit = 100): int
+    public function actionRun(int $limit = 100, int $maintenance = 1): int
     {
         if (getenv('WORLD_WORKER') !== '1') throw new \RuntimeException('World worker is disabled.');
         $module = Yii::$app->getModule('world');
@@ -15,7 +15,8 @@ class WorldWorkerController extends \yii\console\Controller
         $consumers = $module->params['consumers'] ?? [];
         $handlers = $module->params['jobHandlers'] ?? [];
         $flags = new \common\modules\world\models\domain\WorldFlags(Yii::$app->db, $module);
-        if ($flags->capabilities()['world_read']) {
+        $capabilities = $flags->capabilities();
+        if ($capabilities['world_read']) {
             $digest = new \common\modules\world\models\domain\AbsenceSummary(Yii::$app->db);
             $handlers[$digest::JOB] = [$digest, 'notify'];
             $presence = new \common\modules\world\models\domain\WorldPresence(Yii::$app->db);
@@ -27,7 +28,7 @@ class WorldWorkerController extends \yii\console\Controller
             foreach (array_keys(\common\modules\world\models\domain\WorldNotifications::EVENTS) as $type) $subscriptions[$type] = array_values(array_unique(array_merge($subscriptions[$type] ?? [], ['world.notifications.v1'])));
             $consumers['world.notifications.v1'] = function (array $payload, array $event) use ($notifications) { $notifications->consume($payload, $event); };
         }
-        if ($flags->capabilities()['world_write'] && $flags->capabilities()['storage_v2']) {
+        if ($capabilities['world_write'] && $capabilities['storage_v2']) {
             $finds = new \common\modules\world\models\domain\WorldFinds(Yii::$app->db);
             $handlers[$finds::JOB] = [$finds, 'perform'];
             \common\modules\world\models\Mining::discover();
@@ -35,20 +36,22 @@ class WorldWorkerController extends \yii\console\Controller
             $automation->discover();
             $handlers[$automation::JOB] = [$automation, 'perform'];
             $npc = new \common\modules\world\models\domain\NpcMaintenance(Yii::$app->db);
-            $npc->discover();
+            if ($maintenance) $npc->discover();
             \common\modules\world\models\domain\NpcCanteen::announce(Yii::$app->db);
             $handlers['world.npc.maintain'] = function (array $payload, array $job) use ($npc) { $npc->perform($payload, $job); };
             $construction = new \common\modules\world\models\domain\WorldConstruction(Yii::$app->db, $flags);
             $handlers['world.construction.finish'] = function (array $payload, array $job) use ($construction) { $construction->finish($payload, $job); };
             $wear = new \common\modules\world\models\domain\EquipmentWearJob(Yii::$app->db, $flags);
-            $wear->discover();
             $handlers['world.equipment.wear'] = function (array $payload, array $job) use ($wear) { $wear->settle($payload, $job); };
             $nights = new \common\modules\world\models\domain\WorldNights(Yii::$app->db, $flags);
-            $nights->discover();
+            if ($maintenance) {
+                $wear->discover();
+                $nights->discover();
+            }
             $handlers['world.night.enroll'] = function (array $payload) use ($nights) { $nights->enroll($payload); };
             $handlers['world.night.resolve'] = function (array $payload, array $job) use ($nights) { $nights->resolve($payload, $job); };
         }
-        if ($flags->capabilities()['world_write'] && \common\modules\world\modules\economy\models\domain\WalletSchema::ready(Yii::$app->db)) {
+        if ($capabilities['world_write'] && \common\modules\world\modules\economy\models\domain\WalletSchema::ready(Yii::$app->db)) {
             $handlers['economy.treasury.loss'] = function (array $payload) use ($flags) {
                 $flags->requireFlag('world_write');
                 (new \common\modules\world\modules\economy\models\domain\TreasuryLedger(Yii::$app->db))->runLoss($payload);
@@ -62,8 +65,10 @@ class WorldWorkerController extends \yii\console\Controller
         $dispatched = $outbox->dispatch($subscriptions);
         if ($consumers) $handlers['outbox.delivery'] = function (array $payload) use ($outbox, $consumers) { $outbox->deliver($payload, $consumers); };
         $done = 0; $failed = 0;
-        for ($i = 0; $i < max(1, min(1000, $limit)); $i++) {
-            $job = $queue->claim(array_keys($handlers));
+        $types = array_keys($handlers);
+        $budget = $dispatched || $queue->hasDue($types) ? max(1, min(1000, $limit)) : 0;
+        for ($i = 0; $i < $budget; $i++) {
+            $job = $queue->claim($types);
             if (!$job) break;
             if ($queue->perform($job, $handlers[$job['type']])) $done++; else $failed++;
         }

@@ -207,11 +207,14 @@ class WorldActivity
         if ($after !== null) {
             $reset = $after > $high;
             // Replay window is 24 hours, separate from retained REST history.
-            $oldest = (new Query())->select('created_at')->from('world_activity')->where(['id' => $after])->scalar($this->db);
-            if ($after && $after < $high && ($oldest === false || (int)$oldest < time() - 86400)) $reset = true;
-            $query->andWhere(['>', 'id', $reset ? $high : $after])->orderBy(['id' => SORT_ASC]);
+            if ($after && $after < $high) {
+                $oldest = (new Query())->select('created_at')->from('world_activity')->where(['id' => $after])->scalar($this->db);
+                $reset = $oldest === false || (int)$oldest < time() - 86400;
+            }
+            $query->andWhere(['>', 'id', $after])->orderBy(['id' => SORT_ASC]);
         } else $query->andWhere(['<', 'id', $before])->orderBy(['id' => SORT_DESC]);
-        $rows = $query->limit(31)->all($this->db); $more = count($rows) > 30; $rows = array_slice($rows, 0, 30);
+        $rows = $reset || $after === $snapshot ? [] : $query->limit(31)->all($this->db);
+        $more = count($rows) > 30; $rows = array_slice($rows, 0, 30);
         $items = array_map([$this,'present'],$rows);
         $last = $rows ? (int)end($rows)['id'] : $high;
         return ['items' => $items, 'spotlight'=>$sample, 'next_cursor' => $after === null && $more ? "$snapshot:$last" : null,

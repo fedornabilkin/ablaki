@@ -134,15 +134,15 @@ class WorldNights
     public function discover(): void
     {
         $this->db->transaction(function () {
-            $locks = new Locks($this->db); $locks->row('craft_meta', ['id' => 1]); $locks->row('world_registry', ['id' => 1]);
-            $registry = $this->one('world_registry', ['id' => 1]);
+            $locks = new Locks($this->db); $locks->row('craft_meta', ['id' => 1]);
+            $registry = $locks->row('world_registry', ['id' => 1]);
             $policy = $registry ? $this->policy((int)$registry['active_world_id']) : null;
             if (!$policy) return;
             $rows = (new Query())->select('m.*')->from(['m' => 'world_membership'])
                 ->leftJoin(['a' => 'game_actor'], 'a.user_id=m.user_id')
                 ->leftJoin(['h' => 'actor_night_health'], 'h.actor_id=a.id AND h.membership_id=m.id AND h.policy_id=' . (int)$policy['id'])
                 ->where(['m.world_id' => $policy['world_id'], 'h.actor_id' => null])->limit(100)->all($this->db);
-            foreach ($rows as $membership) $this->joined($membership);
+            foreach ($rows as $membership) $this->enqueue($policy, $membership, 0, time());
         });
     }
     private function enqueue(array $policy, array $membership, int $cursor, int $at): void

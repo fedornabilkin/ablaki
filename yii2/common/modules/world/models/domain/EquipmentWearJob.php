@@ -31,7 +31,7 @@ class EquipmentWearJob
     {
         return $this->db->transaction(function () {
             $locks = new Locks($this->db); $locks->row('craft_meta', ['id' => 1]); $locks->row('world_registry', ['id' => 1]);
-            $this->flags->requireFlag('world_write'); $this->flags->requireFlag('storage_v2');
+            $this->flags->requireFlags(['world_write', 'storage_v2']);
             if (StorageMaintenance::frozen($this->db) || \common\modules\world\modules\economy\models\domain\WalletMaintenance::frozen($this->db)) return 0;
             $cursor = $locks->row('world_wear_scan', ['id' => 1]);
             if (!$cursor) throw new \LogicException('Equipment scan cursor missing.');
@@ -45,7 +45,7 @@ class EquipmentWearJob
     public function settle(array $payload, array $job): void
     {
         if (!$this->db->getTransaction()) throw new \LogicException('Wear job requires the queue transaction.');
-        $this->flags->requireFlag('world_write'); $this->flags->requireFlag('storage_v2');
+        $this->flags->requireFlags(['world_write', 'storage_v2']);
         $id = (int)$payload['instance_id']; $row = $this->candidates()->andWhere(['e.id' => $id])->one($this->db);
         // Moving indoors, consuming a unit or changing owner makes the old scheduled job harmless.
         if (!$row || (int)$row['user_id'] !== (int)$job['owner_user_id']) return;

@@ -212,6 +212,17 @@ foreach ([GameOrel::class, GameSaper::class, \common\modules\games\models\GameDu
             && !isset($game['pole1']), $modelClass . ' recent row is safe for immediate rendering');
     }
 }
+$cards = \common\modules\games\service\HomeRecentGames::forCards();
+foreach (['five', 'duel', 'orel', 'saper'] as $kind) {
+    $legacy = \common\modules\games\service\HomeRecentGames::forKind($kind);
+    foreach ($legacy as &$game) {
+        foreach (['creator', 'player'] as $side) {
+            if ($game[$side] !== null) $game[$side] = array_intersect_key($game[$side], ['id'=>true, 'username'=>true]);
+        }
+    }
+    unset($game);
+    check($cards[$kind] === $legacy, $kind . ' homepage cards preserve participants, results and ordering');
+}
 $db->createCommand('CREATE TABLE period_boundary (id INTEGER PRIMARY KEY, completed_at INTEGER)')->execute();
 foreach ([0, -1, -86400, -86401, -6*86400, -6*86400-1, -29*86400, -29*86400-1, 86400] as $id => $offset) {
     $db->createCommand()->insert('period_boundary', ['id' => $id, 'completed_at' => $today + $offset])->execute();

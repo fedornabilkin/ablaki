@@ -37,6 +37,7 @@ class UserActivity
         if ($db->getTableSchema('world_absence')) {
             $seen = (new Query())->select('latest_activity')->from('{{%user}}')->where(['id' => $userId])->scalar($db);
             $previous = self::timestamp($seen ?: null);
+            if ($previous !== null && $previous >= $now) return;
             if ($previous !== null && $now - $previous >= 60) {
                 $db->transaction(function () use ($db, $userId, $now, $date) {
                     $row = (new Locks($db))->row('{{%user}}', ['id' => $userId]);
@@ -52,7 +53,7 @@ class UserActivity
         }
         // A delayed request cannot move the timestamp backwards.
         $db->createCommand()->update('{{%user}}', ['latest_activity' => $date], [
-            'and', ['id' => $userId], ['or', ['latest_activity' => null], ['<=', 'latest_activity', $date]],
+            'and', ['id' => $userId], ['or', ['latest_activity' => null], ['<', 'latest_activity', $date]],
         ])->execute();
     }
 }

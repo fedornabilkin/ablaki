@@ -195,7 +195,9 @@ sockets.on('connection', ws => {
           try { await rpc('lease', { token: c.token, node: s.node, revision: s.revision }); }
           catch (status) { if (status === 401) throw status; refresh(c, s); }
         }
-        wake(); return;
+        // Movement and published activity already wake the gateway after commit.
+        // An unchanged heartbeat only renews this connection's lease.
+        return;
       }
       if (!positive(m.key)) { ws.close(1008); return; }
       if (m.op === 'unsub') { c.subs.delete(m.key); return; }

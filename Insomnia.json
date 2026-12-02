@@ -7645,10 +7645,10 @@
       "created": 1791009594237,
       "url": "{{ _.baseUrl }}/v1/stat/recent-games",
       "name": "GET /v1/stat/recent-games",
-      "description": "",
+      "description": "Карточки главной. Допустимые kind: all, orel, saper, duel, five.",
       "method": "GET",
       "body": {},
-      "parameters": [],
+      "parameters": [{"name": "kind", "value": "all"}],
       "headers": [],
       "authentication": {
         "type": "bearer",

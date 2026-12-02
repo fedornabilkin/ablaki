@@ -12,9 +12,11 @@ class Outbox
     public function dispatch(array $subscriptions, int $limit = 100): int
     {
         if (!$subscriptions) return 0;
-        return $this->db->transaction(function () use ($subscriptions, $limit) {
+        $pending = (new Query())->from('game_outbox')->where(['dispatched_at' => null, 'event_type' => array_keys($subscriptions)]);
+        if (!$pending->exists($this->db)) return 0;
+        return $this->db->transaction(function () use ($subscriptions, $limit, $pending) {
             (new Locks($this->db))->row('world_registry', ['id' => 1]);
-            $events = (new Query())->from('game_outbox')->where(['dispatched_at' => null, 'event_type' => array_keys($subscriptions)])
+            $events = $pending->select(['id','event_type','user_id'])
                 ->orderBy(['created_at' => SORT_ASC, 'id' => SORT_ASC])->limit(max(1, min(500, $limit)))->all($this->db);
             $queue = new JobQueue($this->db);
             $subject = new EventSubject();
