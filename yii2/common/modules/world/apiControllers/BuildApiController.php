@@ -31,8 +31,14 @@ class BuildApiController extends CoreController
         $buildId = $this->id($id);
         $form = new \common\modules\world\models\BuildSettingsForm();
         $form->load(Yii::$app->request->bodyParams, ''); $input = $form->input();
-        return $this->command('world.build.settings', ['build_id' => $buildId, 'name' => $input['name'], 'labor_budget' => $input['labor_budget'], 'top_up' => $input['top_up']], function ($operation) use ($buildId, $input) {
-            return Build::requireOne($buildId)->configure((int)Yii::$app->user->id, $input['name'], $input['labor_budget'], $operation, $input['top_up']);
+        $expected = Yii::$app->request->bodyParams['expected_name'] ?? null;
+        if ($expected !== null && (!is_string($expected) || mb_strlen($expected, 'UTF-8') > 120)) {
+            throw new \common\modules\world\support\GameError('INVALID_EXPECTED_NAME', 'Обновите данные объекта.', 422);
+        }
+        $payload = ['build_id' => $buildId] + $input;
+        if ($expected !== null) $payload['expected_name'] = $expected;
+        return $this->command('world.build.settings', $payload, function ($operation) use ($buildId, $input, $expected) {
+            return Build::requireOne($buildId)->configure((int)Yii::$app->user->id, $input['name'], $input['labor_budget'], $operation, $input['top_up'], $expected);
         });
     }
     public function actionRepair($id): array

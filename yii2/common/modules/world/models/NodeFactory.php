@@ -12,6 +12,8 @@ final class NodeFactory
     {
         $db = Node::getDb();
         if (!$db->getTransaction()) throw new \LogicException('Object creation requires a transaction.');
+        $automatic = $name === '';
+        if ($automatic) $name = $template->name;
         $node = new Node(); $node->loadDefaultValues();
         $node->setAttributes(['name' => $name, 'label' => $name, 'code' => $code, 'slug' => $code,
             'parent_id' => $parent ? $parent->id : null, 'template_id' => $template->id, 'owner_user_id' => $owner,
@@ -31,6 +33,10 @@ final class NodeFactory
             $node->operational_status = $status; $node->level = 1;
         }
         $node->persist();
+        if ($automatic) {
+            $node->setPlayerName('', $template->name);
+            if (!$node->save(false, ['name', 'label'])) throw new \RuntimeException('Automatic node name write failed.');
+        }
         if ($parent) {
             $where = ['parent_id' => $parent->id, 'x' => $node->position_x, 'y' => $node->position_y];
             if (!(new Query())->from('world_map_cell')->where($where)->exists($db)) $db->createCommand()->insert('world_map_cell', $where + [

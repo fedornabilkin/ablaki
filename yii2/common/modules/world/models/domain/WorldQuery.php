@@ -109,7 +109,7 @@ class WorldQuery
         $commonModel = isset($this->db->schema->getTableSchema('world_node')->columns['hierarchy_level']);
         $purchasedRooms = [];
         $byType = []; foreach ($rows as $row) $byType[$row['node_type']][] = $row['id'];
-        if (!empty($byType['ROOM']) && $this->db->schema->getTableSchema('world_premises_purchase')) {
+        if (!$commonModel && !empty($byType['ROOM']) && $this->db->schema->getTableSchema('world_premises_purchase')) {
             $purchasedRooms = (new Query())->select(['room_id' => 'p.room_id', 'building_name' => 'b.name'])->from(['p' => 'world_premises_purchase'])
                 ->innerJoin(['b' => 'world_node'], '[[b.id]]=[[p.building_id]]')->where(['p.room_id' => $byType['ROOM']])->indexBy('room_id')->all($this->db);
         }

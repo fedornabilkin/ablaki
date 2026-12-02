@@ -9,7 +9,7 @@ use common\modules\world\models\{BuildForm, BuildSettingsForm};
 use common\modules\world\support\GameError;
 
 foreach ([BuildForm::class, BuildSettingsForm::class] as $class) {
-    foreach (['Я', 'a', '🌲'] as $character) {
+    foreach (['Я', 'a', '𐐀', '2'] as $character) {
         $form = new $class();
         $form->setAttributes(['name' => '  ' . str_repeat($character, 24) . '  ', 'labor_budget' => '2.1234', 'parent_id' => 1, 'template_id' => 1]);
         $input = $form->input();
@@ -20,6 +20,17 @@ foreach ([BuildForm::class, BuildSettingsForm::class] as $class) {
             if ($error->status !== 422 || empty($error->details['name'])) throw new RuntimeException('Wrong name validation response.');
         }
     }
-    echo 'PASS ' . $class . ': Unicode limit, trimming and exact decimal budget' . PHP_EOL;
+    foreach (["  Двор\u{a0}  номер-2 " => 'Двор номер-2', " \u{a0} " => '', "Дом О'Брайена" => "Дом О'Брайена", 'Л’Этуаль' => 'Л’Этуаль'] as $raw => $expected) {
+        $form->name = $raw;
+        if ($form->input()['name'] !== $expected) throw new RuntimeException('Name normalization failed.');
+    }
+    foreach (["Дом\n", "\tДом", "А\u{200b}Б", "А\u{202e}Б", "\u{0301}А", 'А  - Б', 'А--Б', '-А', "А'", '🌲', '<дом>', 'Склад №2', [], 123] as $invalid) {
+        $form->name = $invalid;
+        try { $form->input(); throw new RuntimeException('Invalid name accepted.'); }
+        catch (GameError $error) { if ($error->status !== 422) throw $error; }
+    }
+    $form->name = null;
+    if ($form->input()['name'] !== ($class === BuildForm::class ? '' : null)) throw new RuntimeException('Omitted name contract changed.');
+    echo 'PASS ' . $class . ': Unicode limit, normalization, optional names, separators and exact decimal budget' . PHP_EOL;
 }
 echo 'World build input checks passed.' . PHP_EOL;

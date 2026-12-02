@@ -25,6 +25,7 @@ return array_merge([
     'POST v1/world/objects/<id:\d+>/budget' => 'world/account-api/create',
     'POST v1/world/objects/<id:\d+>/gather' => 'world/supply-api/create',
     'GET v1/world/objects/<id:\d+>/gather' => 'world/supply-api/view',
+    'POST v1/world/objects/<id:\d+>/rename' => 'world/object-api/rename',
     'GET v1/world/objects' => 'world/object-api/index',
     'GET v1/world/objects/<id:\d+>' => 'world/object-api/view',
     'GET v1/world/templates' => 'world/template-api/index',

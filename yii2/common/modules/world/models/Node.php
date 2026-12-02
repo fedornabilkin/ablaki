@@ -1,6 +1,7 @@
 <?php
 namespace common\modules\world\models;
 
+use common\modules\world\domain\WorldName;
 use common\modules\world\support\GameError;
 use yii\behaviors\TimestampBehavior;
 
@@ -165,6 +166,35 @@ class Node extends LockedRecord
         (new domain\Casino(static::getDb()))->requireNodeEntry($user, $node->code);
         return $node;
     }
+
+    public function setPlayerName(string $name, ?string $templateName = null): void
+    {
+        $name = WorldName::normalize($name);
+        $this->name = $this->label = $name === ''
+            ? WorldName::automatic($templateName ?? $this->template->name ?? 'Объект', (int)$this->id)
+            : $name;
+    }
+
+    public function checkName(string $expected): void
+    {
+        if ($this->name !== $expected) throw new GameError('NODE_NAME_CHANGED', 'Название уже изменилось. Проверьте текущее название и повторите сохранение.', 409);
+    }
+
+    public function renameFor(int $user, string $name, string $expected, string $operation): array
+    {
+        self::requireTransaction();
+        $this->requireOwner($user);
+        $this->checkName($expected);
+        $before = ['id' => (int)$this->id, 'name' => $this->name, 'label' => $this->label];
+        $this->setPlayerName($name);
+        if ($this->isAttributeChanged('name') || $this->isAttributeChanged('label')) {
+            if (!$this->save(false, ['name', 'label', 'updated_at'])) throw new \RuntimeException('Node rename failed.');
+            (new domain\WorldTree(self::getDb()))->audit($user, 'world.object.rename', 'Переименование объекта', $before,
+                ['id' => (int)$this->id, 'name' => $this->name, 'label' => $this->label], $operation);
+        }
+        return ['node' => $this->toArray(), 'changed_node_ids' => $this->parent_id ? [(int)$this->parent_id] : []];
+    }
+
     public function requireOwner(int $user): void
     {
         if ((int)$this->owner_user_id !== $user) throw new GameError('OWNER_REQUIRED', 'Требуются права владельца.', 403);

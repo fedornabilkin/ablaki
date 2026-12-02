@@ -9,14 +9,13 @@ class BuildSettingsForm extends \yii\base\Model
     public $top_up = false;
     public function rules(): array
     {
-        return [['name', 'trim'], [['name','labor_budget'], 'required'], ['name', 'string', 'min'=>1, 'max'=>\common\modules\world\domain\WorldName::MAX_LENGTH,
-                'tooLong'=>'Название: не более 24 символов.'],
+        return [['name', 'safe'], ['labor_budget', 'required'],
             ['labor_budget','match','pattern'=>'/^(0|[1-9][0-9]{0,10})(\.[0-9]{1,4})?$/D'],
             ['top_up','boolean','trueValue'=>true,'falseValue'=>false,'strict'=>true]];
     }
     public function input(): array
     {
         if (!$this->validate()) throw new \common\modules\world\support\GameError('INVALID_BUILD', 'Проверьте название и бюджет.', 422, $this->errors);
-        return ['name'=>$this->name,'labor_budget'=>(string)$this->labor_budget,'top_up'=>$this->top_up];
+        return ['name'=>$this->name === null ? null : \common\modules\world\domain\WorldName::normalize($this->name),'labor_budget'=>(string)$this->labor_budget,'top_up'=>$this->top_up];
     }
 }
