@@ -248,8 +248,9 @@ $db->createCommand()->update('craft_storage', ['capacity' => 2], ['id' => $fullS
 $retry = economySourceCommand($freshUser, $forestId, 'heartbeat');
 economyCheck($retry['quota']['remaining'] === 16 && (int)(new Query())->select('item_quantity')->from('craft_inventory')->where(['storage_id' => $fullStorage, 'item_id' => $logItem])->scalar($db) === 1, 'delivery after freeing space credits exactly one batch');
 $hammer = (new Query())->select('e.*')->from(['e' => 'craft_equipment_instance'])->innerJoin(['i' => 'craft_inventory'], 'i.id=e.inventory_id')
-    ->where(['i.user_id' => $freshUser, 'e.status' => 'active'])->one($db);
-$hammerDurability = (int)$hammer['durability'];
+    ->innerJoin(['item' => 'craft_item'], 'item.id=e.item_id')
+    ->where(['i.user_id' => $freshUser, 'e.status' => 'active', 'item.code' => 'classic-hammer'])->one($db);
+economyCheck($hammer && (int)$hammer['durability'] > 0, 'the starter hammer is usable before the breakage fixture');
 $db->createCommand()->update('craft_equipment_instance', ['durability' => 0], ['id' => $hammer['id']])->execute();
 economyReject(function () use ($freshUser, $forestId) { economySourceCommand($freshUser, $forestId, 'start'); }, 'SOURCE_TOOL_REQUIRED');
 economyCheck(EconomyQuota::state($db, $freshUser, 'extraction_daily')['remaining'] === 16, 'broken tool rejection leaves quota unchanged');
