@@ -20,6 +20,8 @@ MOCK
 cat > "$fixture/bin/docker" <<'MOCK'
 #!/usr/bin/env bash
 printf 'docker %s\n' "$*" >> "$FIXTURE_LOG"
+if [[ "$*" = 'container inspect ablaki-world-socket-production' && "$FIXTURE_SCENARIO" = world_no_socket ]]; then exit 1; fi
+if [[ "$*" = *ablaki.world.socket* && "$FIXTURE_SCENARIO" = world_foreign_socket ]]; then echo test; exit 0; fi
 if [[ "$*" = *Config.Labels* ]]; then echo production; elif [[ "$*" = *State.Running* ]]; then echo true; fi
 MOCK
 cat > "$fixture/bin/curl" <<'MOCK'
@@ -32,7 +34,7 @@ printf 'make %s\n' "$*" >> "$FIXTURE_LOG"
 MOCK
 chmod +x "$fixture/bin/"*
 export PATH="$fixture/bin:$PATH"
-for scenario in tooling proxy app world world_profile world_failure world_correction stale_pending runtime_mode runtime_content paused missing changed_base changed_compose unchecked; do
+for scenario in tooling proxy app world world_profile world_failure world_correction world_drain_resume world_drain_changed world_no_socket world_foreign_socket stale_pending runtime_mode runtime_content paused missing changed_base changed_compose unchecked; do
   repo="$fixture/$scenario"
   git init -q --bare "$repo-origin"
   git init -q -b master "$repo"
@@ -51,7 +53,7 @@ for scenario in tooling proxy app world world_profile world_failure world_correc
   case "$scenario" in
     proxy) echo proxy > docker/nginx/test.conf ;;
     app) echo application > yii2/code.php ;;
-    world|world_failure|world_correction) echo migration > yii2/console/world-migrations/m261107_test.php ;;
+    world|world_failure|world_correction|world_drain_resume|world_drain_changed|world_no_socket|world_foreign_socket) echo migration > yii2/console/world-migrations/m261107_test.php ;;
     world_profile) echo profile > yii2/common/modules/world/data/economy/closed-test-v1.json ;;
     changed_compose) echo changed >> docker-compose.yaml ;;
     runtime_mode) chmod 644 yii2/api/runtime/.gitignore ;;
@@ -59,12 +61,22 @@ for scenario in tooling proxy app world world_profile world_failure world_correc
   esac
   git add .; git commit -qm release
   target=$(git rev-parse HEAD); git push -q origin master
+  pending_target=$target
+  if [[ "$scenario" = world_drain_resume || "$scenario" = world_drain_changed ]]; then
+    echo correction > deploy/production-release.sh
+    if [[ "$scenario" = world_drain_changed ]]; then echo unrelated > yii2/changed.php; fi
+    git add .; git commit -qm correction
+    target=$(git rev-parse HEAD); git push -q origin master
+  fi
   git reset --hard -q "$base"
   if [[ "$scenario" = runtime_mode || "$scenario" = runtime_content ]]; then chmod 666 yii2/api/runtime/.gitignore; fi
   if [[ "$scenario" = runtime_content ]]; then echo 'operator content' >> yii2/api/runtime/.gitignore; fi
   echo operator >> docker-compose.yaml
   control="$repo/yii2/common/runtime/financial-maintenance"; mkdir -p "$control"
   for file in completed world-activation-verified.json rating-precision-verified.json; do echo done > "$control/$file"; done
+  if [[ "$scenario" = world_drain_resume || "$scenario" = world_drain_changed ]]; then
+    touch "$control/paused"; printf '%s\n' "$pending_target" > "$control/world-release.pending"
+  fi
   [[ "$scenario" != paused ]] || touch "$control/paused"
   if [[ "$scenario" = stale_pending ]]; then touch "$control/paused"; printf '%040d\n' 3 > "$control/world-release.pending"; fi
   [[ "$scenario" != missing ]] || rm "$control/world-activation-verified.json"
@@ -78,7 +90,7 @@ for scenario in tooling proxy app world world_profile world_failure world_correc
   status=0
   bash "$fixture/runner.sh" "$target" "$base" > "$fixture/$scenario.log" 2>&1 || status=$?
   case "$scenario" in
-    tooling|proxy|app|world|world_profile|runtime_mode)
+    tooling|proxy|app|world|world_profile|world_drain_resume|world_no_socket|runtime_mode)
       [[ "$status" = 0 ]] || { cat "$fixture/$scenario.log"; exit 1; }
       [[ "$(git rev-parse HEAD)" = "$target" ]]
       case "$scenario" in
@@ -86,13 +98,25 @@ for scenario in tooling proxy app world world_profile world_failure world_correc
         proxy) grep -Fxq 'compose exec -T nginx nginx -s reload' "$FIXTURE_LOG"; ! grep -q runtime "$FIXTURE_LOG" ;;
         app) grep -Fxq runtime "$FIXTURE_LOG"; grep -Fxq 'make up' "$FIXTURE_LOG" ;;
         runtime_mode) git diff --quiet -- yii2/api/runtime/.gitignore; grep -q 'Restored unchanged runtime sentinel mode' "$fixture/$scenario.log" ;;
-        world|world_profile)
+        world|world_profile|world_drain_resume|world_no_socket)
           publish=0; [[ "$scenario" != world_profile ]] || publish=1
           grep -Fq "release/world-update $publish" "$FIXTURE_LOG"
           grep -Fq 'docker start ablaki-world-worker-production' "$FIXTURE_LOG"
+          if [[ "$scenario" = world_no_socket ]]; then
+            ! grep -Fq 'docker start ablaki-world-socket-production' "$FIXTURE_LOG"
+          else
+            awk '/docker stop --time 20 ablaki-world-socket-production/ { stopped=NR }
+                 /release\/world-update/ { migrated=NR }
+                 /docker start ablaki-world-socket-production/ { started=NR }
+                 END { exit !(stopped && stopped < migrated && migrated < started) }' "$FIXTURE_LOG"
+          fi
           [[ ! -e "$control/paused" && ! -e "$control/world-release.pending" ]]
           ;;
       esac
+      ;;
+    world_foreign_socket)
+      [[ "$status" != 0 && -e "$control/paused" && "$(git rev-parse HEAD)" = "$base" ]]
+      ! grep -Fq 'docker stop --time 20 ablaki-world-socket-production' "$FIXTURE_LOG"
       ;;
     world_failure|world_correction)
       [[ "$status" != 0 && -e "$control/paused" && "$(cat "$control/world-release.pending")" = "$target" ]]
