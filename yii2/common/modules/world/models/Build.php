@@ -1,6 +1,7 @@
 <?php
 namespace common\modules\world\models;
 
+use common\modules\world\domain\WorldName;
 use common\modules\world\modules\economy\models\domain\BudgetSpending;
 use common\modules\world\modules\economy\models\domain\BudgetFunding;
 use common\modules\world\modules\economy\models\domain\EconomyHierarchy;
@@ -21,6 +22,7 @@ class Build extends Record
     public static function begin(int $user, array $input, string $operation, bool $onboarding = false): self
     {
         self::requireTransaction();
+        $name = WorldName::normalize($input['name'] ?? '');
         $parent = Node::readable($input['parent_id'], $user);
         if (!$onboarding) $parent->requireOwner($user);
         $template = NodeTemplate::requireOne($input['template_id']);
@@ -45,7 +47,7 @@ class Build extends Record
         BuildRequirements::check($user, (int)$parent->id, $template);
         BuildMaterials::consume($user, $template->materials(), $operation, (int)$parent->id);
         if ($economyTerms) domain\EconomyPayments::charge(self::getDb(), $user, (int)$parent->id, Money::parse($economyTerms['price_cr']), (bool)($input['top_up'] ?? false), $operation, 'Постройка: ' . $template->name);
-        $node = NodeFactory::create($template, $parent, $user, $input['name'], 'build-' . $operation, $cell, 'constructing');
+        $node = NodeFactory::create($template, $parent, $user, $name, 'build-' . $operation, $cell, 'constructing');
         $settings = json_decode($node->settings_json ?: '{}', true) ?: [];
         $settings['accepted_build_minimum_cr'] = $minimum->decimal(); $settings['builder_limit_enabled'] = $minimumEnabled;
         $settings['accepted_build_price_cr'] = $economyTerms['price_cr'] ?? '0.0000';
@@ -108,11 +110,13 @@ class Build extends Record
         $parent = Node::requireOne($this->parent_id);
         if ($parent->status !== 'active' || (int)$this->node->parent_id !== (int)$parent->id) throw new GameError('BUILD_UNAVAILABLE', 'Площадка недоступна.', 409);
     }
-    public function configure(int $user, string $name, string $budgetValue, string $operation, bool $topUp = false): array
+    public function configure(int $user, ?string $name, string $budgetValue, string $operation, bool $topUp = false, ?string $expectedName = null): array
     {
         self::requireTransaction(); $this->assertOpen(); $node = $this->node; $node->requireOwner($user);
+        if ($expectedName !== null && $name !== null) $node->checkName($expectedName);
         $form = new BuildSettingsForm(); $form->setAttributes(['name'=>$name,'labor_budget'=>$budgetValue,'top_up'=>$topUp]);
-        $validated = $form->input(); $name = $validated['name'];
+        $validated = $form->input();
+        if ($validated['name'] !== null) $node->setPlayerName($validated['name']);
         $budget = Money::parse($budgetValue); $old = Money::parse((string)$this->labor_budget);
         $mayOpenHiring = $budget->compare($old) > 0 && !$this->hasPaidOpening();
         if (!$budget->isZero() && $budget->compare(Money::parse($this->minimumLaborBudget())) < 0) throw new GameError('MINIMUM_BUILD_BUDGET', 'Для найма укажите принятый минимум или 0 для самостоятельной стройки.', 422);
@@ -132,11 +136,10 @@ class Build extends Record
             if ($this->commitment_id) $spending->release((int)$this->commitment_id);
             $this->commitment_id = null;
             if (!$budget->isZero()) {
-                $this->commitment_id = $spending->reserve((int)$account, $budget, 'Строительство: ' . $name, $operation);
+                $this->commitment_id = $spending->reserve((int)$account, $budget, 'Строительство: ' . $node->name, $operation);
             }
             $this->labor_budget = $budget->decimal();
         }
-        $node->name = $node->label = $name;
         if ($this->isRepair()) { if (!$node->save(false)) throw new \RuntimeException('Repair settings write failed.'); }
         else $node->persist();
         $this->revision++; if (!$this->save(false)) throw new \RuntimeException('Build settings write failed.');
