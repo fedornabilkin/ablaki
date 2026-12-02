@@ -67,7 +67,9 @@ class EconomyHierarchy
                 $this->db->createCommand()->insert('economy_subject', ['node_id' => $place['id'], 'actor_id' => null, 'asset_instance_id' => null, 'created_at' => time()])->execute();
                 $subject = ['id' => (int)$this->db->getLastInsertID()]; $changed = true;
             } elseif ($subject['actor_id'] !== null || $subject['asset_instance_id'] !== null) throw new \RuntimeException('Invalid economy subject identity.');
-            foreach (['budget', 'treasury'] as $role) if (!(new Query())->from('economy_account')->where(['subject_id' => $subject['id'], 'role' => $role, 'currency' => 'Cr'])->exists($this->db)) {
+            $unified = BudgetRules::installed($this->db);
+            if ($unified && $parent === null) (new BudgetRules($this->db))->ensureWorld((int)$place['id']);
+            foreach ($unified ? ['budget'] : ['budget', 'treasury'] as $role) if (!(new Query())->from('economy_account')->where(['subject_id' => $subject['id'], 'role' => $role, 'currency' => 'Cr'])->exists($this->db)) {
                 $this->db->createCommand()->insert('economy_account', ['subject_id' => $subject['id'], 'role' => $role, 'currency' => 'Cr', 'amount' => '0.0000', 'reserved' => '0.0000'])->execute();
                 $changed = true;
             }
@@ -92,6 +94,12 @@ class EconomyHierarchy
 
     /** Private financial metadata; the caller must check ownership before exposing this. */
     public function current(int $node): ?array
+    {
+        $link = $this->recordedRule($node);
+        return $link && BudgetRules::installed($this->db) ? (new BudgetRules($this->db))->outgoing($node, $link) : $link;
+    }
+
+    public function recordedRule(int $node): ?array
     {
         $node = $this->financialNode($node);
         $row = (new Query())->select(['h.*', 'parent_node_id' => 'p.node_id'])->from(['s' => 'economy_subject'])

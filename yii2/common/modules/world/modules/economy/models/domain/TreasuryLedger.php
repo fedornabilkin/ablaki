@@ -47,13 +47,18 @@ class TreasuryLedger
     }
     private function transfer(int $sourceId, int $destinationId, Money $amount, string $operation, string $line, string $kind, string $purpose): int
     {
-        if ($sourceId === $destinationId || $amount->isZero() || $amount->isNegative()) throw new \LogicException('Invalid funded transfer.');
+        if ($amount->isZero() || $amount->isNegative()) throw new \LogicException('Invalid funded transfer.');
         $source = $this->account($sourceId); $destination = $this->account($destinationId);
         $after = $this->money($source['amount'])->subtract($amount);
         if ($after->compare($this->money($source['reserved'])) < 0) throw new GameError('INSUFFICIENT_BUDGET', 'Свободных средств недостаточно.');
-        $received = $this->money($destination['amount'])->add($amount);
-        $this->balance($sourceId, $after, $this->money($source['reserved']));
-        $this->balance($destinationId, $received, $this->money($destination['reserved']));
+        if ($sourceId === $destinationId) {
+            // A funded order can buy a service from its own financial object.
+            $received = $after = $this->money($source['amount']);
+        } else {
+            $received = $this->money($destination['amount'])->add($amount);
+            $this->balance($sourceId, $after, $this->money($source['reserved']));
+            $this->balance($destinationId, $received, $this->money($destination['reserved']));
+        }
         $this->db->createCommand()->insert('economy_transfer', ['operation_id' => $operation, 'line_code' => $line, 'kind' => $kind, 'source_account_id' => $sourceId, 'source_user_id' => null,
             'destination_account_id' => $destinationId, 'amount' => $amount->decimal(), 'source_after' => $after->decimal(), 'destination_after' => $received->decimal(), 'purpose' => $purpose, 'created_at' => time()])->execute();
         return (int)$this->db->getLastInsertID();
@@ -62,8 +67,9 @@ class TreasuryLedger
     {
         if ($rule['parent_node_id'] === null) return null;
         $accounts = (new EconomyHierarchy($this->db))->accounts($rule['parent_node_id']);
-        if (!isset($accounts['treasury'])) throw new GameError('PARENT_ACCOUNT_UNAVAILABLE', 'Казна получателя недоступна.');
-        return $accounts['treasury'];
+        $role = BudgetRules::installed($this->db) ? 'budget' : 'treasury';
+        if (!isset($accounts[$role])) throw new GameError('PARENT_ACCOUNT_UNAVAILABLE', 'Казна получателя недоступна.');
+        return $accounts[$role];
     }
     public function catchingUp(int $account, int $now): bool
     {
@@ -72,10 +78,11 @@ class TreasuryLedger
             ->where(['r.account_id' => $account, 'r.closed_at' => null])->andWhere(['>', 'p.loss_rate_bps', 0])->andWhere(['<=', 'r.next_loss_at', $now])->exists($this->db);
     }
     /** HTTP only collects already settled receipts. Loss catch-up belongs exclusively to the worker. */
-    public function planCollection(int $node, array $accounts, int $now): array
+    public function planCollection(int $node, array $accounts, int $now, bool $closing = false): array
     {
         $rule = $this->published($node); $treasury = $accounts['treasury']; $budget = $accounts['budget'];
-        if ($this->catchingUp((int)$treasury['id'], $now)) throw new GameError('TREASURY_CATCHING_UP', 'Расчёт потерь казны ещё выполняется. Обновите данные немного позже.', 409, ['retry_after' => 30]);
+        if ($closing) $rule = (new EconomyHierarchy($this->db))->recordedRule($node);
+        if (!$closing && $this->catchingUp((int)$treasury['id'], $now)) throw new GameError('TREASURY_CATCHING_UP', 'Расчёт потерь казны ещё выполняется. Обновите данные немного позже.', 409, ['retry_after' => 30]);
         $base = (new Query())->from('economy_treasury_receipt')->where(['account_id' => $treasury['id'], 'closed_at' => null]);
         $sum = (clone $base)->sum('remaining_amount', $this->db);
         if ($this->money($sum === null ? '0' : $sum)->compare($this->money($treasury['amount'])) !== 0) throw new GameError('TREASURY_RECONCILIATION_REQUIRED', 'История поступлений казны требует сверки.', 503);
@@ -191,22 +198,28 @@ class TreasuryLedger
         if (!$reservation || $this->money($reservation['amount'])->compare($amount) !== 0 || $this->money($budget['reserved'])->compare($amount) < 0) throw new \RuntimeException('Obligation reservation mismatch.');
         $recipient = $this->account((int)$invoice['recipient_account_id']);
         $parent = (new Query())->select('node_id')->from('economy_subject')->where(['id' => $recipient['subject_id']])->scalar($this->db);
-        if (!$parent || $recipient['role'] !== 'treasury') throw new \RuntimeException('Invalid obligation recipient.');
+        if (!$parent || !in_array($recipient['role'], ['treasury', 'budget'], true)) throw new \RuntimeException('Invalid obligation recipient.');
         // These rules apply only to this NEW receipt, not the amount or payee of the old invoice.
         $policy = $this->published((int)$parent);
+        $unified = BudgetRules::installed($this->db);
+        if ($unified) $recipient = (new EconomyHierarchy($this->db))->accounts((int)$parent)['budget'];
         $this->money($recipient['amount'])->add($amount);
         return ['invoice' => $invoice, 'recipient' => $recipient, 'policy' => $policy, 'terms' => ['node_id' => $node, 'obligation_id' => $obligation,
             'payment_amount' => $amount->decimal(), 'parent_node_id' => (int)$parent, 'invoice_history_id' => (int)$invoice['history_id'],
             'recipient_policy_revision' => $policy['revision'], 'budget_after' => $this->money($budget['amount'])->subtract($amount)->decimal(),
-            'reserved_after' => $this->money($budget['reserved'])->subtract($amount)->decimal(), 'destination' => 'parent_treasury']];
+            'reserved_after' => $this->money($budget['reserved'])->subtract($amount)->decimal(), 'destination' => $unified ? 'parent_budget' : 'parent_treasury']];
     }
     public function pay(array $accounts, array $plan, string $operation): void
     {
         $this->writable(); $invoice = $plan['invoice']; $amount = $this->money($invoice['amount']); $now = time();
         $budgetId = (int)$accounts['budget']['id']; $budget = $this->account($budgetId);
         $this->balance($budgetId, $this->money($budget['amount']), $this->money($budget['reserved'])->subtract($amount));
-        $transfer = $this->transfer($budgetId, (int)$invoice['recipient_account_id'], $amount, $operation, 'parent-payment', 'parent_payment', 'Отчисление по обязательству #' . $invoice['id']);
-        $this->receipt((int)$invoice['recipient_account_id'], $transfer, $amount, $plan['policy'], $now);
+        $transfer = $this->transfer($budgetId, (int)$plan['recipient']['id'], $amount, $operation, 'parent-payment', 'parent_payment', 'Отчисление по обязательству #' . $invoice['id']);
+        if (BudgetRules::installed($this->db)) {
+            $this->distribute((int)$plan['terms']['parent_node_id'], $amount, $operation, $transfer);
+        } else {
+            $this->receipt((int)$invoice['recipient_account_id'], $transfer, $amount, $plan['policy'], $now);
+        }
         $this->updateOne('economy_budget_reservation', ['released_at' => $now], ['obligation_id' => $invoice['id'], 'released_at' => null]);
         $this->updateOne('economy_obligation', ['status' => 'paid', 'paid_at' => $now, 'payment_transfer_id' => $transfer], ['id' => $invoice['id'], 'status' => 'pending']);
     }
@@ -232,21 +245,58 @@ class TreasuryLedger
         }
         if ($policy['loss_policy']['loss_rate_bps'] > 0) $this->scheduleLoss($receipt, 1, $protection + $policy['loss_policy']['loss_period_seconds']);
     }
+    /** Each ancestor pays only on its own incoming share. The caller holds the registry lock. */
+    private function distribute(int $node, Money $income, string $operation, int $receiptTransfer): void
+    {
+        $hierarchy = new EconomyHierarchy($this->db);
+        $node = $hierarchy->financialNode($node);
+        $visited = [];
+        while (true) {
+            if (isset($visited[$node])) throw new \RuntimeException('Financial ancestry cycle.');
+            $visited[$node] = true;
+            $rule = $this->published($node);
+            if ($rule['parent_node_id'] === null || $rule['rate_bps'] === 0) break;
+            $fraction = (new Query())->select('fraction')->from('economy_tax_checkpoint')
+                ->where(['history_id' => $rule['history_id']])->scalar($this->db);
+            if ($fraction === false) throw new \RuntimeException('Missing deduction checkpoint.');
+            $share = $income->portion($rule['rate_bps'], (int)$fraction);
+            if ($share['carry'] !== (int)$fraction) {
+                $this->db->createCommand()->update('economy_tax_checkpoint', ['fraction' => $share['carry']], ['history_id' => $rule['history_id']])->execute();
+            }
+            $income = $share['amount'];
+            if ($income->isZero()) break;
+            $source = $hierarchy->accounts($node)['budget'];
+            $parent = (int)$rule['parent_node_id'];
+            $destination = $hierarchy->accounts($parent)['budget'];
+            $this->transfer((int)$source['id'], (int)$destination['id'], $income, $operation,
+                'share:' . $receiptTransfer . ':' . $node, 'parent_payment', 'Отчисление с дохода объекта ' . $node);
+            $node = $parent;
+        }
+        if ($this->db->schema->getTableSchema('world_starter_funding')) {
+            $waiting = (new Query())->select('source_node_id')->distinct()->from('world_starter_funding')
+                ->where(['source_node_id' => array_keys($visited), 'status' => 'pending'])->column($this->db);
+            $funding = new \common\modules\world\models\domain\StarterFunding($this->db);
+            foreach ($waiting as $recipient) $funding->settle((int)$recipient, $operation);
+        }
+    }
+
     /** Authorised market purchase, committed with the inventory movement by CommandBus. */
     public function receivePersonalPayment(int $user, int $recipientNode, Money $amount, string $operation, string $purpose, string $kind = 'crop_purchase'): int
     {
         if (!in_array($kind, ['crop_purchase', 'market_trade', 'meal_purchase', 'elixir_purchase', 'inn_purchase'], true)) throw new \LogicException('Invalid personal receipt kind.');
         $this->writable();
         if ($amount->isNegative() || $amount->isZero()) throw new \LogicException('Positive payment required.');
-        $policy = $this->published($recipientNode); $accounts = (new EconomyHierarchy($this->db))->accounts($recipientNode);
-        $account = (new Locks($this->db))->row('economy_account', ['id' => $accounts['treasury']['id']]);
+        $accounts = (new EconomyHierarchy($this->db))->accounts($recipientNode);
+        $unified = BudgetRules::installed($this->db);
+        $account = (new Locks($this->db))->row('economy_account', ['id' => $accounts[$unified ? 'budget' : 'treasury']['id']]);
         $next = $this->money($account['amount'])->add($amount);
         $wallet = (new \common\services\user\CreditLedger($this->db))->changeExact($user, Money::parse('0')->subtract($amount)->decimal(), $kind, $purpose);
         $this->balance((int)$account['id'], $next, $this->money($account['reserved']));
         $this->db->createCommand()->insert('economy_transfer', ['operation_id' => $operation, 'line_code' => match ($kind) { 'inn_purchase' => 'inn-purchase', 'meal_purchase' => 'meal-purchase', 'elixir_purchase' => 'elixir-purchase', default => 'harvest-purchase' }, 'kind' => $kind, 'source_user_id' => $user, 'source_account_id' => null,
             'destination_account_id' => $account['id'], 'amount' => $amount->decimal(), 'source_after' => $wallet, 'destination_after' => $next->decimal(), 'purpose' => $purpose, 'created_at' => time()])->execute();
         $transfer = (int)$this->db->getLastInsertID();
-        $this->receipt((int)$account['id'], $transfer, $amount, $policy, time());
+        if ($unified) $this->distribute($recipientNode, $amount, $operation, $transfer);
+        else $this->receipt((int)$account['id'], $transfer, $amount, $this->published($recipientNode), time());
         return $transfer;
     }
     /** Funded domain payment; caller checks the purpose, permission and budget commitment. */
@@ -255,9 +305,11 @@ class TreasuryLedger
         $this->writable();
         if (!in_array($kind, ['order_payment', 'crop_purchase', 'starter_goal', 'premises_purchase', 'garden_purchase', 'garden_expansion', 'equipment_expansion', 'warehouse_expansion', 'building_repair', 'map_cell_purchase'], true)) throw new \LogicException('Unsupported budget payment kind.');
         if ($this->account($budget)['role'] !== 'budget') throw new \LogicException('Expected a budget source.');
-        $policy = $this->published($recipientNode); $accounts = (new EconomyHierarchy($this->db))->accounts($recipientNode);
-        $transfer = $this->transfer($budget, (int)$accounts['treasury']['id'], $amount, $operation, 'budget-payment', $kind, $purpose);
-        $this->receipt((int)$accounts['treasury']['id'], $transfer, $amount, $policy, time());
+        $accounts = (new EconomyHierarchy($this->db))->accounts($recipientNode);
+        $unified = BudgetRules::installed($this->db);
+        $transfer = $this->transfer($budget, (int)$accounts[$unified ? 'budget' : 'treasury']['id'], $amount, $operation, 'budget-payment', $kind, $purpose);
+        if ($unified) $this->distribute($recipientNode, $amount, $operation, $transfer);
+        else $this->receipt((int)$accounts['treasury']['id'], $transfer, $amount, $this->published($recipientNode), time());
         return $transfer;
     }
 }

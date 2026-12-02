@@ -22,6 +22,8 @@ foreach (glob($yiiRoot . '/console/world-migrations/*.php') as $file) {
     // Keep legacy NPC funding assertions as an upgrade fixture. world-npc-funding.php
     // installs this additive migration on its populated state and checks the new authority.
     if ($class === 'm261106_210000_world_npc_funding') continue;
+    // The unified-budget fixture upgrades these populated legacy treasury accounts.
+    if ($class === 'm261202_050000_unified_object_budget') continue;
     // Exercise the legacy rules on their schema first; world-admin-entities applies
     // the new migration afterwards and checks conversion of these populated rows.
     if (in_array($class, ['m261005_100000_simple_world', 'm261006_190000_world_interior_placement', 'm261008_120000_world_mvp_facilities', 'm261008_160000_world_construction_mining', 'm261008_210000_world_object_repair', 'm261009_170000_world_common_foundation', 'm261009_180000_world_chest_item_only'], true)) continue;

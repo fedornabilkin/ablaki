@@ -126,7 +126,7 @@ class StarterOrders
             $cost = Money::parse($input['unit_price'])->multiply($input['quantity']);
             if ($cost->isZero() || $cost->isNegative() || (new BudgetSpending($this->db))->available((int)$budget['id'])->compare($cost) < 0) throw new GameError('INSUFFICIENT_BUDGET', 'Недостаточно свободных средств бюджета для полной оплаты заказа.');
             $rate = (int)(\common\modules\world\models\WorldTime::settings($this->db)['world_time_rate'] ?? 1);
-            $terms += ['reserved_cost' => $cost->decimal(), 'item_name' => trim($item['name']), 'starter_policy' => $policy, 'goods_consumed' => true,
+            $terms += ['reserved_cost' => $cost->decimal(), 'item_name' => trim($item['name']), 'starter_policy' => $policy, 'unified_budget' => BudgetRules::installed($this->db), 'goods_consumed' => true,
                 'lifetime_seconds' => \common\modules\world\models\WorldTime::realSeconds($input['lifetime_hours'] * 3600, $rate)];
         } else {
             $order = $this->order($place['id'], $input['order_id']); $result['order'] = $order; $terms['order_revision'] = (int)$order['revision'];
@@ -153,7 +153,7 @@ class StarterOrders
                         ->where(['g.id' => $incomeNode, 'g.plot_kind' => 'garden', 'g.status' => 'active', 'g.owner_user_id' => $user,
                             'c.ancestor_id' => $site['id'], 'b.status' => 'completed'])->exists($this->db);
                     $crop = (new Query())->from('world_crop_revision')->where(['yield_item_id' => $order['item_id'], 'status' => ['published', 'superseded', 'withdrawn']])->exists($this->db);
-                    if (!$garden || !$crop) throw new GameError('GARDEN_INCOME_UNAVAILABLE', 'Доход от урожая можно направить в казну своего огорода на этой стоянке.', 403);
+                    if (!$garden || !$crop) throw new GameError('GARDEN_INCOME_UNAVAILABLE', 'Доход от урожая можно направить на счёт своего огорода на этой стоянке.', 403);
                 }
                 $terms['income_node_id'] = $incomeNode;
                 $used = (int)(new Query())->from('economy_order_fulfillment')->where(['order_id' => $order['id'], 'user_id' => $user])->sum('quantity', $this->db);
@@ -167,13 +167,13 @@ class StarterOrders
                     ? (new StarterIncomePolicy($this->db))->preview((int)$site['id'], $place['id'], (int)$order['starter_history_id'])
                     : (new TreasuryLedger($this->db))->published($incomeNode);
                 $target = (new EconomyHierarchy($this->db))->accounts($incomeNode);
-                Money::parse((string)($target['treasury']['amount'] ?? '0'))->add($earning);
+                Money::parse((string)($target[BudgetRules::incomeRole($this->db)]['amount'] ?? '0'))->add($earning);
                 $revisions['node:' . $site['id']] = (int)$site['revision'];
                 if ($incomeNode !== (int)$site['id']) $revisions['node:' . $incomeNode] = (int)(new Query())->select('revision')->from('world_node')->where(['id' => $incomeNode])->scalar($this->db);
                 $revisions['inventory:' . $selected['row']['id']] = (int)$selected['row']['revision'];
                 $revisions['storage:' . $selected['storage']['id']] = (int)$selected['storage']['revision'];
                 $terms += ['item_id' => (int)$order['item_id'], 'site_node_id' => (int)$site['id'], 'income_node_id' => $incomeNode,
-                    'earned' => $earning->decimal(), 'destination' => $incomeNode === (int)$site['id'] ? 'site_treasury' : 'garden_treasury', 'income_policy' => $policy, 'goods_consumed' => true];
+                    'earned' => $earning->decimal(), 'destination' => ($incomeNode === (int)$site['id'] ? 'site_' : 'garden_') . BudgetRules::incomeRole($this->db), 'income_policy' => $policy, 'goods_consumed' => true];
                 $result['site'] = $site;
             }
         }
@@ -212,7 +212,7 @@ class StarterOrders
                 if ($terms['income_node_id'] === $site) (new StarterIncomePolicy($this->db))->initialize($site, $payload['node_id'], (int)$order['starter_history_id'], $operation, $id);
                 $store = new CraftStorage($this->db); $store->operationId = $operation;
                 $storages[] = (new CanonicalInventory($store))->deliverOrder($user, $payload['inventory_id'], (int)$order['item_id'], $payload['quantity']);
-                $transfer = $spend->pay((int)$order['commitment_id'], $terms['income_node_id'], Money::parse($terms['earned']), $operation, $terms['destination'] === 'garden_treasury' ? 'crop_purchase' : 'order_payment');
+                $transfer = $spend->pay((int)$order['commitment_id'], $terms['income_node_id'], Money::parse($terms['earned']), $operation, $terms['income_node_id'] !== $site ? 'crop_purchase' : 'order_payment');
                 $left = (int)$order['remaining_quantity'] - $payload['quantity'];
                 if ($this->db->createCommand()->update('economy_purchase_order', ['remaining_quantity' => $left, 'status' => $left ? 'open' : 'fulfilled', 'revision' => new Expression('[[revision]]+1'),
                     'closed_at' => $left ? null : $now, 'close_operation_id' => $left ? null : $operation], ['id' => $id, 'revision' => $order['revision'], 'status' => 'open'])->execute() !== 1) throw new \RuntimeException('Order update failed.');

@@ -1,6 +1,8 @@
 <?php
 namespace common\modules\world\models\domain;
 
+use common\modules\world\modules\economy\models\domain\BudgetRules;
+
 use common\modules\world\modules\economy\models\domain\BudgetFunding;
 use common\modules\world\modules\economy\models\domain\ExpansionPolicy;
 use common\modules\world\modules\craft\models\domain\CanonicalInventory;
@@ -129,7 +131,7 @@ class WorldMapCells
             $terms['economy_profile_id'] = $profile['id']; $terms['fee_receiver'] = 'settlement_budget';
         } else {
             (new TreasuryLedger($this->db))->published($recipient);
-            if (!isset($hierarchy->accounts($recipient)['treasury'])) throw new GameError('TREASURY_UNAVAILABLE', 'Казна получателя недоступна.');
+            if (!isset($hierarchy->accounts($recipient)[BudgetRules::incomeRole($this->db)])) throw new GameError('TREASURY_UNAVAILABLE', 'Счёт получателя недоступен.');
         }
         $revisions['node:' . $payer] = (int)$payerNode['revision'];
         if ($budget) $revisions['account:' . $budget['id']] = (int)$budget['revision'];

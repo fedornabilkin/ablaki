@@ -37,6 +37,7 @@ $settings = [
     'storage_capacity' => ['Вместимость мини-склада, слотов', 'number'], 'allow_sales' => ['Разрешена продажа продукции', 'boolean'],
     'map_width' => ['Ширина карты', 'number'], 'map_height' => ['Высота карты', 'number'],
 ];
+if (\common\modules\world\modules\economy\models\domain\BudgetRules::installed(Yii::$app->db)) unset($settings['treasury_enabled']);
 try { $defaults = $model->defaults(); $materials = $model->materials(); } catch (Throwable $error) { $defaults = []; $materials = []; }
 $kinds = ['WORLD' => 'Мир', 'REGION' => 'Регион', 'SETTLEMENT' => 'Поселение', 'PLOT' => 'Участок', 'BUILDING' => 'Постройка', 'ROOM' => 'Комната', 'BED' => 'Грядка', 'CHEST' => 'Сундук', 'PLACE' => 'Место'];
 ?>

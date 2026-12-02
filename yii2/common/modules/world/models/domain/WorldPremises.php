@@ -1,6 +1,8 @@
 <?php
 namespace common\modules\world\models\domain;
 
+use common\modules\world\modules\economy\models\domain\BudgetRules;
+
 use common\modules\world\modules\economy\models\domain\BudgetSpending;
 use common\modules\world\modules\economy\models\domain\EconomyHierarchy;
 use common\modules\world\modules\economy\models\domain\TreasuryLedger;
@@ -125,11 +127,11 @@ class WorldPremises
             $spend->allocation((int)$budget['id'], $price);
             $policy = (new TreasuryLedger($this->db))->published($place['id']);
             $recipient = (new EconomyHierarchy($this->db))->accounts($place['id']);
-            if (!isset($recipient['treasury'])) throw new GameError('TREASURY_UNAVAILABLE', 'Казна поселения недоступна.');
-            Money::parse((string)$recipient['treasury']['amount'])->add($price);
+            if (!isset($recipient[BudgetRules::incomeRole($this->db)])) throw new GameError('TREASURY_UNAVAILABLE', 'Счёт поселения недоступен.');
+            Money::parse((string)$recipient[BudgetRules::incomeRole($this->db)]['amount'])->add($price);
             $revisions['node:' . $site['id']] = $site['revision']; $revisions['account:' . $budget['id']] = (int)$budget['revision'];
             $terms += ['config' => $config, 'template_revision_id' => (int)$offer['template_revision_id'], 'source_budget_id' => (int)$budget['id'],
-                'recipient_node_id' => $place['id'], 'recipient_name' => $place['name'], 'recipient_account_id' => (int)$recipient['treasury']['id'],
+                'recipient_node_id' => $place['id'], 'recipient_name' => $place['name'], 'recipient_account_id' => (int)$recipient[BudgetRules::incomeRole($this->db)]['id'],
                 'recipient_policy_id' => $policy['history_id'], 'available_area' => $area['available'], 'personal_charge' => '0.0000'];
             $result += ['budget' => $budget, 'offer' => $offer];
             if (($config['delivery'] ?? 'ready') === 'construction') {

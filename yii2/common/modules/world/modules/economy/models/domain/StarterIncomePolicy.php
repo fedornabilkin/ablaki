@@ -15,6 +15,9 @@ class StarterIncomePolicy
     {
         $current = (new EconomyHierarchy($this->db))->current($site);
         if ($current && $current['status'] === 'published' && $current['loss_policy']) return ['initialize' => false, 'policy' => $current];
+        if (BudgetRules::installed($this->db)) {
+            return ['initialize' => false, 'policy' => $current ?? (new BudgetRules($this->db))->prospective($site)];
+        }
         if ($current && ($current['status'] !== 'unconfigured' || $current['parent_node_id'] !== $settlement)) throw new GameError('STARTER_POLICY_UNAVAILABLE', 'Для стоянки нужно отдельно настроить финансовые правила.');
         $row = (new Query())->select(['h.*', 'p.protected_seconds', 'p.loss_period_seconds', 'p.loss_rate_bps'])->from(['h' => 'economy_parent_history'])
             ->innerJoin(['p' => 'economy_collection_policy'], '[[p.history_id]]=[[h.id]]')->innerJoin(['s' => 'economy_subject'], '[[s.id]]=[[h.subject_id]]')
@@ -27,6 +30,11 @@ class StarterIncomePolicy
     public function initialize(int $site, int $settlement, int $history, string $operation, int $order): void
     {
         if (!$this->db->getTransaction()) throw new \LogicException('Starter policy needs a command transaction.');
+        if (BudgetRules::installed($this->db)) {
+            $hierarchy = new EconomyHierarchy($this->db);
+            if (!isset($hierarchy->accounts($site)['budget'])) $hierarchy->provision($site, $operation);
+            return;
+        }
         $preview = $this->preview($site, $settlement, $history);
         if (!$preview['initialize']) return;
         $accounts = (new EconomyHierarchy($this->db))->provision($site, $operation); $subject = (int)$accounts['budget']['subject_id'];

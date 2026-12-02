@@ -68,14 +68,16 @@ class CommandBus
         string $key,
         string $type,
         array $payload,
-        string $quoteId,
+        ?string $quoteId,
         array $expected,
         callable $handler
     ): array {
         if (!$this->flags->capabilities()['schema_ready']) {
             throw new GameError('SCHEMA_NOT_READY', 'Мир ещё не подготовлен.', 503);
         }
-        if (!preg_match('/^[A-Za-z0-9_-]{16,80}$/D', $key) || !preg_match('/^[a-f0-9]{32}$/D', $quoteId)) {
+        if (!preg_match('/^[A-Za-z0-9_-]{16,80}$/D', $key) || ($quoteId === null
+            ? !in_array($type, ['world.economy.invest', 'world.economy.grant'], true)
+            : !preg_match('/^[a-f0-9]{32}$/D', $quoteId))) {
             throw new GameError('INVALID_COMMAND', 'Некорректный ключ команды или расчёт.', 422);
         }
         $fingerprint = hash('sha256', CanonicalJson::encode([
@@ -89,13 +91,14 @@ class CommandBus
 
         return (new CommandPipeline($this->db, $this->flags))->run($request, function (string $operation) use ($user, $key, $type, $payload, $quoteId, $expected, $handler) {
             $this->rateLimit($user, 'game_command', 60);
-            $terms = $this->quoteTerms($user, $type, $payload, $quoteId, $expected);
+            $terms = $quoteId === null ? null : $this->quoteTerms($user, $type, $payload, $quoteId, $expected);
             $result = $handler($payload, $terms, $operation);
             $result['operation_id'] = $operation;
             $result['request_key'] = $key;
             $result['server_time'] = time();
             $result['contract_version'] = 1;
 
+            if ($quoteId === null) return $result;
             $written = $this->db->createCommand()->update(
                 'game_quote',
                 ['operation_id' => $operation],

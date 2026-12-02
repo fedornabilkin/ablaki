@@ -22,6 +22,12 @@ class CollectionPolicy
     public static function input(array $body, int $node): array
     {
         $input = ['node_id' => $node];
+        if (($body['scope'] ?? null) === 'children') {
+            if (!array_key_exists('rate_bps', $body) || ($body['rate_bps'] !== null && (!is_int($body['rate_bps']) || $body['rate_bps'] < 0 || $body['rate_bps'] > 10000))) {
+                throw new GameError('INVALID_FINANCE_POLICY', 'Укажите ставку от 0 до 100%.', 422);
+            }
+            return $input + ['scope' => 'children', 'rate_bps' => $body['rate_bps']];
+        }
         foreach (['rate_bps' => [0, 10000], 'due_seconds' => [3600, 31536000], 'protected_seconds' => [0, 31536000], 'loss_period_seconds' => [3600, 2592000], 'loss_rate_bps' => [0, 10000]] as $key => $limits) {
             if (!is_int($body[$key] ?? null) || $body[$key] < $limits[0] || $body[$key] > $limits[1]) throw new GameError('INVALID_FINANCE_POLICY', 'Некорректное значение правила: ' . $key, 422);
             $input[$key] = $body[$key];
@@ -32,10 +38,25 @@ class CollectionPolicy
     }
     private function prepare(array $input): array
     {
-        $this->access->requireAdmin(); WalletSchema::requireReady($this->db);
+        $unified = BudgetRules::installed($this->db);
+        if ($unified !== (($input['scope'] ?? null) === 'children')) throw new GameError('FINANCE_POLICY_CHANGED', 'Обновите страницу для настройки действующего правила.');
+        if (!$unified) $this->access->requireAdmin();
+        WalletSchema::requireReady($this->db);
         $node = (new WorldQuery($this->db, $this->access))->node($input['node_id']);
         if (!$node['has_finances']) throw new GameError('PARENT_BUDGET_REQUIRED', 'У этого объекта нет отдельного бюджета. Настройте финансы родителя.', 422);
         if ($node['status'] !== 'active') throw new GameError('FINANCE_UNAVAILABLE', 'Объект недоступен.');
+        if ($unified) {
+            if (!$node['permissions']['manage']) throw new GameError('FORBIDDEN', 'Правило задаёт владелец объекта.', 403);
+            $world = $node['id'] === $node['root_id'];
+            if ($world && $input['rate_bps'] === null) throw new GameError('WORLD_RULE_REQUIRED', 'У мира всегда должна быть ставка.', 422);
+            $rules = new BudgetRules($this->db);
+            $current = $rules->forChildren($node['id'], $node['root_id']);
+            $fallback = $rules->forChildren($node['root_id'], $node['root_id']);
+            return ['revisions' => ['node:' . $node['id'] => $node['revision']], 'terms' => $input + [
+                'revision' => $current['revision'] + 1, 'effective_bps' => $input['rate_bps'] ?? $fallback['rate_bps'],
+                'world_rule' => $world,
+            ]];
+        }
         $current = (new EconomyHierarchy($this->db))->current($node['id']);
         $parent = $current ? $current['parent_node_id'] : $node['parent_id'];
         if ($parent === null && $input['rate_bps'] !== 0) throw new GameError('ROOT_RATE_MUST_BE_ZERO', 'У корня мира нет получателя отчислений.', 422);
@@ -50,10 +71,23 @@ class CollectionPolicy
     }
     public function publish(int $user, string $key, array $input, string $quote, array $revisions): array
     {
-        $this->access->requireAdmin();
+        if (!BudgetRules::installed($this->db)) $this->access->requireAdmin();
         $bus = new CommandBus($this->db, $this->flags);
         return $bus->execute($user, $key, 'world.economy.policy', $input, $quote, $revisions, function (array $payload, array $terms, string $operation) use ($user, $bus) {
             if (CanonicalJson::encode($this->prepare($payload)['terms']) !== CanonicalJson::encode($terms)) throw new GameError('FINANCE_POLICY_CHANGED', 'Правило изменилось. Повторите расчёт.');
+            if (($payload['scope'] ?? null) === 'children') {
+                $node = $payload['node_id'];
+                if ($payload['rate_bps'] === null) {
+                    $this->db->createCommand()->delete('economy_child_policy', ['node_id' => $node])->execute();
+                } else {
+                    $this->db->createCommand()->upsert('economy_child_policy', [
+                        'node_id' => $node, 'rate_bps' => $payload['rate_bps'], 'revision' => $terms['revision'],
+                    ])->execute();
+                }
+                $this->db->createCommand()->update('world_node', ['revision' => new Expression('[[revision]]+1'), 'updated_at' => time()], ['id' => $node])->execute();
+                $bus->emit($operation, $user, 'economy.policy_published', ['node_id' => $node, 'scope' => 'children', 'rate_bps' => $payload['rate_bps']]);
+                return ['changed_node_ids' => [$node]];
+            }
             $accounts = (new EconomyHierarchy($this->db))->provision($payload['node_id'], $operation);
             $subject = (int)$accounts['budget']['subject_id'];
             $current = (new Query())->from('economy_parent_rule')->where(['subject_id' => $subject])->one($this->db);

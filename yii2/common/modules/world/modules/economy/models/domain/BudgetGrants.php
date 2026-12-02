@@ -20,6 +20,57 @@ class BudgetGrants
     private $flags;
     public function __construct(Connection $db, WorldFlags $flags) { $this->db = $db; $this->flags = $flags; }
 
+    /** Owned budgets reachable from the source, including purchased gardens and moved financial children. */
+    public function targets(int $user, int $source): array
+    {
+        $inactive = (new Query())->select('c.descendant_id')->from(['c' => 'world_node_closure'])
+            ->innerJoin(['ancestor' => 'world_node'], '[[ancestor.id]]=[[c.ancestor_id]]')->where(['<>', 'ancestor.status', 'active']);
+        $root = (new Query())->select('root_id')->from('world_node')
+            ->where(['id' => $source, 'owner_user_id' => $user, 'status' => 'active'])->andWhere(['not in', 'id', $inactive])->scalar($this->db);
+        if (!$root) return [];
+        $descendants = (new Query())->select('descendant_id')->from('world_node_closure')->where(['ancestor_id' => $source]);
+        $relation = ['or', ['n.id' => $descendants], ['parent.node_id' => $source]];
+        if ($this->db->schema->getTableSchema('world_garden_purchase')) {
+            $gardens = (new Query())->select('p.node_id')->from(['p' => 'world_garden_purchase'])
+                ->innerJoin(['m' => 'world_membership'], '[[m.id]]=[[p.membership_id]]')->where(['m.starter_site_id' => $source, 'm.user_id' => $user]);
+            $relation[] = ['n.id' => $gardens];
+        }
+        $columns = $this->db->schema->getTableSchema('world_node')->columns;
+        $common = isset($columns['hierarchy_level']);
+        $fields = ['n.id', 'n.name', 'n.parent_id', 'n.node_type'];
+        if (isset($columns['settings_json'])) $fields[] = 'n.settings_json';
+        $query = (new Query())->select($fields)->from(['n' => 'world_node'])
+            ->innerJoin(['s' => 'economy_subject'], '[[s.node_id]]=[[n.id]]')
+            ->innerJoin(['a' => 'economy_account'], '[[a.subject_id]]=[[s.id]]')
+            ->innerJoin(['r' => 'economy_parent_rule'], '[[r.subject_id]]=[[s.id]]')
+            ->innerJoin(['h' => 'economy_parent_history'], '[[h.id]]=[[r.history_id]]')
+            ->leftJoin(['parent' => 'economy_subject'], '[[parent.id]]=[[h.parent_subject_id]]')
+            ->where(['n.root_id' => $root, 'n.owner_user_id' => $user, 'n.status' => 'active', 'a.role' => 'budget', 'a.currency' => 'Cr'])
+            ->andWhere(['<>','n.id',$source])->andWhere(['not in','n.id',$inactive])
+            ->andWhere($relation);
+        if (!$common) $query->leftJoin(['b' => 'world_building'], '[[b.node_id]]=[[n.id]]')
+            ->andWhere(['not in', 'n.node_type', ['ROOM','BED']])->andWhere(['or', ['b.building_kind' => null], ['<>','b.building_kind','warehouse']]);
+        $targets = [];
+        foreach ((new WorldAccessPolicy($user))->filter($query)->orderBy(['n.name' => SORT_ASC, 'n.id' => SORT_ASC])->all($this->db) as $row) {
+            if ($common && \common\modules\world\domain\NodeStructure::isLeaf($row)) continue;
+            $id = (int)$row['id'];
+            $targets[$id] = ['id' => $id, 'name' => $row['name'], 'parent_id' => (int)$row['parent_id']];
+        }
+        // Keep the nearest selectable ancestor if a level in the physical tree has no eligible budget.
+        $detached = [];
+        foreach ($targets as $id => $target) {
+            if (isset($targets[$target['parent_id']])) continue;
+            $targets[$id]['parent_id'] = null;
+            if ($target['parent_id'] !== $source) $detached[] = $id;
+        }
+        if ($detached) {
+            $paths = (new Query())->from('world_node_closure')->where(['descendant_id' => $detached, 'ancestor_id' => array_keys($targets)])
+                ->andWhere(['>', 'distance', 0])->orderBy('distance')->all($this->db);
+            foreach ($paths as $path) $targets[$path['descendant_id']]['parent_id'] ??= (int)$path['ancestor_id'];
+        }
+        return array_values($targets);
+    }
+
     private function prepare(int $user, array $input): array
     {
         $this->flags->requireFlag('world_read'); WalletSchema::requireReady($this->db);
@@ -64,13 +115,14 @@ class BudgetGrants
             function () use ($user, $input) { return $this->prepare($user, $input); });
     }
 
-    public function execute(int $user, string $key, array $input, string $quote, array $revisions): array
+    public function execute(int $user, string $key, array $input, ?string $quote = null, array $revisions = []): array
     {
         $bus = new CommandBus($this->db, $this->flags);
         return $bus->execute($user, $key, 'world.economy.grant', $input, $quote, $revisions,
-            function (array $payload, array $terms, string $operation) use ($user, $bus) {
+            function (array $payload, ?array $terms, string $operation) use ($user, $bus) {
                 $prepared = $this->prepare($user, $payload);
-                if (CanonicalJson::encode($prepared['terms']) !== CanonicalJson::encode($terms)) throw new GameError('GRANT_CHANGED', 'Условия перевода изменились. Повторите расчёт.');
+                if ($terms !== null && CanonicalJson::encode($prepared['terms']) !== CanonicalJson::encode($terms)) throw new GameError('GRANT_CHANGED', 'Условия перевода изменились. Повторите расчёт.');
+                $terms = $prepared['terms'];
                 $locks = new Locks($this->db); $ids = [$terms['source_budget_id'], $terms['destination_budget_id']]; sort($ids, SORT_NUMERIC);
                 foreach ($ids as $id) if (!$locks->row('economy_account', ['id' => $id])) throw new GameError('BUDGET_UNAVAILABLE', 'Счёт недоступен.');
                 $amount = Money::parse($terms['amount']); $spending = new BudgetSpending($this->db);

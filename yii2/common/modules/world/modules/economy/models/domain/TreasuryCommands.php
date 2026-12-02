@@ -16,6 +16,7 @@ class TreasuryCommands
     public function __construct(Connection $db, WorldFlags $flags) { $this->db = $db; $this->flags = $flags; }
     private function prepare(int $user, array $input, bool $pay): array
     {
+        if (BudgetRules::installed($this->db)) throw new GameError('AUTOMATIC_SETTLEMENT', 'Доходы и отчисления уже перечисляются автоматически.');
         $this->flags->requireFlag('world_read'); WalletSchema::requireReady($this->db);
         $node = (new WorldQuery($this->db, new WorldAccessPolicy($user)))->node($input['node_id']);
         if (!$node['has_finances']) throw new GameError('PARENT_BUDGET_REQUIRED', 'У этого объекта нет отдельной казны. Откройте родительский объект.', 422);

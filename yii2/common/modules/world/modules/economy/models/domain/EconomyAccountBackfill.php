@@ -171,7 +171,7 @@ class EconomyAccountBackfill
                     else {
                         $snapshot = $this->snapshot([(int)$node['id']]);
                         $roles = []; foreach ($snapshot['accounts'] as $account) if ($account['currency'] === 'Cr') $roles[] = $account['role'];
-                        $entry['missing_roles'] = array_values(array_diff(['budget', 'treasury'], $roles));
+                        $entry['missing_roles'] = array_values(array_diff(BudgetRules::installed($this->db) ? ['budget'] : ['budget', 'treasury'], $roles));
                         if (!$snapshot['subjects'] || $entry['missing_roles'] || !$snapshot['rules']) $entry['status'] = 'needs_backfill';
                         if ($snapshot['rules']) $this->validateParents($snapshot['subjects'], $world);
                     }

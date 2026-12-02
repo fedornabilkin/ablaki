@@ -61,9 +61,10 @@ final class NpcMaintenance
         $circulation = array_merge($nodes, $public);
         // Collect and settle children first so their receipts reach the parent in this pass.
         usort($circulation, static fn($a, $b) => [$b['hierarchy_level'], $b['id']] <=> [$a['hierarchy_level'], $a['id']]);
+        $unified = \common\modules\world\modules\economy\models\domain\BudgetRules::installed($this->db);
         foreach ($circulation as $node) {
             $this->priceStorage((int)$node['id'], $operation);
-            if (\common\modules\world\domain\NodeStructure::isLeaf($node)) continue;
+            if ($unified || \common\modules\world\domain\NodeStructure::isLeaf($node)) continue;
             $accounts = (new EconomyHierarchy($this->db))->accounts((int)$node['id']);
             if (!isset($accounts['treasury'])) continue;
             try {

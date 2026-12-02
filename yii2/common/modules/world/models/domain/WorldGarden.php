@@ -1,6 +1,8 @@
 <?php
 namespace common\modules\world\models\domain;
 
+use common\modules\world\modules\economy\models\domain\BudgetRules;
+
 use common\modules\world\modules\economy\models\domain\BudgetFunding;
 use common\modules\world\modules\economy\models\domain\BudgetSpending;
 use common\modules\world\modules\economy\models\domain\EconomyHierarchy;
@@ -185,9 +187,9 @@ class WorldGarden
         }
         if ($budget) { $revisions['account:' . $budget['id']] = (int)$budget['revision']; $spend->allocation((int)$budget['id'], $total); }
         $recipientPolicy = (new TreasuryLedger($this->db))->published($place['id']); $recipient = (new EconomyHierarchy($this->db))->accounts($place['id']);
-        if (!isset($recipient['treasury'])) throw new GameError('TREASURY_UNAVAILABLE', 'Казна поселения недоступна.');
-        Money::parse((string)$recipient['treasury']['amount'])->add($total);
-        $terms += ['recipient_node_id' => $place['id'], 'recipient_name' => $place['name'], 'recipient_account_id' => (int)$recipient['treasury']['id'], 'recipient_policy_id' => $recipientPolicy['history_id']];
+        if (!isset($recipient[BudgetRules::incomeRole($this->db)])) throw new GameError('TREASURY_UNAVAILABLE', 'Счёт поселения недоступен.');
+        Money::parse((string)$recipient[BudgetRules::incomeRole($this->db)]['amount'])->add($total);
+        $terms += ['recipient_node_id' => $place['id'], 'recipient_name' => $place['name'], 'recipient_account_id' => (int)$recipient[BudgetRules::incomeRole($this->db)]['id'], 'recipient_policy_id' => $recipientPolicy['history_id']];
         return $c + compact('terms', 'revisions');
     }
     private function prepared(int $user, array $input, string $action): array

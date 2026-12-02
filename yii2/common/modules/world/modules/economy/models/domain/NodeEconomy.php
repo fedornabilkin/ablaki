@@ -29,7 +29,7 @@ class NodeEconomy
         return (new EconomyHierarchy($this->db))->accounts($node);
     }
     /** No GET side effect: absent accounts are represented as zero until a domain command creates them. */
-    public function view(int $user, int $node, int $page = 1): array
+    public function view(int $user, int $node, int $page = 1, bool $includeTargets = false): array
     {
         $place = $this->node($user, $node); $owner = $place['permissions']['storage'] && $place['has_finances'];
         if ($page < 1 || $page > 1000000) throw new GameError('INVALID_PAGINATION', 'Некорректная страница.', 422);
@@ -47,13 +47,19 @@ class NodeEconomy
         $rule = $owner ? (new EconomyHierarchy($this->db))->current($node) : null;
         $common = isset($this->db->schema->getTableSchema('world_node')->columns['hierarchy_level']);
         $writable = $place['has_finances'] && $place['status'] === 'active' && ($common || !(new \common\modules\world\models\domain\WorldTree($this->db))->isShelter($node)) && WalletSchema::ready($this->db) && $this->flags->capabilities()['world_write'];
-        $catchingUp = $owner && isset($accounts['treasury']) && (new TreasuryLedger($this->db))->catchingUp((int)$accounts['treasury']['id'], time());
+        $unified = BudgetRules::installed($this->db);
+        if ($unified && $owner && !$rule) $rule = (new BudgetRules($this->db))->prospective($node);
+        $childPolicy = $unified && $place['has_finances'] ? (new BudgetRules($this->db))->forChildren($node, $place['root_id']) : null;
+        if ($childPolicy !== null) $childPolicy['world'] = $node === $place['root_id'];
+        $catchingUp = !$unified && $owner && isset($accounts['treasury']) && (new TreasuryLedger($this->db))->catchingUp((int)$accounts['treasury']['id'], time());
+        $canGrant = $writable && $owner && $balances !== null && !Money::parse($balances['available'])->isZero();
         return ['node_id' => $node, 'finance_node_id' => (new EconomyHierarchy($this->db))->financialNode($node), 'has_finances' => $place['has_finances'], 'currency' => 'Cr', 'balances' => $balances, 'can_view_finances' => $owner, 'collection_rule' => $rule,
-            'treasury_enabled' => $place['treasury_enabled'], 'can_invest' => $writable,
-            'can_grant' => $writable && $owner && $balances !== null && !Money::parse($balances['available'])->isZero(),
+            'unified_budget' => $unified, 'child_policy' => $childPolicy, 'treasury_enabled' => !$unified && $place['treasury_enabled'], 'can_invest' => $writable,
+            'can_grant' => $canGrant,
+            'grant_targets' => $includeTargets && $canGrant ? (new BudgetGrants($this->db, $this->flags))->targets($user, $node) : [],
             'grant_preview' => '/v1/world/nodes/' . $node . '/budget-grant-preview', 'grant_execute' => '/v1/world/nodes/' . $node . '/budget-grant',
-            'wallet_ready' => WalletSchema::ready($this->db), 'treasury_catching_up' => $catchingUp, 'collect_available' => $writable && !$catchingUp && $owner && $rule && $rule['status'] === 'published' && $rule['loss_policy'] !== null && $balances['treasury'] !== '0.0000',
-            'can_pay' => $writable && $owner, 'entries' => ['items' => $entries, '_meta' => ['totalCount' => $total, 'pageCount' => (int)ceil($total / 50), 'currentPage' => $page, 'perPage' => 50]], 'server_time' => time()];
+            'wallet_ready' => WalletSchema::ready($this->db), 'treasury_catching_up' => $catchingUp, 'collect_available' => !$unified && $writable && !$catchingUp && $owner && $rule && $rule['status'] === 'published' && $rule['loss_policy'] !== null && $balances['treasury'] !== '0.0000',
+            'can_pay' => !$unified && $writable && $owner, 'entries' => ['items' => $entries, '_meta' => ['totalCount' => $total, 'pageCount' => (int)ceil($total / 50), 'currentPage' => $page, 'perPage' => 50]], 'server_time' => time()];
     }
     public function obligations(int $user, int $node, int $page): array
     {
@@ -102,12 +108,12 @@ class NodeEconomy
     {
         return (new CommandBus($this->db, $this->flags))->preview($user, 'world.economy.invest', $input, function () use ($user, $input) { return $this->prepare($user, $input); });
     }
-    public function invest(int $user, string $key, array $input, string $quote, array $revisions): array
+    public function invest(int $user, string $key, array $input, ?string $quote = null, array $revisions = []): array
     {
         $bus = new CommandBus($this->db, $this->flags);
-        return $bus->execute($user, $key, 'world.economy.invest', $input, $quote, $revisions, function (array $payload, array $terms, string $operation) use ($user, $bus) {
+        return $bus->execute($user, $key, 'world.economy.invest', $input, $quote, $revisions, function (array $payload, ?array $terms, string $operation) use ($user, $bus) {
             $p = $this->prepare($user, $payload);
-            if (CanonicalJson::encode($p['terms']) !== CanonicalJson::encode($terms)) throw new GameError('INVESTMENT_CHANGED', 'Сумма или условия изменились. Повторите расчёт.');
+            if ($terms !== null && CanonicalJson::encode($p['terms']) !== CanonicalJson::encode($terms)) throw new GameError('INVESTMENT_CHANGED', 'Сумма или условия изменились. Повторите расчёт.');
             $amount = Money::parse($payload['amount']);
             $funding = (new BudgetFunding($this->db))->contribute($user, $payload['node_id'], $amount, $payload['purpose'], $operation);
             $transfer = $funding['transfer_id']; $walletAfter = $funding['wallet_after'];

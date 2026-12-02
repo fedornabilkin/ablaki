@@ -1,6 +1,8 @@
 <?php
 namespace common\modules\world\models\domain;
 
+use common\modules\world\modules\economy\models\domain\BudgetRules;
+
 use common\modules\world\modules\craft\models\domain\CanonicalInventory;
 use common\modules\world\modules\craft\models\domain\CraftStorage;
 use common\modules\world\modules\craft\models\domain\StorageAccessPolicy;
@@ -72,9 +74,9 @@ class WorldBuildingRepair
         if ($recipient['type'] !== 'SETTLEMENT' || $recipient['status'] !== 'active' || $recipient['root_id'] !== $c['node']['root_id']
             || (new Query())->from(['n' => 'world_node'])->innerJoin(['c' => 'world_node_closure'], '[[c.ancestor_id]]=[[n.id]]')->where(['c.descendant_id' => $recipient['id']])->andWhere(['<>', 'n.status', 'active'])->exists($this->db)) throw new GameError('REPAIR_RECIPIENT_UNAVAILABLE', 'Поселение-подрядчик недоступно.');
         $policy = (new TreasuryLedger($this->db))->published($recipient['id']); $accounts = (new EconomyHierarchy($this->db))->accounts($recipient['id']);
-        if (!isset($accounts['treasury'])) throw new GameError('TREASURY_UNAVAILABLE', 'Казна поселения недоступна.');
+        if (!isset($accounts[BudgetRules::incomeRole($this->db)])) throw new GameError('TREASURY_UNAVAILABLE', 'Счёт поселения недоступен.');
         $price = Money::parse($c['cost']['price']);
-        Money::parse((string)$accounts['treasury']['amount'])->add($price);
+        Money::parse((string)$accounts[BudgetRules::incomeRole($this->db)]['amount'])->add($price);
         (new BudgetSpending($this->db))->allocation((int)$c['budget']['id'], $price);
         $materials = (new ConstructionSpec($this->db))->materials($user, $c['cost']);
         $revisions = ['node:' . $input['node_id'] => $c['node']['revision'], 'node:' . $recipient['id'] => $recipient['revision'], 'account:' . $c['budget']['id'] => (int)$c['budget']['revision']] + $materials['revisions'];
@@ -82,7 +84,7 @@ class WorldBuildingRepair
         $terms = $input + ['purchase_id' => (int)$c['purchase']['id'], 'template_revision_id' => (int)$c['terms']['template_revision_id'], 'name' => $c['node']['name'],
             'repair_contract_id' => $c['effective']['id'], 'repair_template_revision_id' => $c['effective']['template_revision_id'],
             'repair' => $c['cost'], 'full_price' => $c['rule']['full_price'], 'source_budget_id' => (int)$c['budget']['id'], 'available_before' => $c['available'], 'personal_charge' => '0.0000',
-            'recipient_node_id' => $recipient['id'], 'recipient_name' => $recipient['name'], 'recipient_account_id' => (int)$accounts['treasury']['id'], 'recipient_policy_id' => $policy['history_id'],
+            'recipient_node_id' => $recipient['id'], 'recipient_name' => $recipient['name'], 'recipient_account_id' => (int)$accounts[BudgetRules::incomeRole($this->db)]['id'], 'recipient_policy_id' => $policy['history_id'],
             'status_before' => $c['building']['operational_status'], 'status_after' => $c['building']['operational_status'] === 'active' && (int)$c['building']['condition'] > 0 ? 'active' : 'paused', 'material_plan' => $materials['plan']];
         // The purchase's original terms are kept separately; the quote describes this repair only.
         return ['context' => $c, 'terms' => $terms, 'revisions' => $revisions];

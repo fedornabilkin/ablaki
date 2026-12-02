@@ -13,6 +13,7 @@ final class TreasuryAvailability
     public function forNodes(array $ids): array
     {
         if (!$ids) return [];
+        if (BudgetRules::installed($this->db)) return array_fill_keys($ids, false);
         // The pre-template schema retains its historical settlement rules.
         if (!isset($this->db->schema->getTableSchema('world_node')->columns['template_id'])) return array_fill_keys($ids, true);
         $rows = (new Query())->select(['n.*', 't.defaults_json'])->from(['n' => 'world_node'])

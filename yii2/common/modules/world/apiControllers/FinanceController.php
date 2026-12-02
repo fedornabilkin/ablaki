@@ -49,7 +49,7 @@ class FinanceController extends LegacyController
     private function financePolicy($id, bool $preview): array
     {
         if (!Yii::$app->request->isPost) throw new \yii\web\MethodNotAllowedHttpException('Используйте POST.');
-        $this->policy()->requireAdmin(); $body = Yii::$app->request->bodyParams;
+        $body = Yii::$app->request->bodyParams;
         if (!is_array($body)) throw new GameError('INVALID_COMMAND', 'Некорректное действие.', 422);
         $input = \common\modules\world\modules\economy\models\domain\CollectionPolicy::input($body, $this->id($id));
         $service = new \common\modules\world\modules\economy\models\domain\CollectionPolicy(Yii::$app->db, $this->flags(), $this->policy()); $user = (int)Yii::$app->user->id;
