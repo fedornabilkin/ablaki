@@ -62,7 +62,7 @@ try {
         'container' => $api['container'],
         'bootstrap' => ['world'],
         'modules' => ['v1' => ['class' => \api\modules\v1\Module::class], 'user' => ['class' => \dektrium\user\Module::class],
-            'world' => ['class' => \common\modules\world\Module::class]],
+            'world' => ['class' => \common\modules\world\Module::class, 'flags' => ['world_read' => true]]],
         'components' => [
             'db' => ['class' => \yii\db\Connection::class, 'dsn' => 'sqlite:' . $file],
             'request' => ['cookieValidationKey' => 'local-test', 'scriptFile' => __FILE__, 'scriptUrl' => '/index.php', 'hostInfo' => 'http://test.invalid'],
@@ -95,6 +95,8 @@ try {
         'map exploration preview resolves its route and still requires authentication');
     $db->createCommand("INSERT INTO user VALUES (1,'Donor','private1',1,1),(2,'Author','private2',2,2)")->execute();
     $db->createCommand("INSERT INTO persone VALUES (1,1,10,2,1,'',0,0),(2,2,10,1,2,'',1,0)")->execute();
+    require_once __DIR__ . '/fixtures/casino.php';
+    installCasinoFixture($db, [1]);
     $db->createCommand('ALTER TABLE persone ADD COLUMN description_approved INTEGER NOT NULL DEFAULT 0')->execute();
     $db->schema->refreshTableSchema('persone');
     $db->createCommand("INSERT INTO forum_theme (id,user_id,title,created_at,last_post,view) VALUES (1,2,'Topic',1,1,0)")->execute();
