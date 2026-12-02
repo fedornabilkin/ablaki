@@ -303,7 +303,8 @@ jobs:
         if: env.TARGET == 'production'
         shell: bash
         run: |
-          status=$(curl --silent --show-error --max-time 10 --retry 2 -o /dev/null -w '%{http_code}' https://ablakin.ru/world-socket)
+          # Check the HTTP/1.1 endpoint used by WebSocket Upgrade.
+          status=$(curl --http1.1 --silent --show-error --max-time 10 --retry 2 -o /dev/null -w '%{http_code}' https://ablakin.ru/world-socket)
           if [[ "$status" != 426 ]]; then
             echo "::error::Expected HTTP 426 from the public WebSocket route, got $status. Apply deploy/install-world-socket-route.py on the nginx host."
             exit 1
