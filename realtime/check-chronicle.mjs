@@ -2,13 +2,13 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { WebSocket } from 'ws';
 
-// Read the same guest snapshot and subscription as the test frontend.
-const [api, origin] = process.argv.slice(2);
+// The production SPA receives REST and WebSocket traffic on different hosts.
+const [api, origin, socketOrigin = api] = process.argv.slice(2);
 const response = await fetch(new URL('/v1/world/chronicle', api), { signal: AbortSignal.timeout(10000) });
 assert.equal(response.status, 200);
 const { cursor } = await response.json();
 assert.ok(Number.isSafeInteger(cursor) && cursor >= 0);
-const url = new URL('/world-socket', api);
+const url = new URL('/world-socket', socketOrigin);
 url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
 const ws = new WebSocket(url, { origin, handshakeTimeout: 10000 });
 const deadline = AbortSignal.timeout(15000);

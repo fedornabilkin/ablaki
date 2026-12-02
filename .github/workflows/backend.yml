@@ -143,6 +143,7 @@ jobs:
           php -l yii2/yii
           bash deploy/tests/pipeline.sh
           bash deploy/tests/production-release.sh
+          python3 deploy/tests/world-socket-route.py
       - name: Check authentication, rewards, refunds and API routes
         working-directory: yii2
         run: |
@@ -298,6 +299,15 @@ jobs:
           printf 'Host %s\n  ControlMaster auto\n  ControlPersist 60\n  ControlPath %s/backend-ssh-%%C\n' \
             "$DEPLOY_HOST" "$RUNNER_TEMP" > "$HOME/.ssh/config"
           chmod 600 "$HOME/.ssh/config"
+      - name: Check production nginx WebSocket route before updating the application
+        if: env.TARGET == 'production'
+        shell: bash
+        run: |
+          status=$(curl --silent --show-error --max-time 10 --retry 2 -o /dev/null -w '%{http_code}' https://ablakin.ru/world-socket)
+          if [[ "$status" != 426 ]]; then
+            echo "::error::Expected HTTP 426 from the public WebSocket route, got $status. Apply deploy/install-world-socket-route.py on the nginx host."
+            exit 1
+          fi
       - name: Deploy the checked release
         id: release
         env:
@@ -385,12 +395,16 @@ jobs:
           options=(-i "$HOME/.ssh/deploy_key" -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts")
           ssh "${options[@]}" -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" \
             'cd /var/code/ablaki && test "$(pwd -P)" = /var/code/ablaki && docker-compose exec -T -e WORLD_RELEASE=confirmed-test-checkout -e WORLD_TEST_SETUP=confirmed-test-checkout -e WORLD_TEST_MODE=1 php php /web/yii2/yii release/world-update 0 fedornabilkin'
-      - name: Start and verify the test world WebSocket
-        if: env.TARGET == 'test'
+      - name: Deploy world WebSocket and verify guest chronicle
         shell: bash
         run: |
+          case "$TARGET" in
+            test) repo=/var/code/ablaki ;;
+            production) [[ "$GITHUB_REF_NAME" = master ]]; repo=/var/www/api.ablakin.ru ;;
+            *) exit 1 ;;
+          esac
           options=(-i "$HOME/.ssh/deploy_key" -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts")
-          ssh "${options[@]}" -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" "cd /var/code/ablaki && bash deploy/test-world-socket.sh '$GITHUB_SHA'"
+          ssh "${options[@]}" -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" "cd '$repo' && bash deploy/world-socket.sh '$TARGET' '$GITHUB_SHA'"
 
       - name: Prepare the explicitly requested funded economy test
         if: env.TARGET == 'test' && inputs.economy_test != '' && inputs.economy_test != 'skip'

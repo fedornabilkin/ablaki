@@ -1,13 +1,24 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-cd /var/code/ablaki
-[[ "$(pwd -P)" = /var/code/ablaki && "$(git symbolic-ref --quiet --short HEAD)" = test ]]
-[[ "$1" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" = "$1" ]]
-exec 9>/opt/ablaki-backend-test/world-socket.lock
+target=${1:?Deployment environment required}
+sha=${2:?Checked backend SHA required}
+case "$target" in
+  test)
+    repo=/var/code/ablaki; branch=test; control=/opt/ablaki-backend-test
+    origin=http://94.250.251.94:3181; api=http://nginx; socket_url=http://nginx ;;
+  production)
+    repo=/var/www/api.ablakin.ru; branch=master; control=/opt/ablaki-backend
+    origin=https://ablakin.ru; api=https://api.ablakin.ru; socket_url=$origin ;;
+  *) echo 'Unknown deployment environment' >&2; exit 1 ;;
+esac
+cd "$repo"
+[[ "$(pwd -P)" = "$repo" ]]
+exec 9>"$control/world-socket.lock"
 flock -w 30 9
+[[ "$(git symbolic-ref --quiet --short HEAD)" = "$branch" && "$sha" =~ ^[a-f0-9]{40}$ && "$(git rev-parse HEAD)" = "$sha" ]]
 
-# Use the live PHP image, settings and checkout of this specific test installation.
+# Use the PHP image and network of this installation.
 php_id=''
 for candidate in $(docker-compose ps -q php); do
   oneoff=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.oneoff"}}' "$candidate")
@@ -28,12 +39,12 @@ done
 [[ -n "$network" ]]
 base_image=$(docker inspect -f '{{.Config.Image}}' "$php_id")
 [[ "$(docker image inspect -f '{{.Id}}' "$base_image")" = "$(docker inspect -f '{{.Image}}' "$php_id")" ]]
-image=ablaki-world-socket-test
-origin=http://94.250.251.94:3181
+image=ablaki-world-socket-$target
 docker build --build-arg "PHP_IMAGE=$base_image" -t "$image" realtime
-name=ablaki-world-socket-test
+name=$image
 previous="$name-previous"
-owns_socket() { [[ "$(docker inspect -f '{{index .Config.Labels "ablaki.world.socket"}}' "$1")" = test ]]; }
+owns_socket() { [[ "$(docker inspect -f '{{index .Config.Labels "ablaki.world.socket"}}' "$1")" = "$target" ]]; }
+created=0
 rollback() {
   if docker container inspect "$previous" >/dev/null 2>&1; then
     owns_socket "$previous" || return 1
@@ -43,6 +54,9 @@ rollback() {
     fi
     docker rename "$previous" "$name"
     docker start "$name" >/dev/null
+  elif (( created )) && docker container inspect "$name" >/dev/null 2>&1; then
+    owns_socket "$name" || return 1
+    docker rm -f "$name" >/dev/null
   fi
 }
 # Recover an interrupted rotation before starting another release.
@@ -51,13 +65,14 @@ trap 'rc=$?; if (( rc != 0 )); then rollback; fi' EXIT
 # The gateway keeps a long-lived Yii process, so restart it when the application SHA changes.
 if docker container inspect "$name" >/dev/null 2>&1; then
   owns_socket "$name"
-  if [[ "$(docker inspect -f '{{index .Config.Labels "ablaki.source"}}|{{.Image}}|{{.State.Running}}' "$name")" != "$1|$(docker image inspect -f '{{.Id}}' "$image")|true" ]]; then
+  if [[ "$(docker inspect -f '{{index .Config.Labels "ablaki.source"}}|{{.Image}}|{{.State.Running}}' "$name")" != "$sha|$(docker image inspect -f '{{.Id}}' "$image")|true" ]]; then
     docker rename "$name" "$previous"
     docker stop --time 10 "$previous"
   fi
 fi
 if ! docker container inspect "$name" >/dev/null 2>&1; then
-  docker run -d --name "$name" --label ablaki.world.socket=test --label "ablaki.source=$1" \
+  created=1
+  docker run -d --name "$name" --label "ablaki.world.socket=$target" --label "ablaki.source=$sha" \
     --restart unless-stopped --network "$network" --network-alias world-socket \
     --env-file .env --volumes-from "$php_id":ro \
     --mount "type=bind,src=$PWD/yii2/api/runtime,dst=/web/yii2/api/runtime" \
@@ -68,7 +83,7 @@ fi
 docker-compose exec -T nginx nginx -t
 docker-compose exec -T nginx nginx -s reload
 for attempt in {1..5}; do
-  if docker exec "$name" node check-chronicle.mjs http://nginx "$origin"; then
+  if docker exec "$name" node check-chronicle.mjs "$api" "$origin" "$socket_url"; then
     if docker container inspect "$previous" >/dev/null 2>&1; then
       owns_socket "$previous"
       docker rm "$previous" >/dev/null
@@ -77,5 +92,5 @@ for attempt in {1..5}; do
   fi
   sleep 2
 done
-echo 'The test nginx did not return a guest WebSocket chronicle.' >&2
+echo "The $target WebSocket did not return a guest chronicle via $socket_url." >&2
 exit 1

@@ -14,7 +14,7 @@ final class RealtimeWake
             if ($event->name !== Connection::EVENT_COMMIT_TRANSACTION) return;
             $port = (int)(getenv('WORLD_SOCKET_PORT') ?: 5275);
             if ($port < 1 || $port > 65535 || !function_exists('stream_socket_client')) return;
-            $host = getenv('WORLD_SOCKET_WAKE_HOST') ?: '127.0.0.1';
+            $host = getenv('WORLD_SOCKET_WAKE_HOST') ?: (is_file('/.dockerenv') ? 'world-socket' : '127.0.0.1');
             $socket = @stream_socket_client("udp://$host:$port", $errno, $error, 0.05);
             if ($socket) { @fwrite($socket, 'changed'); fclose($socket); }
         };
