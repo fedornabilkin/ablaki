@@ -37,6 +37,17 @@ final class NpcInfrastructure
         return (new Query())->from('user')->where(['id' => $policy['bot_user_id'], 'username' => 'bot'])->exists($this->db)
             && (new Query())->from('world_node_closure')->where(['ancestor_id' => $policy['site_node_id'], 'descendant_id' => $node['id']])->exists($this->db);
     }
+    /** Standalone bot warehouses and mini-stores, including player-buildable storage outside the starter camp. */
+    public static function saleStorages(): Query
+    {
+        return (new Query())->select('s.*')->from(['s' => 'craft_storage'])
+            ->innerJoin(['n' => 'world_node'], 'n.id=s.node_id AND n.owner_user_id=s.owner_user_id')
+            ->innerJoin(['p' => 'world_npc_policy'], 'p.world_id=n.root_id AND p.bot_user_id=n.owner_user_id')
+            ->innerJoin(['u' => 'user'], 'u.id=p.bot_user_id')
+            ->where(['s.kind' => 'stockpile', 's.status' => 'active', 'n.status' => 'active', 'p.enabled' => 1, 'u.username' => 'bot'])
+            ->andWhere(['or', ['n.node_type' => 'CHEST'], ['n.building_kind' => 'warehouse'],
+                ['like', 's.identity_key', 'stockpile:object:%', false]]);
+    }
     public function publicWorkshop(int $node): bool
     {
         $row = (new Query())->from('world_node')->where(['id' => $node, 'status' => 'active'])->one($this->db);
@@ -177,7 +188,7 @@ final class NpcInfrastructure
             $this->db->createCommand()->insert('craft_storage', ['identity_key' => 'npc-market:city:' . $cityId, 'kind' => 'stockpile',
                 'node_id' => $node, 'owner_user_id' => $bot, 'capacity' => $terms['capacity']])->execute();
             $storage = (int)$this->db->getLastInsertID();
-            $this->db->createCommand()->insert('world_npc_market', ['city_id' => $cityId, 'bot_user_id' => $bot, 'owner_user_id' => $bot, 'storage_id' => $storage])->execute();
+            $this->db->createCommand()->insert('world_npc_market', ['city_id' => $cityId, 'bot_user_id' => $bot, 'owner_user_id' => $bot, 'storage_id' => $storage, 'last_restock_at' => time()])->execute();
         }
         $this->db->createCommand()->update('world_registry', ['content_revision' => new Expression('[[content_revision]]+1')], ['id' => 1])->execute();
         WorldActivity::record($this->db, $operation, $bot, $node, 'world.market.opened', []);

@@ -22,7 +22,7 @@ require __DIR__ . '/world-balance.php';
 set_exception_handler(static function (Throwable $error): void { fwrite(STDERR, (string)$error . PHP_EOL); exit(1); });
 
 use common\modules\world\models\Command;
-use common\modules\world\models\domain\{EconomyRuntime, MarketPricing, MarketRestocking, NpcInfrastructure, NpcMarket, WorldAccessPolicy, WorldActivity, WorldPresence, WorldQuery};
+use common\modules\world\models\domain\{EconomyRuntime, GardenHarvest, MarketPricing, MarketRestocking, NpcInfrastructure, NpcMaintenance, NpcMarket, WorldAccessPolicy, WorldActivity, WorldPresence, WorldQuery};
 use common\modules\world\modules\craft\models\domain\{CanonicalInventory, CraftStorage, StorageAccessPolicy};
 use common\modules\world\modules\economy\value\Money;
 use yii\db\Query;
@@ -39,11 +39,12 @@ $db->createCommand()->update('persone', ['credit' => '5000.0000'], ['user_id' =>
 $fixture = static function (callable $handler) use ($npcUser): array { return Command::run($npcUser, bin2hex(random_bytes(16)), 'fixture.market', [], $handler, true); };
 $tx = $db->beginTransaction();
 try {
+    $openedAt = time();
     $fixture(static function ($op) use ($npc, $policy) {
         return $npc->ensureMarket($policy, $op);
     });
     $new = NpcMarket::at($city, true)->one($db);
-    economyCheck($new && (int)$new['node_id'] !== $city && (int)$new['last_restock_at'] === 0, 'a new market starts with its own building and empty stockpile');
+    economyCheck($new && (int)$new['node_id'] !== $city && (int)$new['last_restock_at'] >= $openedAt, 'a new market starts the first delivery interval when its building opens');
 } finally { $tx->rollBack(); }
 // Start with an established city counter containing a real stack and an unexpired delivery timer.
 $db->createCommand()->insert('craft_storage', ['identity_key' => 'npc-market:city:' . $city, 'node_id' => $city,
@@ -69,15 +70,70 @@ economyCheck($building !== $city && (int)$placed['storage_id'] === $oldStorage &
     && (int)$placed['last_restock_at'] === $lastDelivery && $oldStock === $stockRows->all($db), 'install relocates the existing stockpile without replacing the market, timer or stack');
 $events = static fn(string $type) => (new Query())->from('game_outbox')->where(['event_type' => $type]);
 economyCheck((int)$events('world.market.opened')->count('*', $db) === 1, 'repeated installation announces the market once');
-$db->createCommand()->update('world_npc_market', ['last_restock_at' => 0], ['id' => $oldMarket])->execute();
 $goodsBeforeDelivery = (int)(new Query())->from('craft_inventory')->where(['item_id' => $stone['id']])->sum('item_quantity', $db);
-$fixture(static function ($op) use ($db, $npcUser, $warehouse, $stone, $policy, $npc) {
-    $store = new CraftStorage($db); $store->operationId = $op; $inv = new CanonicalInventory($store);
-    $target = (new StorageAccessPolicy($db))->storage($npcUser, (int)$warehouse['id'], true);
-    $plan = $inv->planCraft([], $target, [], [], $stone, 20); $inv->applyCraft($npcUser, $plan, $target, [], $stone, 'fixture');
-    (new MarketRestocking($db))->replenish($policy, $npc->nodes($policy), $op); return [];
+$stock = static fn($storage) => (int)(new Query())->from('craft_inventory')->where(['storage_id' => $storage, 'item_id' => $stone['id']])->sum('item_quantity', $db);
+$mini = (int)$waterStorage['node_id'];
+$miniSettings = json_decode((new Query())->select('settings_json')->from('world_node')->where(['id' => $mini])->scalar($db), true);
+$originalSettings = $miniSettings;
+unset($miniSettings['npc_role'], $miniSettings['allow_sales']);
+$db->createCommand()->update('world_node', ['settings_json' => json_encode($miniSettings)], ['id' => $mini])->execute();
+$beforeMarket = $stock($oldStorage);
+$seedStone = static function (array $drops) use ($fixture, $db, $npcUser, $stone) {
+    return $fixture(static function ($op) use ($db, $npcUser, $stone, $drops) {
+        $store = new CraftStorage($db); $store->operationId = $op;
+        $inventory = new CanonicalInventory($store);
+        foreach ($drops as $storageId => $quantity) {
+            $target = (new StorageAccessPolicy($db))->storage($npcUser, $storageId, true);
+            $plan = $inventory->planCraft([], $target, [], [], $stone, $quantity);
+            $inventory->applyCraft($npcUser, $plan, $target, [], $stone, 'fixture');
+        }
+        return [];
+    });
+};
+$seedStone([$waterStorage['id'] => 2, $warehouse['id'] => 20]);
+$shop = new GardenHarvest($db, $flags);
+$shopState = $shop->state($freshUser, $mini);
+$localStone = array_values(array_filter($shopState['items'], static fn($r) => $r['name'] === $stone['name']))[0];
+$marketStone = array_values(array_filter($service->listing($city, $freshUser)['buy']['items'], static fn($r) => $r['item_id'] === (int)$stone['id']))[0];
+economyCheck($shopState['npc_supply'] && $shopState['allow_sales'] && Money::parse($localStone['price'])->compare(Money::parse($marketStone['prices']['buy_cr'])) < 0,
+    'an untagged bot mini-store offers a new stack immediately at the cheaper local price');
+$buy = ['inventory_id' => $localStone['inventory_id'], 'quantity' => 1];
+$quote = $shop->preview($freshUser, $mini, 'buy', $buy);
+$shop->execute($freshUser, $mini, 'buy', $buy, bin2hex(random_bytes(16)), $quote['quote_id'], (array)$quote['expected_revisions']);
+$db->createCommand()->update('world_npc_policy', ['last_refill_at' => 0], ['id' => $policy['id']])->execute();
+$fixture(static function () use ($db, $policy, $npcUser) {
+    (new NpcMaintenance($db))->perform(['world_id' => $policy['world_id']], ['owner_user_id' => $npcUser]);
+    return [];
 });
-economyCheck((int)(new Query())->from('craft_inventory')->where(['item_id' => $stone['id']])->sum('item_quantity', $db) === $goodsBeforeDelivery + 20, 'delivery only transfers the twenty fixture units and pre-existing stock');
+$mainStock = $stock($warehouse['id']);
+economyCheck($stock($waterStorage['id']) === 1 && $mainStock >= 20 && $stock($oldStorage) === $beforeMarket,
+    'a maintenance tick before departure keeps the unsold singleton on its mini-store shelf');
+$db->createCommand()->update('world_npc_market', ['last_restock_at' => time() - $candidate['market']['refill_seconds']], ['id' => $oldMarket])->execute();
+$restock = static fn() => $fixture(static function ($op) use ($db, $policy) {
+    (new MarketRestocking($db))->replenish($policy, $op);
+    return [];
+});
+$restock();
+economyCheck($stock($waterStorage['id']) === 0 && $stock($warehouse['id']) === 0 && $stock($oldStorage) === $beforeMarket + $mainStock + 1,
+    'the due trip takes only unsold stone from both the warehouse and the mini-store, including the last unit');
+economyReject(static fn() => $shop->preview($freshUser, $mini, 'buy', $buy), 'HARVEST_UNAVAILABLE');
+$restock();
+economyCheck((int)$events('world.market.restocked')->count('*', $db) === 1, 'replaying the delivery in the same interval publishes a single shipment');
+$db->createCommand()->update('world_node', ['settings_json' => json_encode($originalSettings)], ['id' => $mini])->execute();
+economyCheck((int)(new Query())->from('craft_inventory')->where(['item_id' => $stone['id']])->sum('item_quantity', $db) === $goodsBeforeDelivery + 22,
+    'buying locally and shipping the unsold stock conserves all fixture units');
+$tx = $db->beginTransaction();
+try {
+    $maximum = $candidate['market']['stock_per_item'];
+    $seedStone([$oldStorage => $maximum - $stock($oldStorage) - 1, $waterStorage['id'] => 3, $warehouse['id'] => 2]);
+    $db->createCommand()->update('world_npc_market', ['last_restock_at' => 0], ['id' => $oldMarket])->execute();
+    $restock();
+    economyCheck($stock($oldStorage) === $maximum && $stock($waterStorage['id']) + $stock($warehouse['id']) === 4,
+        'a nearly stocked market accepts one unit across both sources and leaves the other four on sale locally');
+    $db->createCommand()->update('world_npc_market', ['last_restock_at' => 0], ['id' => $oldMarket])->execute();
+    $restock();
+    economyCheck((int)$events('world.market.restocked')->count('*', $db) === 2, 'a due trip with a fully stocked market creates no empty shipment event');
+} finally { $tx->rollBack(); }
 $newBuyer = static function (int $id) use ($db, $app, $testRole): void {
     $db->createCommand()->insert('user', ['id' => $id, 'username' => 'Market' . $id])->execute();
     $db->createCommand()->insert('persone', ['id' => $id, 'user_id' => $id, 'credit' => '250.0000', 'balance' => '0.0000'])->execute();
@@ -100,7 +156,7 @@ $beforeStock = (int)(new Query())->from('craft_inventory')->where(['item_id' => 
 $market = (new Query())->from('world_npc_market')->where(['city_id' => $city])->one($db);
 $snapshot = (new Query())->from('craft_inventory')->orderBy('id')->all($db); $beforeFunds = $npcTotal();
 $service->listing($city, 35001);
-$fixture(static function ($op) use ($db, $npc, $policy) { (new MarketRestocking($db))->replenish($policy, $npc->nodes($policy), $op); return []; });
+$fixture(static function ($op) use ($db, $policy) { (new MarketRestocking($db))->replenish($policy, $op); return []; });
 economyCheck($snapshot === (new Query())->from('craft_inventory')->orderBy('id')->all($db) && $beforeFunds === $npcTotal(), 'reads and repeated delivery in the same interval do not mint goods or money');
 $input = ['city_id' => $city, 'direction' => 'buy', 'quantity' => 1, 'inventory_id' => $offer['inventory_id'], 'profile_version' => $state['market']['profile_version'], 'unit_price_cr' => $offer['prices']['buy_cr']];
 $trade = static function (int $user, array $input, ?string $key = null) use ($service): array { return Command::run($user, $key ?? bin2hex(random_bytes(16)), 'world.market.trade', $input, static fn($op) => $service->trade($user, $input, $op)); };

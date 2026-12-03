@@ -50,9 +50,11 @@ final class NpcMaintenance
         }
         $infrastructure->addCampFacilities($policy, $operation);
         $nodes = $infrastructure->nodes($policy);
-        (new NpcStockLogistics($this->db))->consolidate($policy, $nodes, $operation);
+        if (!$this->db->getTableSchema('world_npc_market') || empty(EconomyRuntime::current($this->db)['raw_profile']['market'])) {
+            (new NpcStockLogistics($this->db))->consolidate($policy, $nodes, $operation);
+        }
         $this->refresh($policy, $operation, true);
-        (new MarketRestocking($this->db))->replenish($policy, $nodes, $operation);
+        (new MarketRestocking($this->db))->replenish($policy, $operation);
         // Reads remain side-effect free: reopen full sources before the next visitor arrives.
         foreach ($nodes as $source) {
             if (NpcInfrastructure::role($source) !== 'source' || !NodeAvailability::activePath($this->db, (int)$source['id'])) continue;
@@ -70,8 +72,9 @@ final class NpcMaintenance
         // Collect and settle children first so their receipts reach the parent in this pass.
         usort($circulation, static fn($a, $b) => [$b['hierarchy_level'], $b['id']] <=> [$a['hierarchy_level'], $a['id']]);
         $unified = \common\modules\world\modules\economy\models\domain\BudgetRules::installed($this->db);
+        $storageIds = NpcInfrastructure::saleStorages()->select('s.id')->andWhere(['p.world_id' => $policy['world_id']])->column($this->db);
+        $this->priceLots($storageIds, $operation);
         foreach ($circulation as $node) {
-            $this->priceStorage((int)$node['id'], $operation);
             if ($unified || \common\modules\world\domain\NodeStructure::isLeaf($node)) continue;
             $accounts = (new EconomyHierarchy($this->db))->accounts((int)$node['id']);
             if (!isset($accounts['treasury'])) continue;
@@ -219,15 +222,28 @@ final class NpcMaintenance
     public function priceStorage(int $node, string $operation): void
     {
         if (!$this->db->getTransaction()) throw new \LogicException('NPC sale prices require a locked world transaction.');
-        $place = (new Query())->from('world_node')->where(['id' => $node])->one($this->db);
-        if (!$place || !(new NpcInfrastructure($this->db))->managed($place, ['store', 'warehouse'])) return;
+        if (!$this->db->getTableSchema('world_npc_policy')) return;
+        $storages = NpcInfrastructure::saleStorages()->select('s.id')->andWhere(['n.id' => $node])->column($this->db);
+        $this->priceLots($storages, $operation);
+    }
+    public static function salePrice(array $profile, string $code): ?string
+    {
+        $item = $profile['profile']['items'][$code] ?? [];
+        $price = $item['reference_price_cr'] ?? $item['sale_price_cr'] ?? null;
+        return $price !== null && !Money::parse($price)->isZero() ? $price : null;
+    }
+    private function priceLots(array $storages, string $operation): void
+    {
+        if (!$storages) return;
         $profile = EconomyRuntime::current($this->db); if (!$profile) return;
-        $rows = (new Query())->select(['i.id', 'd.code'])->from(['i' => 'craft_inventory'])->innerJoin(['s' => 'craft_storage'], 's.id=i.storage_id')->innerJoin(['d' => 'craft_item'], 'd.id=i.item_id')
-            ->where(['s.node_id' => $node, 's.kind' => 'stockpile', 's.owner_user_id' => $place['owner_user_id'], 'd.active' => 1, 'd.kind' => 'material', 'd.storage_kind' => 'none'])
+        $rows = (new Query())->select(['i.id', 'd.code'])->from(['i' => 'craft_inventory'])
+            ->innerJoin(['s' => 'craft_storage'], 's.id=i.storage_id AND s.owner_user_id=i.user_id')
+            ->innerJoin(['d' => 'craft_item'], 'd.id=i.item_id')
+            ->where(['s.id' => $storages, 'd.active' => 1, 'd.kind' => 'material', 'd.storage_kind' => 'none'])
             ->andWhere(['>', 'i.item_quantity', 0])->all($this->db);
         foreach ($rows as $row) {
-            $price = $profile['profile']['items'][$row['code']]['reference_price_cr'] ?? $profile['profile']['items'][$row['code']]['sale_price_cr'] ?? null;
-            if ($price === null || Money::parse($price)->isZero()) continue;
+            $price = self::salePrice($profile, $row['code']);
+            if ($price === null) continue;
             $old = (new Query())->from('world_harvest_lot')->where(['inventory_id' => $row['id']])->one($this->db);
             if (!$old) $this->db->createCommand()->insert('world_harvest_lot', ['inventory_id' => $row['id'], 'harvested_at' => time(), 'spoiled_at' => time(), 'price' => $price, 'operation_id' => $operation])->execute();
             elseif (Money::parse((string)($old['price'] ?? '0'))->compare(Money::parse($price)) !== 0 || $old['spoiled_at'] === null)

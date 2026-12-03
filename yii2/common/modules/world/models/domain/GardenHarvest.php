@@ -56,7 +56,11 @@ class GardenHarvest
         $storage = $this->one('craft_storage', ['node_id' => $garden, 'kind' => $legacy ? 'harvest' : 'stockpile', 'owner_user_id' => $node['owner_user_id'], 'status' => 'active']);
         if (!$storage) throw new GameError('HARVEST_STORAGE_UNAVAILABLE', 'Мини-склад ещё не построен.', 503);
         if ($legacy) $node['settings_json'] = '{"allow_sales":true}';
-        return compact('node', 'storage');
+        $npc = !$legacy && $this->db->getTableSchema('world_npc_policy')
+            && NpcInfrastructure::saleStorages()->andWhere(['s.id' => $storage['id']])->exists($this->db);
+        $settings = json_decode($node['settings_json'] ?? '{}', true);
+        $allowSales = ($settings['allow_sales'] ?? $npc) === true;
+        return compact('node', 'storage', 'npc', 'allowSales');
     }
     public static function spoiled(array $lot, int $quantity, int $now): int
     {
@@ -66,19 +70,22 @@ class GardenHarvest
     {
         return (new FinanceReadSnapshot($this->db))->run(function () use ($user, $garden) {
             $c = $this->context($garden, $user); $owner = (int)$c['node']['owner_user_id'] === $user; $now = time(); $items = [];
-            $npc = (new NpcInfrastructure($this->db))->managed($c['node'], ['store', 'warehouse']);
-            $rows = (new Query())->select(['i.*', 'l.harvested_at', 'l.spoiled_at', 'l.price', 'name' => 'd.name', 'icon' => 'd.icon'])->from(['i' => 'craft_inventory'])
+            $npc = $c['npc'];
+            $profile = $npc ? EconomyRuntime::current($this->db) : null;
+            $rows = (new Query())->select(['i.*', 'l.harvested_at', 'l.spoiled_at', 'l.price', 'name' => 'd.name', 'icon' => 'd.icon', 'd.code', 'd.kind', 'd.storage_kind', 'd.active'])->from(['i' => 'craft_inventory'])
                 ->leftJoin(['l' => 'world_harvest_lot'], '[[l.inventory_id]]=[[i.id]]')->innerJoin(['d' => 'craft_item'], '[[d.id]]=[[i.item_id]]')
                 ->where(['i.storage_id' => $c['storage']['id']])->andWhere(['>', 'i.item_quantity', 0])->orderBy(['i.slot' => SORT_ASC])->all($this->db);
             foreach ($rows as $row) {
+                if ($profile && $row['active'] && $row['kind'] === 'material' && $row['storage_kind'] === 'none') {
+                    $row['price'] = NpcMaintenance::salePrice($profile, $row['code']) ?? $row['price'];
+                }
                 if ($row['harvested_at'] === null) { $row['harvested_at'] = 2147483647 - self::FRESH_SECONDS; $row['spoiled_at'] = $now; }
                 $lost = self::spoiled($row, (int)$row['item_quantity'], $now);
                 $items[] = ['inventory_id' => (int)$row['id'], 'position' => (int)$row['slot'], 'name' => $row['name'], 'icon' => $row['icon'], 'quantity' => (int)$row['item_quantity'] - $lost,
                     'harvested_at' => (int)$row['harvested_at'], 'fresh_until' => $npc ? 2147483647 : (int)$row['harvested_at'] + self::FRESH_SECONDS, 'spoiled' => !$npc && ($row['spoiled_at'] !== null || $now >= (int)$row['harvested_at'] + self::FRESH_SECONDS),
                     'price' => $row['price'] === null ? null : Money::parse((string)$row['price'])->decimal()];
             }
-            $settings = json_decode($c['node']['settings_json'] ?? '{}', true);
-            return ['node_id' => $garden, 'name' => $c['node']['name'], 'capacity' => (int)$c['storage']['capacity'], 'slot_limit' => MiniStorage::slotLimit($this->db, $c['storage']), 'npc_supply' => $npc, 'allow_sales' => ($settings['allow_sales'] ?? false) === true, 'owned_by_me' => $owner, 'items' => $items, 'destinations' => $owner ? $this->destinations($user, $garden) : [], 'writable' => $this->flags->capabilities()['world_write'], 'server_time' => $now];
+            return ['node_id' => $garden, 'name' => $c['node']['name'], 'capacity' => (int)$c['storage']['capacity'], 'slot_limit' => MiniStorage::slotLimit($this->db, $c['storage']), 'npc_supply' => $npc, 'allow_sales' => $c['allowSales'], 'owned_by_me' => $owner, 'items' => $items, 'destinations' => $owner ? $this->destinations($user, $garden) : [], 'writable' => $this->flags->capabilities()['world_write'], 'server_time' => $now];
         });
     }
     private function destinations(int $user, int $garden): array
@@ -127,9 +134,11 @@ class GardenHarvest
         if (!$row || (int)$row['item_quantity'] < 1) throw new GameError('HARVEST_UNAVAILABLE', 'Продукцию уже забрали.', 409);
         $definition = $this->one('craft_item', ['id' => $row['item_id'], 'active' => 1]);
         if (!$definition || !in_array($definition['kind'], ['material', 'product'], true) || ($definition['storage_kind'] ?? 'none') !== 'none') throw new GameError('PRODUCT_NOT_FOR_SALE', 'Здесь продаются обычные материалы и продукция.', 422);
-        $settings = json_decode($c['node']['settings_json'] ?? '{}', true);
-        if ($action !== 'withdraw' && ($settings['allow_sales'] ?? false) !== true) throw new GameError('SALES_DISABLED', 'Продажа запрещена настройками объекта.', 403);
+        if ($action !== 'withdraw' && !$c['allowSales']) throw new GameError('SALES_DISABLED', 'Продажа запрещена настройками объекта.', 403);
         $lot = $lot ?: ['inventory_id' => $row['id'], 'harvested_at' => 2147483647 - self::FRESH_SECONDS, 'spoiled_at' => time(), 'price' => null];
+        if ($c['npc'] && $definition['kind'] === 'material') {
+            $lot['price'] = NpcMaintenance::salePrice(EconomyRuntime::current($this->db) ?? [], $definition['code']) ?? $lot['price'];
+        }
         $loss = self::spoiled($lot, (int)$row['item_quantity'], time()); $available = (int)$row['item_quantity'] - $loss;
         $terms = ['node_id' => $garden, 'inventory_id' => $input['inventory_id'], 'available' => $available, 'loss' => $loss, 'price' => $action === 'price' ? $input['price'] : ($lot['price'] === null ? null : Money::parse((string)$lot['price'])->decimal())];
         $revisions = ['node:' . $garden => (int)$c['node']['revision'], 'storage:' . $c['storage']['id'] => (int)$c['storage']['revision'], 'inventory:' . $row['id'] => (int)$row['revision']];
@@ -214,14 +223,14 @@ class GardenHarvest
             if ($action === 'buy') {
                 $profile = EconomyRuntime::current($this->db);
                 if ($profile && $payload['quantity'] > $profile['profile']['limits']['sales_daily']['same_item_per_operation']) throw new GameError('SALE_QUANTITY_LIMIT', 'Превышен предел одинаковых предметов в одной продаже.', 422);
-                $seller = $this->one('world_node', ['id' => $garden]);
-                $npc = (new NpcInfrastructure($this->db))->managed($seller, ['store', 'warehouse']);
+                $seller = $p['node'];
+                $npc = $p['npc'];
                 if (!$npc) EconomyQuota::consume($this->db, $p['owner'], 'sales_daily', 1, $operation, $terms['total']);
                 $funding = new NpcFunding($this->db);
                 if ($npc && $funding->ready()) {
                     $policy = (new NpcInfrastructure($this->db))->policy((int)$seller['root_id']);
                     (new MarketSettlement($this->db))->pay($user,(int)$policy['bot_user_id'],Money::parse($terms['total']),$operation,'source-'.$garden,'Покупка сырья NPC','world_npc_sale');
-                    $funding->record($policy,$user,$garden,Money::parse($terms['total']),$operation,NpcInfrastructure::role($seller) === 'warehouse' ? 'warehouse' : 'source');
+                    $funding->record($policy,$user,$garden,Money::parse($terms['total']),$operation,$seller['node_type'] === 'CHEST' ? 'source' : 'warehouse');
                 } else {
                     (new TreasuryLedger($this->db))->receivePersonalPayment($user, $garden, Money::parse($terms['total']), $operation, ($npc ? 'Покупка сырья: ' : 'Покупка урожая: ') . $terms['name']);
                 }
