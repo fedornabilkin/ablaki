@@ -106,7 +106,7 @@ final class AbsenceSummary
             $local->andWhere(['or',['a.display_mode'=>['ranked','force']],['and','a.node_id=s.node_id',
                 ['or',['a.display_mode'=>'local'],['a.display_mode'=>'mute','n.owner_user_id'=>$user,'a.user_id'=>$user]]]]);
             // The private supply receipt and its automation diary describe the same collection.
-            $local->andWhere(['<>','a.event_type','world.supply.gathered']);
+            $local->andWhere(['not', ['a.event_type'=>'world.supply.gathered', 'a.display_mode'=>'mute']]);
         }
         if ($this->db->driverName === 'mysql') {
             foreach ([[$logs, 'l.kind', 'l.facts_json'], [$activity, 'a.event_type', 'a.payload_json'], [$local, 'a.event_type', 'a.payload_json']] as [$query, $kind, $facts]) {

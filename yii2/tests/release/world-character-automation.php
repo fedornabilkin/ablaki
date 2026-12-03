@@ -87,6 +87,11 @@ try {
         $db->createCommand()->update('user',['auth_key'=>'before-logout','latest_activity'=>UserActivity::date($start)],['id'=>$freshUser])->execute();
         $app->user->setIdentity(\common\models\user\User::findOne($freshUser));
         economyCheck(Yii::createObject(\api\models\LoginForm::class)->logout() && $app->user->isGuest, 'production logout ends the player session');
+        $db->createCommand()->update('world_player_health',['hp'=>35],$key)->execute();
+        $db->createCommand()->update('persone',['credit'=>'0.0000'],['user_id'=>$freshUser])->execute();
+        $foods = array_column(WorldFood::state($db,$freshUser)['foods'],'code');
+        $foodIds = (new Query())->select('id')->from('craft_item')->where(['code'=>$foods]);
+        $db->createCommand()->update('craft_inventory',['item_quantity'=>0,'item_id'=>null,'slot'=>null],['storage_id'=>$backpack['id'],'item_id'=>$foodIds])->execute();
         Clock::$at += $rules['absence_seconds'] + 1;
         $engine->discover();
         $queue = new \common\modules\world\support\JobQueue($db);
@@ -96,8 +101,9 @@ try {
         } while ((int)$job['owner_user_id'] !== $freshUser);
         $presence = new \common\modules\world\models\domain\WorldPresence($db);
         $journey = $presence->current($freshUser)['journey'];
-        economyCheck($engine->view($freshUser)['phase']==='no_elixir' && $journey && $journey['target_node_id']===(int)$shelter->id,
-            'without an elixir an offline player starts walking to their assigned bed');
+        $offlinePhase = $engine->view($freshUser)['phase'];
+        economyCheck($offlinePhase==='waiting_food' && $journey && $journey['target_node_id']===(int)$shelter->id,
+            'a hungry offline player without food, money or elixirs seeks their assigned shelter: '.$offlinePhase);
         Clock::$at = $journey['arrives_at']+31;
         $tick();
         $alerts = (new Query())->from('game_outbox')->where(['user_id'=>$freshUser,'event_type'=>'world.automation.stuck']);
@@ -136,7 +142,6 @@ try {
         $db->createCommand()->update('world_crop_revision',['grow_seconds'=>600,'water_window_seconds'=>180,'water_interval_seconds'=>300,'config_json'=>'{}'],
             ['status'=>'published'])->execute();
         $db->createCommand()->update('world_player_health',['hp'=>35],$key)->execute();
-        AutomationElixir::move($db,$freshUser,1,$op);
         $noKitchen = $db->beginTransaction();
         $beforeTest = Clock::$at;
         try {
@@ -146,7 +151,7 @@ try {
             $blocked = $tick();
             Clock::$at += 30;
             $tick();
-            economyCheck($blocked['phase']==='waiting_food' && (int)$alerts->count('*',$db)===2,
+            economyCheck($blocked['phase']==='waiting_food' && (int)$alerts->count('*',$db)===1,
                 'a missing cookfire and empty wallet report the food deadlock once');
             $db->createCommand()->update('persone',['credit'=>'20.0000'],['user_id'=>$freshUser])->execute();
             $canteen = (int)NpcCanteen::place($db)['id'];
@@ -176,7 +181,8 @@ try {
             if ($travel) Clock::$at = max(Clock::$at,$travel['arrives_at']-30);
         }
         $steps = array_values(array_unique(array_intersect($actions,['dig','sow','water','harvest','fetch_harvest','cook','eating'])));
-        economyCheck($steps===['dig','sow','water','harvest','fetch_harvest','cook','eating'], 'unattended food chain: '.implode(', ',array_unique($actions)));
+        economyCheck($steps===['dig','sow','water','harvest','fetch_harvest','cook','eating'] && $engine->view($freshUser)['until_at']===0,
+            'unattended food chain without a dose: '.implode(', ',array_unique($actions)));
         economyCheck(WorldFood::state($db,$freshUser)['hp']>35 && UserActivity::timestamp((new Query())->select('latest_activity')->from('user')->where(['id'=>$freshUser])->scalar($db))===$start,
             'a real portion restores health without refreshing the logged-out player session');
     } finally { $app->user->setIdentity($previousIdentity); $survival->rollBack(); Clock::$at=$start; }
@@ -185,7 +191,7 @@ try {
         $inn = new \common\modules\world\models\domain\PublicInn($db);
         $bed = Node::requireOne(['code'=>'npc-bot-garden-bed']);
         $innNode = (int)Node::requireOne(['code'=>'npc-bot-inn'])->id;
-        $db->createCommand()->insert('world_night_policy',['world_id'=>$world,'version'=>1,'activated_at'=>$start-10,
+        $db->createCommand()->insert('world_night_policy',['world_id'=>$world,'version'=>1,'activated_at'=>$start-86410,
             'day_seconds'=>86400,'night_seconds'=>21600,'night_offset'=>0,'max_severity'=>3,'recovery_nights'=>2,
             'mild_efficiency_bps'=>8000,'severe_efficiency_bps'=>5000,'operation_id'=>$op])->execute();
         $db->createCommand()->update('persone',['credit'=>'20.0000'],['user_id'=>$freshUser])->execute();
@@ -206,6 +212,28 @@ try {
             && $inn->coverage($actor,$offer['policy_id'],$offer['sequence'])['bed']===50,'the last bed protects the night and is charged exactly once');
         $outsider = $inn->offer((int)$bed->owner_user_id,$world);
         economyCheck(!$outsider['available'] && !$outsider['booked'],'the 51st guest cannot take an occupied bed');
+
+        $recovery = $db->beginTransaction();
+        $checkInTime = Clock::$at;
+        try {
+            $nights = new \common\modules\world\models\domain\WorldNights($db, new WorldFlags($db, $app->getModule('world')));
+            $night = \common\modules\world\models\domain\NightCalendar::bounds($nights->policy($world), $offer['sequence']);
+            $membership = (int)(new Query())->select('id')->from('world_membership')->where($key)->scalar($db);
+            $health = ['policy_id'=>$offer['policy_id'], 'membership_id'=>$membership, 'eligible_from'=>$night['started_at'],
+                'grace_until'=>$night['started_at'], 'next_sequence'=>$offer['sequence'], 'severity'=>1, 'recovery_progress'=>1];
+            $db->createCommand()->upsert('actor_night_health', ['actor_id'=>$actor] + $health, $health)->execute();
+            Clock::$at = $night['ended_at'] + 10;
+            $payload = ['policy_id'=>$offer['policy_id'], 'membership_id'=>$membership, 'cursor'=>$offer['sequence']];
+            $nights->resolve($payload, ['owner_user_id'=>$freshUser]);
+            $nights->resolve($payload, ['owner_user_id'=>$freshUser]);
+            $journal = new \common\modules\world\models\domain\WorldActivity($db);
+            $events = (new Query())->from('game_outbox')->where(['user_id'=>$freshUser, 'event_type'=>'world.character.activity',
+                'created_at'=>$night['ended_at']])->all($db);
+            foreach ($events as $event) $journal->consume(json_decode($event['payload_json'],true,512,JSON_THROW_ON_ERROR), $event);
+            $news = array_values(array_filter($journal->history(0,'chronicle',null)['items'], static fn($e)=>($e['action'] ?? '')==='recovered'));
+            economyCheck(count($news)===1 && $news[0]['actor']['id']===$freshUser && $news[0]['node_id']===$innNode
+                && $news[0]['server_time']===$night['ended_at'], 'a protected night reports recovery once at the inn and at the actual end of the night');
+        } finally { $recovery->rollBack(); Clock::$at = $checkInTime; }
 
         $garden = new \common\modules\world\models\domain\WorldCultivation($db,new WorldFlags($db,$app->getModule('world')),new \common\modules\world\models\domain\WorldAccessPolicy($freshUser));
         $db->createCommand()->update('world_bed',['dug_at'=>$start],['node_id'=>$bed->id])->execute();
@@ -384,13 +412,14 @@ try {
     economyCheck($renewed['doses']===0 && $renewed['until_at']===$start+28800 && in_array($renewed['phase'],array_merge($nutritionPhases,['lunch']),true),'next dose starts at expiry during lunch: '.$renewed['phase']);
     Clock::$at = $start+28800;
     $empty=$tick();
-    economyCheck($empty['phase']==='no_elixir' && $empty['until_at']===0,'last dose ends automation and selects lodging');
+    economyCheck($empty['phase']!=='no_elixir' && $empty['until_at']===0 && !$empty['doses'],'normal activity continues after the last dose expires');
     AutomationElixir::move($db,$freshUser,1,$op);
     Clock::$at += 30; UserActivity::touch($db,$freshUser,Clock::$at);
     $manual=$tick();
     economyCheck($manual['phase']==='manual' && $manual['doses']===1,'activity in any session prevents automated spending and work');
     Clock::$at = $start + 86400;
     $manualPickup();
+    AutomationElixir::move($db,$freshUser,-1,$op);
     $db->createCommand()->update('world_night_policy',['activated_at'=>Clock::$at+86400],['world_id'=>$world])->execute();
     $db->createCommand()->update('world_player_health',['hp'=>100],$key)->execute();
     $water=Node::requireOne(['code'=>'npc-bot-water']);
@@ -399,13 +428,40 @@ try {
     economyCheck($departure['phase']==='travel','accepted employment in another city requires travel');
     Clock::$at = $travel->current($freshUser)['journey']['arrives_at'];
     $resumed=$tick();
+    economyCheck(!$resumed['until_at'] && !$resumed['doses'], 'unboosted character starts extracting on arrival');
     economyCheck($resumed['phase']==='source' && $resumed['job_node']===(int)$water->id,'accepted hired extraction resumes ahead of another vacancy ('.$resumed['phase'].', job '.($resumed['job_node'] ?? 0).')');
     economyCheck(\common\modules\world\models\domain\AutomationWork::freePlaces($water,9010)===$rules['source_places']-1,'accepted batch and retained job occupy exactly one place');
     $balance=static fn()=>(string)(new Query())->select('credit')->from('persone')->where(['user_id'=>$freshUser])->scalar($db);
     $prior=\common\modules\world\modules\economy\value\Money::parse($balance());
     $terms=json_decode($work['definition_json'],true);
     $duration=max(1,(int)$terms['work_seconds']);
-    for ($n=0; $n<=intdiv($duration,10); $n++) {
+    $stories = (new Query())->from('game_outbox')->where(['event_type'=>'world.character.activity','user_id'=>$freshUser]);
+    $story = (clone $stories)->orderBy(['created_at'=>SORT_DESC])->one($db);
+    $payload = json_decode($story['payload_json'],true,512,JSON_THROW_ON_ERROR);
+    economyCheck($payload['action']==='source' && $payload['activity']['node_id']===(int)$water->id,'starting real work records its location in the outbox');
+    $journal = new \common\modules\world\models\domain\WorldActivity($db);
+    $journal->consume($payload,$story);
+    $journal->consume($payload,$story);
+    $public = $journal->history(0,'chronicle',null,null)['items'];
+    $published = array_values(array_filter($public,static fn($entry)=>$entry['id']===$story['id'].':object'));
+    economyCheck(count($published)===1 && $published[0]['actor']['id']===$freshUser && $published[0]['action']==='source',
+        'guests see one named work start even if delivery is retried');
+    $storyCount = (int)$stories->count('*',$db);
+    $tick();
+    economyCheck((int)$stories->count('*',$db)===$storyCount,'repeating the worker tick creates no additional story');
+    $startOfWork = Clock::$at;
+    $progress = static fn()=>(int)(new Query())->select('worked_seconds')->from('world_source_work')->where(['id'=>$work['id']])->scalar($db);
+    foreach ([0 => 5, 12 => 7, 120 => 10] as $doseLeft => $expectedSeconds) {
+        $trial = $db->beginTransaction();
+        try {
+            $db->createCommand()->update('world_automation',['until_at'=>$doseLeft ? $startOfWork + $doseLeft : 0],$key)->execute();
+            $priorSeconds = $progress();
+            Clock::$at = $startOfWork + 30;
+            $tick(); $tick();
+            economyCheck($progress() - $priorSeconds === $expectedSeconds, "same 30 seconds of extraction credit exactly $expectedSeconds seconds with $doseLeft seconds of elixir left");
+        } finally { $trial->rollBack(); Clock::$at = $startOfWork; }
+    }
+    for ($n=0; $n<=intdiv($duration,5)+1; $n++) {
         Clock::$at+=30; $tick();
         if ((new Query())->from('world_source_work')->where(['id'=>$work['id'],'status'=>'completed'])->exists($db)) break;
     }
