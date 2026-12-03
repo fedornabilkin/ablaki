@@ -211,18 +211,59 @@ try {
         $db->createCommand()->update('world_bed',['dug_at'=>$start],['node_id'=>$bed->id])->execute();
         $crop = (int)(new Query())->select('id')->from('world_crop_revision')->where(['status'=>'published'])->max('id',$db);
         $store->move($freshUser,(new Query())->from('craft_item')->where(['code'=>'world-carrot-seed'])->one($db),2);
+        $gardenBudget = (new \common\modules\world\modules\economy\models\domain\EconomyHierarchy($db))->accounts((int)$bed->parent_id)['budget'];
+        $db->createCommand()->update('economy_account', ['amount'=>'100.0000','reserved'=>'0.0000'], ['id'=>$gardenBudget['id']])->execute();
         $garden->tend($freshUser,'sow',['bed_id'=>(int)$bed->id,'crop_revision_id'=>$crop,'top_up'=>true],CharacterAutomation::operation($db,$freshUser));
         $guest = $garden->inspect($freshUser,(int)$bed->id);
-        economyCheck($guest['shared'] && !$guest['owner'] && $guest['cycle'] && $guest['writable'],'a visitor can grow a personal crop on the bot garden');
+        economyCheck($guest['shared'] && !$guest['owner'] && $guest['cycle'] && $guest['writable'],'a visitor can tend a crop on the bot garden');
         $actorBot = (int)$bed->owner_user_id;
         if (!(new Query())->from('world_membership')->where(['user_id'=>$actorBot,'world_id'=>$world])->exists($db))
             $db->createCommand()->insert('world_membership',['user_id'=>$actorBot,'world_id'=>$world,'starter_site_id'=>Node::requireOne(['code'=>'npc-bot-north-site'])->id,'joined_at'=>$start,'grace_until'=>$start])->execute();
         economyCheck($garden->inspect($actorBot,(int)$bed->id)['occupied_by_other'],'the bot respects the visiting gardener’s crop');
         economyReject(fn()=>$garden->tend($actorBot,'cancel',['bed_id'=>(int)$bed->id],$op),'BED_OCCUPIED');
+        $harvestCase = $db->beginTransaction();
+        try {
+            Clock::$at = $guest['cycle']['ready_at'];
+            $mini = Node::requireOne(['code'=>'npc-bot-mini-'.$bed->parent_id]);
+            $db->createCommand()->update('world_node', ['condition'=>0], ['id'=>$mini->id])->execute();
+            $args = ['bed_id'=>(int)$bed->id];
+            economyReject(fn()=>$garden->preview($freshUser,'harvest',$args), 'EMPLOYER_STORAGE_REQUIRED');
+            $db->createCommand()->update('world_node', ['condition'=>$mini->max_condition], ['id'=>$mini->id])->execute();
+            $quote = $garden->preview($freshUser,'harvest',$args);
+            $terms = $quote['terms'];
+            $storeId = (int)$terms['output']['storage_id'];
+            $qty = (int)$terms['output']['quantity'];
+            $itemId = (int)$terms['output']['item_id'];
+            $amount = static fn($storage) => (int)(new Query())->from('craft_inventory')->where(['storage_id'=>$storage,'item_id'=>$itemId])->sum('item_quantity',$db);
+            $pack = (new CanonicalInventory(new CraftStorage($db)))->backpack($freshUser);
+            $beforeBag = $amount($pack['id']); $beforeStore = $amount($storeId);
+            $wallet = static fn() => \common\modules\world\modules\economy\value\Money::parse((string)(new Query())->select('credit')->from('persone')->where(['user_id'=>$freshUser])->scalar($db));
+            $beforeWallet = $wallet();
+            $harvestKey = bin2hex(random_bytes(16));
+            $collect = static fn() => $garden->execute($freshUser,'harvest',$args,$harvestKey,$quote['quote_id'],(array)$quote['expected_revisions']);
+            $receipt = $collect();
+            economyCheck($receipt === $collect() && $amount($pack['id']) === $beforeBag && $amount($storeId) === $beforeStore + $qty
+                && $wallet()->subtract($beforeWallet)->decimal() === $terms['harvest_reward_cr'], 'retry of hired harvest delivers once to employer storage and pays once');
+            $lot = (new Query())->select(['i.id','i.user_id','l.price'])->from(['i'=>'craft_inventory'])->innerJoin(['l'=>'world_harvest_lot'],'l.inventory_id=i.id')
+                ->where(['i.storage_id'=>$storeId,'l.operation_id'=>$receipt['operation_id']])->one($db);
+            $retail = \common\modules\world\modules\economy\value\Money::parse((string)$lot['price'])->multiply($qty);
+            economyCheck((int)$lot['user_id'] === $actorBot && $retail->ratioFloor(1,2)->decimal() === $terms['harvest_reward_cr'] && $terms['sale_node_id'] === (int)$mini->id,
+                'the garden owns the immediately priced lot and two equal harvest wages buy the batch');
+            $shop = new \common\modules\world\models\domain\GardenHarvest($db,$flags);
+            $settings = json_decode($mini->settings_json,true);
+            $db->createCommand()->update('world_node',['settings_json'=>json_encode(array_replace($settings,['allow_sales'=>false]))],['id'=>$mini->id])->execute();
+            economyReject(fn()=>$shop->buy($freshUser,(int)$mini->id,(int)$lot['id'],1,CharacterAutomation::operation($db,$freshUser)), 'SALES_DISABLED');
+            $db->createCommand()->update('world_node',['settings_json'=>$mini->settings_json],['id'=>$mini->id])->execute();
+            $shop->buy($freshUser,(int)$mini->id,(int)$lot['id'],1,CharacterAutomation::operation($db,$freshUser));
+            economyCheck($amount($pack['id']) === $beforeBag + 1 && $amount($storeId) === $beforeStore + $qty - 1
+                && $beforeWallet->add(\common\modules\world\modules\economy\value\Money::parse($terms['harvest_reward_cr']))->subtract($wallet())->decimal() === \common\modules\world\modules\economy\value\Money::parse((string)$lot['price'])->decimal(),
+                'buying from the mini-store moves and charges the selected quantity');
+        } finally { $harvestCase->rollBack(); }
         Clock::$at = $guest['cycle']['expires_at']+1;
         $farmOp = static fn()=>CharacterAutomation::operation($db,$actorBot,(int)$bed->id);
         $tend = static fn($action,$input=[])=>$garden->tend($actorBot,$action,['bed_id'=>(int)$bed->id,'top_up'=>true]+$input,$farmOp());
         $tend('cancel');
+        economyCheck((float)(new Query())->select('reserved')->from('economy_account')->where(['id'=>$gardenBudget['id']])->scalar($db) === 0.0, 'clearing expired guest crops releases the harvest wage');
         $tend('dig');
         $tend('sow',['crop_revision_id'=>$crop]);
         $tend('water');

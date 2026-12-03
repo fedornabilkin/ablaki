@@ -78,15 +78,15 @@ final class Mining
         $quantity = min(10000, max(0, intdiv($total, (int)$state['seconds_per_unit']) - (int)$state['produced_quantity'])); $produced = (int)$state['produced_quantity'];
         if ($quantity) {
             $store = new CraftStorage($db); $store->operationId = $operation; $inventory = new CanonicalInventory($store);
-            $target = (new Query())->select('s.*')->from(['s' => 'craft_storage'])->innerJoin(['n' => 'world_node'], 'n.id=s.node_id')
-                ->where(['n.parent_id' => $nodeId, 'n.status' => 'active', 's.kind' => 'stockpile', 's.status' => 'active', 's.owner_user_id' => $node->owner_user_id])->orderBy('s.id')->one($db) ?: $inventory->backpack((int)$node->owner_user_id);
             $item = (new Query())->from('craft_item')->where(['id' => $state['item_id'], 'active' => 1, 'kind' => 'material'])->one($db);
             if (!$item) throw new GameError('RESOURCE_UNAVAILABLE', 'Ресурс добычи отключён.', 503);
-            if ($target) {
+            foreach (domain\ExtractionStorage::local($node) as $target) {
+                if (!domain\NodeAvailability::activePath($db, (int)$target['node_id'])) continue;
                 $plan = $inventory->planCraft([], $target, [], [], $item, $quantity);
                 if ($plan['output_fits']) {
                     domain\EconomyQuota::consume($db, (int)$node->owner_user_id, 'extraction_daily', $quantity, $operation);
                     $inventory->applyCraft((int)$node->owner_user_id, $plan, $target, [], $item, 'mining'); $produced += $quantity;
+                    (new domain\NpcMaintenance($db))->priceStorage((int)$target['node_id'], $operation);
                     $db->createCommand()->insert('game_outbox', [
                         'id' => bin2hex(random_bytes(16)), 'operation_id' => $operation, 'user_id' => null,
                         'event_type' => 'world.mining.completed', 'event_version' => 1, 'created_at' => time(),
@@ -94,6 +94,7 @@ final class Mining
                             'actor' => null, 'items' => [['code' => $item['code'], 'name' => $item['name'], 'quantity' => $quantity]]],
                             JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
                     ])->execute();
+                    break;
                 }
             }
         }

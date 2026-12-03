@@ -12,7 +12,7 @@ final class ExtractionStorage
     public static function local(Node $node, bool $accepted = false): array
     {
         $query = (new Query())->select(['s.*', 'node_name' => 'n.name'])->from(['s' => 'craft_storage'])->innerJoin(['n' => 'world_node'], 'n.id=s.node_id')
-            ->where(['s.owner_user_id' => $node->owner_user_id, 's.kind' => 'stockpile', 's.status' => 'active', 'n.status' => 'active'])->andWhere(['>', 'n.condition', 0]);
+            ->where(['s.owner_user_id' => $node->owner_user_id, 'n.owner_user_id' => $node->owner_user_id, 's.kind' => 'stockpile', 's.status' => 'active', 'n.status' => 'active'])->andWhere(['>', 'n.condition', 0]);
         $query->andWhere($accepted ? ['or', ['n.id' => $node->id], ['n.parent_id' => $node->id]] : ['n.parent_id' => $node->id, 'n.node_type' => 'CHEST']);
         return $query->orderBy(new \yii\db\Expression('ABS(n.position_x)+ABS(n.position_y), s.id'))->all(Node::getDb());
     }
@@ -46,13 +46,14 @@ final class ExtractionStorage
             ->andWhere(['>', 'item_quantity', 0])->andWhere(['between', 'slot', 1, (int)$target['capacity']])->count('*', $db);
         return $occupied + $needed <= (int)$target['capacity'];
     }
-    public static function nearest(Node $node, array $definition, bool $hired = false): array
+    public static function nearest(Node $node, array $definition, bool $hired = false, bool $preserveBatches = false): array
     {
         $rows = self::local($node);
         if (!$rows) throw new GameError($hired ? 'EMPLOYER_STORAGE_REQUIRED' : 'SOURCE_STORAGE_UNAVAILABLE', 'Постройте действующий мини-склад внутри объекта.', 409);
         foreach ($rows as $row) {
             try { $target = (new StorageAccessPolicy(Node::getDb()))->storage((int)$node->owner_user_id, (int)$row['id'], true); }
             catch (\yii\web\HttpException $error) { continue; }
+            if ($preserveBatches) $target['preserve_batches'] = true;
             if (self::fits($definition, $target)) return $target;
         }
         throw new GameError($hired ? 'EMPLOYER_STORAGE_FULL' : 'SOURCE_STORAGE_FULL', 'В мини-складах нет места для всей партии. Освободите место.', 409);

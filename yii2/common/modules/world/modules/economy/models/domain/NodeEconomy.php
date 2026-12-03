@@ -49,7 +49,7 @@ class NodeEconomy
         $writable = $place['has_finances'] && $place['status'] === 'active' && ($common || !(new \common\modules\world\models\domain\WorldTree($this->db))->isShelter($node)) && WalletSchema::ready($this->db) && $this->flags->capabilities()['world_write'];
         $unified = BudgetRules::installed($this->db);
         if ($unified && $owner && !$rule) $rule = (new BudgetRules($this->db))->prospective($node);
-        $childPolicy = $unified && $place['has_finances'] ? (new BudgetRules($this->db))->forChildren($node, $place['root_id']) : null;
+        $childPolicy = $unified && $owner ? (new BudgetRules($this->db))->forChildren($node, $place['root_id']) : null;
         if ($childPolicy !== null) $childPolicy['world'] = $node === $place['root_id'];
         $catchingUp = !$unified && $owner && isset($accounts['treasury']) && (new TreasuryLedger($this->db))->catchingUp((int)$accounts['treasury']['id'], time());
         $canGrant = $writable && $owner && $balances !== null && !Money::parse($balances['available'])->isZero();
