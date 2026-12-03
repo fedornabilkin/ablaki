@@ -1643,6 +1643,7 @@
           "password": "123456"
         },
         "world_city_id": 4,
+        "world_market_node_id": "{{ _.world_city_id }}",
         "world_request_key": "0123456789abcdef0123456789abcdef"
       },
       "dataPropertyOrder": {
@@ -13338,9 +13339,9 @@
       "parentId": "fld_d5d30075b45a3e7c360b131d63adcfba",
       "modified": 1791009594237,
       "created": 1791009594237,
-      "url": "{{ _.baseUrl }}/v1/world/markets/{{ _.world_city_id }}",
-      "name": "GET /world/markets/{cityId}",
-      "description": "NPC-only city market; see docs/operations/world-pacing-market-2026-11-06.md. GET returns market/buy/sell with exact four-decimal prices, stock and quotas. POST atomically exchanges real stock and credits; copy inventory_id, profile_version and unit_price_cr from GET. One Idempotency-Key per intended trade, reused on retries. Changed price or insufficient funds returns an error without partial debit.",
+      "url": "{{ _.baseUrl }}/v1/world/markets/{{ _.world_market_node_id }}",
+      "name": "GET /world/markets/{marketNodeId}",
+      "description": "Use the building ID from the city map (extension market). The legacy city ID is also accepted. Trade requires arrival at the market. NPC-only city market; see docs/operations/world-pacing-market-2026-11-06.md. GET returns market/buy/sell with exact four-decimal prices, stock and quotas. POST atomically exchanges real stock and credits; copy inventory_id, profile_version and unit_price_cr from GET. One Idempotency-Key per intended trade, reused on retries. Changed price or insufficient funds returns an error without partial debit.",
       "method": "GET",
       "body": {},
       "parameters": [],
@@ -13365,9 +13366,9 @@
       "parentId": "fld_d5d30075b45a3e7c360b131d63adcfba",
       "modified": 1791009594237,
       "created": 1791009594237,
-      "url": "{{ _.baseUrl }}/v1/world/markets/{{ _.world_city_id }}/trade",
-      "name": "POST /world/markets/{cityId}/trade",
-      "description": "NPC-only city market; see docs/operations/world-pacing-market-2026-11-06.md. GET returns market/buy/sell with exact four-decimal prices, stock and quotas. POST atomically exchanges real stock and credits; copy inventory_id, profile_version and unit_price_cr from GET. One Idempotency-Key per intended trade, reused on retries. Changed price or insufficient funds returns an error without partial debit. Set world_request_key to a fresh 32-hex key for each new intended trade; keep it unchanged for retries.",
+      "url": "{{ _.baseUrl }}/v1/world/markets/{{ _.world_market_node_id }}/trade",
+      "name": "POST /world/markets/{marketNodeId}/trade",
+      "description": "Use the building ID from the city map (extension market). The legacy city ID is also accepted. Trade requires arrival at the market. NPC-only city market; see docs/operations/world-pacing-market-2026-11-06.md. GET returns market/buy/sell with exact four-decimal prices, stock and quotas. POST atomically exchanges real stock and credits; copy inventory_id, profile_version and unit_price_cr from GET. One Idempotency-Key per intended trade, reused on retries. Changed price or insufficient funds returns an error without partial debit. Set world_request_key to a fresh 32-hex key for each new intended trade; keep it unchanged for retries.",
       "method": "POST",
       "body": {
         "mimeType": "application/json",

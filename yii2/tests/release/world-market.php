@@ -22,7 +22,7 @@ require __DIR__ . '/world-balance.php';
 set_exception_handler(static function (Throwable $error): void { fwrite(STDERR, (string)$error . PHP_EOL); exit(1); });
 
 use common\modules\world\models\Command;
-use common\modules\world\models\domain\{EconomyRuntime, MarketPricing, MarketRestocking, NpcInfrastructure, NpcMarket};
+use common\modules\world\models\domain\{EconomyRuntime, MarketPricing, MarketRestocking, NpcInfrastructure, NpcMarket, WorldAccessPolicy, WorldActivity, WorldPresence, WorldQuery};
 use common\modules\world\modules\craft\models\domain\{CanonicalInventory, CraftStorage, StorageAccessPolicy};
 use common\modules\world\modules\economy\value\Money;
 use yii\db\Query;
@@ -37,6 +37,39 @@ $stone = (new Query())->from('craft_item')->where(['code' => 'classic-stone'])->
 $warehouse = (new Query())->select('s.*')->from(['s' => 'craft_storage'])->innerJoin(['n' => 'world_node'], 'n.id=s.node_id')->where(['n.code' => 'npc-bot-warehouse', 's.kind' => 'stockpile'])->one($db);
 $db->createCommand()->update('persone', ['credit' => '5000.0000'], ['user_id' => $npcUser])->execute();
 $fixture = static function (callable $handler) use ($npcUser): array { return Command::run($npcUser, bin2hex(random_bytes(16)), 'fixture.market', [], $handler, true); };
+$tx = $db->beginTransaction();
+try {
+    $fixture(static function ($op) use ($npc, $policy) {
+        return $npc->ensureMarket($policy, $op);
+    });
+    $new = NpcMarket::at($city, true)->one($db);
+    economyCheck($new && (int)$new['node_id'] !== $city && (int)$new['last_restock_at'] === 0, 'a new market starts with its own building and empty stockpile');
+} finally { $tx->rollBack(); }
+// Start with an established city counter containing a real stack and an unexpired delivery timer.
+$db->createCommand()->insert('craft_storage', ['identity_key' => 'npc-market:city:' . $city, 'node_id' => $city,
+    'kind' => 'stockpile', 'owner_user_id' => $npcUser, 'capacity' => $candidate['market']['capacity']])->execute();
+$oldStorage = (int)$db->getLastInsertID();
+$lastDelivery = time();
+$db->createCommand()->insert('world_npc_market', ['city_id' => $city, 'storage_id' => $oldStorage, 'bot_user_id' => $npcUser,
+    'owner_user_id' => $npcUser, 'last_restock_at' => $lastDelivery])->execute();
+$oldMarket = (int)$db->getLastInsertID();
+$fixture(static function ($op) use ($db, $npcUser, $oldStorage, $stone) {
+    $store = new CraftStorage($db); $store->operationId = $op; $inventory = new CanonicalInventory($store);
+    $target = (new StorageAccessPolicy($db))->storage($npcUser, $oldStorage, true);
+    $inventory->applyCraft($npcUser, $inventory->planCraft([], $target, [], [], $stone, 1), $target, [], $stone, 'fixture');
+    return [];
+});
+$stockRows = (new Query())->from('craft_inventory')->where(['storage_id' => $oldStorage]);
+$oldStock = $stockRows->all($db);
+$npc->install(9001);
+$npc->install(9001);
+$placed = NpcMarket::at($city)->one($db);
+$building = (int)$placed['node_id'];
+economyCheck($building !== $city && (int)$placed['storage_id'] === $oldStorage && (int)$placed['id'] === $oldMarket
+    && (int)$placed['last_restock_at'] === $lastDelivery && $oldStock === $stockRows->all($db), 'install relocates the existing stockpile without replacing the market, timer or stack');
+$events = static fn(string $type) => (new Query())->from('game_outbox')->where(['event_type' => $type]);
+economyCheck((int)$events('world.market.opened')->count('*', $db) === 1, 'repeated installation announces the market once');
+$db->createCommand()->update('world_npc_market', ['last_restock_at' => 0], ['id' => $oldMarket])->execute();
 $goodsBeforeDelivery = (int)(new Query())->from('craft_inventory')->where(['item_id' => $stone['id']])->sum('item_quantity', $db);
 $fixture(static function ($op) use ($db, $npcUser, $warehouse, $stone, $policy, $npc) {
     $store = new CraftStorage($db); $store->operationId = $op; $inv = new CanonicalInventory($store);
@@ -52,6 +85,15 @@ $newBuyer = static function (int $id) use ($db, $app, $testRole): void {
     $db->transaction(static function () use ($db, $id) { (new CanonicalInventory(new CraftStorage($db)))->initialize($id); });
 };
 $newBuyer(35001); $newBuyer(35002);
+require_once $yiiRoot . '/console/world-migrations/m261031_120000_world_presence.php';
+require_once $yiiRoot . '/console/world-migrations/m261201_150000_world_travel.php';
+(new m261031_120000_world_presence(['db' => $db]))->up();
+(new m261201_150000_world_travel(['db' => $db]))->up();
+$view = new WorldQuery($db, new WorldAccessPolicy(35001));
+$onMap = array_column($view->map($city)['items'], null, 'id');
+economyCheck(isset($onMap[$building]) && in_array('market', $onMap[$building]['extensions'], true)
+    && !in_array('market', $view->node($city)['extensions'], true), 'the market is a public child of the city with its own trade panel');
+economyCheck($service->listing($building, 35001) === $service->listing($city, 35001), 'both market addresses show the same stock from a distance');
 $state = $service->listing($city, 35001); $offer = array_values(array_filter($state['buy']['items'], static fn($r) => $r['item_id'] === (int)$stone['id']))[0];
 economyCheck($offer['quantity'] >= 10, 'periodic delivery moves warehouse goods to real market slots');
 $beforeStock = (int)(new Query())->from('craft_inventory')->where(['item_id' => $stone['id']])->sum('item_quantity', $db);
@@ -62,6 +104,16 @@ $fixture(static function ($op) use ($db, $npc, $policy) { (new MarketRestocking(
 economyCheck($snapshot === (new Query())->from('craft_inventory')->orderBy('id')->all($db) && $beforeFunds === $npcTotal(), 'reads and repeated delivery in the same interval do not mint goods or money');
 $input = ['city_id' => $city, 'direction' => 'buy', 'quantity' => 1, 'inventory_id' => $offer['inventory_id'], 'profile_version' => $state['market']['profile_version'], 'unit_price_cr' => $offer['prices']['buy_cr']];
 $trade = static function (int $user, array $input, ?string $key = null) use ($service): array { return Command::run($user, $key ?? bin2hex(random_bytes(16)), 'world.market.trade', $input, static fn($op) => $service->trade($user, $input, $op)); };
+$presence = new WorldPresence($db);
+$nodeInput = array_replace($input, ['city_id' => $building]);
+economyReject(static fn() => $trade(35001, $input), 'MARKET_VISIT_REQUIRED');
+foreach ([35001, 35002] as $buyer) {
+    Command::run($buyer, bin2hex(random_bytes(16)), 'world.presence.visit', ['node_id' => $building],
+        static fn($op) => $presence->visit($buyer, $building, 0, false, operation: $op));
+    economyReject(static fn() => $trade($buyer, $nodeInput), 'MARKET_VISIT_REQUIRED');
+    $db->createCommand()->update('world_presence', ['walk_arrives_at' => time()], ['user_id' => $buyer])->execute();
+}
+$input = $nodeInput;
 $key = bin2hex(random_bytes(16)); $result = $trade(35001, $input, $key);
 economyCheck($trade(35001, $input, $key) === $result, 'identical retry returns the same receipt');
 economyCheck(Money::parse($beforeFunds)->subtract(Money::parse($npcTotal()))->decimal() === $offer['prices']['delivery_cr'], 'purchase burns delivery exactly once; goods, owner and city receipts conserve the rest');
@@ -70,6 +122,24 @@ $state = $service->listing($city, 35001); $sell = $state['sell']['items'][0];
 $sellInput = array_replace($input, ['direction' => 'sell', 'inventory_id' => $sell['inventory_id'], 'unit_price_cr' => $sell['prices']['sell_cr']]);
 $beforeFunds = $npcTotal(); $result = $trade(35001, $sellInput);
 economyCheck(Money::parse($beforeFunds)->subtract(Money::parse($npcTotal()))->decimal() === $sell['prices']['sell_burn_cr'], 'buyback burns only the disclosed fee, funded by the bot');
+require_once $yiiRoot . '/console/world-migrations/m261130_120000_world_activity.php';
+(new m261130_120000_world_activity(['db' => $db]))->up();
+$journal = new WorldActivity($db);
+foreach (['world.market.opened', 'world.market.restocked', 'world.market.bought', 'world.market.sold'] as $type) {
+    $facts = $events($type)->all($db);
+    $data = json_decode($facts[0]['payload_json'], true, 512, JSON_THROW_ON_ERROR);
+    economyCheck(count($facts) === 1 && $data['activity']['node_id'] === $building && ($type === 'world.market.opened' || $data['items'][0]['quantity'] > 0),
+        'only committed market operations create a fact at the building: ' . $type);
+    $db->transaction(static fn() => $journal->consume($data, $facts[0]));
+}
+$history = $journal->history(35001, 'object', $building)['items'];
+$types = array_column($history, null, 'type');
+economyCheck(count($types) === 4 && $types['world.market.bought']['actor']['id'] === 35001
+    && $types['world.market.sold']['items'][0]['code'] === $stone['code'], 'market history returns typed public facts with the actor and goods');
+$cityHistory = array_column($journal->history(35001, 'object', $city)['items'], 'type');
+economyCheck(in_array('world.market.restocked', $cityHistory, true) && !in_array('world.market.bought', $cityHistory, true),
+    'the city lists supply opportunities while individual trades stay in the market feed');
+
 $tx = $db->beginTransaction();
 try {
     $full = new CraftStorage($db); $full->move(35002, $stone, 20 * (int)$stone['stack_size']);

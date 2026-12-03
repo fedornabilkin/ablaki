@@ -13,16 +13,36 @@ final class NpcMarket
 {
     public function __construct(private readonly Connection $db) {}
 
-    private function context(int $city, int $user): array
+    /** The inventory location links the historic market record to its physical building. */
+    public static function locations(bool $openOnly = false): Query
+    {
+        $query = (new Query())->select(['m.*', 'node_id' => 'n.id'])->from(['m' => 'world_npc_market'])
+            ->innerJoin(['s' => 'craft_storage'], 's.id=m.storage_id AND s.owner_user_id=m.bot_user_id')
+            ->innerJoin(['n' => 'world_node'], 'n.id=s.node_id AND n.parent_id=m.city_id AND n.owner_user_id=m.bot_user_id')
+            ->andWhere(['n.node_type' => 'BUILDING', 'n.building_kind' => 'market']);
+        if ($openOnly) {
+            $query->innerJoin(['c' => 'world_node'], 'c.id=m.city_id AND c.owner_user_id=m.bot_user_id')
+                ->innerJoin(['p' => 'world_npc_policy'], 'p.city_node_id=c.id AND p.bot_user_id=m.bot_user_id AND p.world_id=n.root_id')
+                ->innerJoin(['r' => 'world_registry'], 'r.active_world_id=p.world_id')
+                ->andWhere(['r.id' => 1, 'p.enabled' => 1, 'c.node_type' => 'SETTLEMENT', 'c.status' => 'active',
+                    's.kind' => 'stockpile', 's.status' => 'active', 'n.status' => 'active', 'n.operational_status' => 'active']);
+        }
+        return $query;
+    }
+
+    public static function at(int $id, bool $openOnly = false): Query
+    {
+        // The city ID remains a supported alias for old clients and in-flight command retries.
+        return self::locations($openOnly)->andWhere(['or', ['n.id' => $id], ['m.city_id' => $id]]);
+    }
+
+    private function context(int $id, int $user): array
     {
         EconomyRuntime::requireAccess($this->db, $user);
         $revision = EconomyRuntime::current($this->db);
-        $npc = (new NpcInfrastructure($this->db))->policy();
-        $market = $this->db->schema->getTableSchema('world_npc_market') ? (new Query())->from('world_npc_market')->where(['city_id' => $city])->one($this->db) : null;
-        $node = (new WorldQuery($this->db, new WorldAccessPolicy($user)))->record($city);
-        if (!$market || !$npc || !isset($revision['raw_profile']['market']) || $node['node_type'] !== 'SETTLEMENT'
-            || (int)$node['root_id'] !== (int)$npc['world_id'] || !NodeAvailability::activePath($this->db, $city)
-            || (int)$market['bot_user_id'] !== (int)$npc['bot_user_id'] || (int)$node['owner_user_id'] !== (int)$npc['bot_user_id']) {
+        $market = $this->db->getTableSchema('world_npc_market') ? self::at($id, true)->one($this->db) : null;
+        if ($market) (new WorldQuery($this->db, new WorldAccessPolicy($user)))->record((int)$market['node_id']);
+        if (!$market || !isset($revision['raw_profile']['market']) || !NodeAvailability::activePath($this->db, (int)$market['node_id'])) {
             throw new GameError('MARKET_UNAVAILABLE', 'Городской рынок сейчас недоступен.', 409);
         }
         return [$market, $revision, $revision['raw_profile']['market']];
@@ -36,10 +56,10 @@ final class NpcMarket
             && Money::parse($revision['profile']['items'][$item['code']]['reference_price_cr'])->compare(Money::parse('0')) > 0);
     }
 
-    public function listing(int $city, int $user): array
+    public function listing(int $id, int $user): array
     {
-        return (new FinanceReadSnapshot($this->db))->run(function () use ($city, $user) {
-            [$market, $revision, $policy] = $this->context($city, $user);
+        return (new FinanceReadSnapshot($this->db))->run(function () use ($id, $user) {
+            [$market, $revision, $policy] = $this->context($id, $user);
             $items = $this->catalogue($revision); $stock = $backpack = [];
             $reservations = new ProductionReservations($this->db);
             $pack = (new CanonicalInventory(new CraftStorage($this->db)))->backpack($user);
@@ -55,7 +75,7 @@ final class NpcMarket
             }
             $wallet = Money::parse((string)(new Query())->select('credit')->from('persone')->where(['user_id' => $market['bot_user_id']])->scalar($this->db));
             $reserve = Money::parse($policy['bot_reserve_cr']);
-            return ['market' => ['city_id' => $city, 'profile_version' => $revision['version'], 'max_quantity' => $policy['max_quantity'],
+            return ['market' => ['city_id' => (int)$market['city_id'], 'node_id' => (int)$market['node_id'], 'profile_version' => $revision['version'], 'max_quantity' => $policy['max_quantity'],
                 'next_delivery_at' => (int)$market['last_restock_at'] + $policy['refill_seconds'],
                 'buyback_available_cr' => ($wallet->compare($reserve) > 0 ? $wallet->subtract($reserve) : Money::parse('0'))->decimal(),
                 'fees' => array_intersect_key($policy, array_flip(['delivery_bps', 'city_bps', 'owner_bps', 'sell_burn_bps']))],
@@ -77,6 +97,10 @@ final class NpcMarket
     {
         if (!$this->db->getTransaction()) throw new \LogicException('Market trade requires a locked transaction.');
         [$market, $revision, $policy] = $this->context($input['city_id'], $user);
+        $node = (int)$market['node_id'];
+        if ((new WorldPresence($this->db))->current($user)['node_id'] !== $node) {
+            throw new GameError('MARKET_VISIT_REQUIRED', 'Для сделки дойдите до городского рынка.', 409);
+        }
         $direction = $input['direction']; $quantity = $input['quantity'];
         if (!in_array($direction, ['buy', 'sell'], true) || !is_int($quantity) || $quantity < 1 || $quantity > $policy['max_quantity'] || $user === (int)$market['bot_user_id']) throw new GameError('INVALID_TRADE', 'Проверьте направление и количество сделки.', 422);
         $row = (new Query())->from('craft_inventory')->where(['id' => $input['inventory_id']])->one($this->db);
@@ -113,6 +137,10 @@ final class NpcMarket
         $this->db->createCommand()->insert('world_market_trade', ['market_id' => $market['id'], 'user_id' => $user, 'direction' => $direction,
             'item_id' => $item['id'], 'quantity' => $quantity, 'unit_price_cr' => $unit, 'total_cr' => $total->decimal(), 'burned_cr' => $burn->decimal(),
             'operation_id' => $operation, 'profile_id' => $revision['id'], 'created_at' => time()])->execute();
-        return ['trade' => ['direction' => $direction, 'quantity' => $quantity, 'total_cr' => $total->decimal(), 'burned_cr' => $burn->decimal()], 'changed_node_ids' => [(int)$market['city_id']]];
+        $name = (new Query())->select('username')->from('user')->where(['id' => $user])->scalar($this->db);
+        WorldActivity::record($this->db, $operation, $user, $node, $direction === 'buy' ? 'world.market.bought' : 'world.market.sold', [
+            'actor' => ['id' => $user, 'name' => $name], 'items' => [['code' => $item['code'], 'name' => $item['name'], 'quantity' => $quantity]],
+        ]);
+        return ['trade' => ['direction' => $direction, 'quantity' => $quantity, 'total_cr' => $total->decimal(), 'burned_cr' => $burn->decimal()], 'changed_node_ids' => [$node, (int)$market['city_id']]];
     }
 }

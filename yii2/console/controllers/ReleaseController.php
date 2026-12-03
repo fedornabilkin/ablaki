@@ -89,7 +89,20 @@ class ReleaseController extends \yii\console\Controller
         if (!$this->world()) return 0;
         $user = (new Query())->select('id')->from('user')->where(['username' => $author])->scalar(Yii::$app->db);
         if (!$user) throw new \RuntimeException('NPC setup requires an existing administrator.');
-        $this->output((new \common\modules\world\models\domain\NpcInfrastructure(Yii::$app->db))->install((int)$user));
+        $db = Yii::$app->db;
+        $npc = new \common\modules\world\models\domain\NpcInfrastructure($db);
+        $result = $npc->install((int)$user);
+        if (isset(\common\modules\world\models\domain\EconomyRuntime::current($db)['raw_profile']['market'])) {
+            $city = (int)$npc->policy()['city_node_id'];
+            $node = \common\modules\world\models\domain\NpcMarket::at($city, true)->one($db);
+            if ($node) {
+                $reader = new \common\modules\world\models\domain\WorldQuery($db, new \common\modules\world\models\domain\WorldAccessPolicy(0));
+                $buildings = array_column($reader->map($city)['items'], null, 'id');
+                if (!in_array('market', $buildings[$node['node_id']]['extensions'] ?? [], true)) throw new \RuntimeException('Open market missing from the public city map.');
+                $result['market_node_id'] = (int)$node['node_id'];
+            }
+        }
+        $this->output($result);
         return 0;
     }
 

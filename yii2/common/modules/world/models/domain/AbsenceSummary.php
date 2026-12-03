@@ -34,7 +34,8 @@ final class AbsenceSummary
             if ($row['section'] !== 'personal') {
                 $label = match ($row['kind']) {
                     'world.construction.finished' => 'Завершённые постройки рядом', 'world.construction.started' => 'Новые стройки рядом',
-                    'world.crop.harvested' => 'Сборы урожая рядом', 'world.sale.listed' => 'Новые товары рядом',
+                    'world.crop.harvested' => 'Сборы урожая рядом', 'world.sale.listed', 'world.market.restocked' => 'Новые товары рядом',
+                    'world.market.opened' => 'Открытие рынка', 'world.market.bought', 'world.market.sold' => 'Сделки на рынке',
                     'world.character.arrived', 'world.character.departed' => 'Перемещения рядом',
                     'world.source.completed', 'world.mining.completed' => 'Добыча ресурсов рядом',
                     'world.building.repaired' => 'Завершённые ремонты рядом', 'world.canteen.serving' => 'Открытия столовой',
