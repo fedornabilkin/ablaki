@@ -83,6 +83,10 @@ final class EconomyProfile
                 if (!is_int($a[$key] ?? null) || $a[$key] < $min || $a[$key] > $max) throw new \InvalidArgumentException('Invalid automation setting: ' . $key);
             }
             $code = AutomationElixir::CODE;
+            if (isset($a['npc_local_stock'])) {
+                if (!is_array($a['npc_local_stock'])) throw new \InvalidArgumentException('Expected NPC local stock targets.');
+                self::quantities($a['npc_local_stock'], $data['items'], 'automation.npc_local_stock');
+            }
             if (($data['items'][$code]['kind'] ?? '') !== 'consumable' || ($data['recipes'][$code]['output'] ?? '') !== $code ||
                 empty($data['daily']['fixed_items'][$code]) || Money::parse((string)$data['items'][$code]['reference_price_cr'])->compare(Money::parse('0')) <= 0)
                 throw new \InvalidArgumentException('Automation requires the daily elixir, a recipe and a positive shop price.');

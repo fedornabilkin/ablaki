@@ -14,7 +14,7 @@ final class AutomationFood
     private WorldPresence $presence;
     private array $current;
 
-    public function __construct(private Connection $db, private int $user, private string $operation)
+    public function __construct(private Connection $db, private int $user, private string $operation, private ?NpcProductionStock $production = null)
     {
         $this->flags = new WorldFlags($db, \Yii::$app->getModule('world'));
         $this->garden = new WorldCultivation($db, $this->flags, new WorldAccessPolicy($user));
@@ -145,21 +145,22 @@ final class AutomationFood
         foreach ($profile['recipes'] as $recipe) {
             if (isset($profile['items'][$recipe['output']]['restore_health'])) $ingredients += $recipe['ingredients'];
         }
-        $crops = (new Query())->select(['r.id','r.status','seed'=>'s.code','produce'=>'y.code','water'=>'w.code','r.water_quantity','r.seed_quantity'])->from(['r'=>'world_crop_revision'])
+        $crops = (new Query())->select(['r.id','r.status','seed'=>'s.code','produce'=>'y.code','water'=>'w.code','r.water_quantity','r.seed_quantity','r.yield_quantity'])->from(['r'=>'world_crop_revision'])
             ->innerJoin(['s'=>'craft_item'], 's.id=r.seed_item_id')->innerJoin(['y'=>'craft_item'], 'y.id=r.yield_item_id')
             ->leftJoin(['w'=>'craft_item'],'w.id=r.water_item_id')->where(['y.code'=>array_merge(array_keys($ingredients),array_column($food['foods'],'code'))])
             ->orderBy(['r.id'=>SORT_DESC])->indexBy('id')->all($this->db);
-        $beds = (new Query())->select('b.node_id')->from(['b'=>'world_bed'])->innerJoin(['n'=>'world_node'], 'n.id=b.node_id')
+        $beds = (new Query())->select(['b.node_id','b.garden_node_id'])->from(['b'=>'world_bed'])->innerJoin(['n'=>'world_node'], 'n.id=b.node_id')
             ->where(['n.status'=>'active','b.unlocked'=>1])->andWhere(['or',['n.owner_user_id'=>$this->user],
-                ['b.node_id'=>(new Query())->select('bed_id')->from('world_crop_cycle')->where(['owner_user_id'=>$this->user,'closed_at'=>null])]])->orderBy(['b.node_id'=>SORT_ASC])->column($this->db);
+                ['b.node_id'=>(new Query())->select('bed_id')->from('world_crop_cycle')->where(['owner_user_id'=>$this->user,'closed_at'=>null])]])->orderBy(['b.node_id'=>SORT_ASC])->all($this->db);
         if (!$beds) {
-            $shared = (new Query())->select('id')->from('world_node')->where(['code'=>'npc-bot-garden-bed','status'=>'active'])->scalar($this->db);
+            $shared = (new Query())->select(['node_id'=>'id','garden_node_id'=>'parent_id'])->from('world_node')->where(['code'=>'npc-bot-garden-bed','status'=>'active'])->one($this->db);
             if ($shared) $beds[] = $shared;
         }
         $empty = [];
+        $gardens = [];
         $wake = $nextBed = null;
-        foreach ($beds as $id) {
-            $bed = (int)$id;
+        foreach ($beds as $row) {
+            $bed = (int)$row['node_id'];
             if (!NodeAvailability::activePath($this->db, $bed)) continue;
             try { $state = $this->garden->inspect($this->user, $bed); }
             catch (GameError $error) {
@@ -167,7 +168,11 @@ final class AutomationFood
                 continue;
             }
             if (!$state['writable']) continue;
-            if (!$state['cycle']) { $empty[$bed] = $state['dug']; continue; }
+            if (!$state['cycle']) {
+                $empty[$bed] = $state['dug'];
+                $gardens[$bed] = [(int)$row['garden_node_id'], $state['shared']];
+                continue;
+            }
             $cycle = $state['cycle'];
             if (!isset($crops[$cycle['crop_revision_id']])) continue;
             $action = ['needs_water'=>'water','ripe'=>'harvest','expired'=>'cancel'][$cycle['state']] ?? null;
@@ -191,6 +196,19 @@ final class AutomationFood
         $foods = array_filter($food['foods'], static fn($f) => $f['repeat_remaining'] > 0);
         if ($food['disorder_until']) return ['food_recovery', null, $food['disorder_until']];
         $crops = array_filter($crops, static fn($crop) => $crop['status'] === 'published');
+        $eligibleBeds = [];
+        if ($this->production && $empty) {
+            $availableBeds = [];
+            foreach ($crops as $id => $crop) {
+                $output = [$crop['produce'] => (int)$crop['yield_quantity']];
+                foreach ($gardens as $bed => [$garden, $shared]) {
+                    if ($this->production->target($garden, $output, true, $shared) === null) continue;
+                    $eligibleBeds[$id][$bed] = $availableBeds[$bed] = true;
+                }
+            }
+            $empty = array_intersect_key($empty, $availableBeds);
+            $crops = array_intersect_key($crops, $eligibleBeds);
+        }
         // Keep the next planting viable when a harvest covers both seeds and a meal.
         $seedCost = $profile['recipes']['starter-carrot-seeds']['ingredients']['world-carrot'] ?? null;
         $mealCost = $profile['recipes']['world-cooked-carrot']['ingredients']['world-carrot'] ?? null;
@@ -217,7 +235,7 @@ final class AutomationFood
             }
             return ['crop_growing', $nextBed, $wake];
         }
-        if (!$empty) return $this->supplies($missing, true);
+        if (!$empty) return $farm ? null : $this->supplies($missing, true);
         if ($farm && !in_array(true,$empty,true) && !GardenTools::shovel($this->db,$this->user)['result']['available']) {
             $tools = [];
             $shovel = $this->cooking($site,$profile['recipes'],['world-shovel'],$bag,$stock,$tools);
@@ -230,6 +248,7 @@ final class AutomationFood
         foreach ($crops as $crop) {
             if (($stock[$crop['seed']] ?? 0) < $crop['seed_quantity']) continue;
             foreach ($empty as $bed => $dug) {
+                if ($this->production && !isset($eligibleBeds[$crop['id']][$bed])) continue;
                 $result = $dug ? $this->tend('sow', $bed, ['crop_revision_id'=>(int)$crop['id']]) : $this->tend('dig', $bed);
                 if ($result) return $result;
             }

@@ -139,7 +139,7 @@ final class CharacterAutomation
     }
 
     /** Validate the same work rules before walking, but commit local effects only on arrival. */
-    private function chooseWork(int $user, int $site, array $state, string $op): array
+    private function chooseWork(int $user, int $site, array $state, string $op, ?NpcProductionStock $stock): array
     {
         $presence = new WorldPresence($this->db);
         $current = $presence->current($user);
@@ -149,7 +149,7 @@ final class CharacterAutomation
         $trial = $this->db->beginTransaction();
         $level = $trial->level;
         try {
-            [$phase,$node,$step] = (new AutomationWork($this->db))->choose($user,$site,$state,$op);
+            [$phase,$node,$step] = (new AutomationWork($this->db))->choose($user,$site,$state,$op,$stock);
             if ($node && in_array($phase,['source','build','repair','furnishing','chest','tool_repaired'],true)) {
                 $place = Node::findOne($node);
                 $location = $place && $place->status === 'constructing' ? (int)$place->parent_id : $node;
@@ -168,7 +168,7 @@ final class CharacterAutomation
         }
     }
 
-    private function needs(int $user,array $member,array $food,string $schedule,string $op): ?array
+    private function needs(int $user,array $member,array $food,string $schedule,string $op, ?NpcProductionStock $stock): ?array
     {
         $db = $this->db;
         $hungry = WorldFood::hungry($db,$user) || $food['hp'] < 60;
@@ -180,7 +180,7 @@ final class CharacterAutomation
                     return ['eating',null];
                 } catch (GameError|HttpException $ignored) { /* Another available, unreserved portion may be edible. */ }
             }
-            $planner = new AutomationFood($db,$user,$op);
+            $planner = new AutomationFood($db,$user,$op,$stock);
             $task = $schedule === 'rest' ? null : $planner->plan((int)$member['starter_site_id'],$food);
             if (!$task || $task[0] === 'food_recovery' || ($task[0] === 'crop_growing' && $food['hp'] <= 15)) {
                 if ($meal = $planner->buyMeal($food)) return $meal;
@@ -191,7 +191,7 @@ final class CharacterAutomation
         }
         if ($schedule === 'rest') return ['rest',null];
         if ($schedule === 'shift' && $member['username'] === 'bot') {
-            $farm = (new AutomationFood($db,$user,$op))->plan((int)$member['starter_site_id'],$food,false,true);
+            $farm = (new AutomationFood($db,$user,$op,$stock))->plan((int)$member['starter_site_id'],$food,false,true);
             if ($farm && $farm[0] !== 'crop_growing') return $farm;
         }
         if ($schedule === 'shift' && (new Query())->from('world_crop_cycle')->where(['owner_user_id'=>$user,'closed_at'=>null])->exists($db))
@@ -328,17 +328,18 @@ final class CharacterAutomation
                 $next = min($next,$boundary);
                 $op ??= self::operation($db,$user);
                 $food = WorldFood::state($db,$user);
-                $foodTask = $this->needs($user,$member,$food,$schedule,$op);
+                $production = $resident ? new NpcProductionStock($db,$resident) : null;
+                $foodTask = $this->needs($user,$member,$food,$schedule,$op,$production);
                 if (!$foodTask && $schedule === 'shift' && !$food['can_eat'] && in_array($state['phase'], ['harvest','fetch_harvest','make_seeds','food_travel'], true))
-                    $foodTask = (new AutomationFood($db,$user,$op))->plan((int)$member['starter_site_id'],$food);
+                    $foodTask = (new AutomationFood($db,$user,$op,$production))->plan((int)$member['starter_site_id'],$food);
                 if ($foodTask) {
                     [$phase,$node] = $foodTask;
                     if (isset($foodTask[2])) $next = min($next,$foodTask[2]);
                 }
                 else {
-                    [$phase,$node,$step] = $this->chooseWork($user,(int)$member['starter_site_id'],$state,$op);
+                    [$phase,$node,$step] = $this->chooseWork($user,(int)$member['starter_site_id'],$state,$op,$production);
                     if (in_array($phase,self::WITHOUT_TASK,true) && !$food['can_eat']) {
-                        $foodTask = (new AutomationFood($db,$user,$op))->plan((int)$member['starter_site_id'],$food);
+                        $foodTask = (new AutomationFood($db,$user,$op,$production))->plan((int)$member['starter_site_id'],$food);
                         if ($foodTask) {
                             [$phase,$node] = $foodTask;
                             if (isset($foodTask[2])) $next = min($next,$foodTask[2]);

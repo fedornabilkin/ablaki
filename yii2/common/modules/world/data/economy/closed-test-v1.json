@@ -2298,6 +2298,11 @@
     "shift_start_hour": 6,
     "shift_end_hour": 22,
     "lunch_minutes": 30,
-    "source_places": 2
+    "source_places": 2,
+    "npc_local_stock": {
+      "classic-water": 16,
+      "world-carrot": 12,
+      "classic-stone": 12
+    }
   }
 }
