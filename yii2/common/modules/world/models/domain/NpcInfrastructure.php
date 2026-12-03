@@ -71,7 +71,7 @@ final class NpcInfrastructure
         if (!$bot) throw new GameError('NPC_ACCOUNT_REQUIRED', 'Нужен существующий пользователь с логином bot.', 409);
         if (!$this->db->schema->getTableSchema('world_npc_policy')) throw new GameError('SCHEMA_NOT_READY', 'Сначала установите схему NPC.', 503);
         $world = EconomyRuntime::world($this->db); $existing = $this->policy($world);
-        if ($existing && $this->ready($existing) && $this->storageLayoutReady($existing)) return ['changed' => false, 'world_id' => $world, 'site_node_id' => (int)$existing['site_node_id']];
+        if ($existing && $this->ready($existing) && $this->storageLayoutReady($existing) && !$this->marketNeedsPlacement($existing)) return ['changed' => false, 'world_id' => $world, 'site_node_id' => (int)$existing['site_node_id']];
         return $this->db->transaction(function () use ($author, $bot, $world) {
             $locks = new Locks($this->db); $locks->row('craft_meta', ['id' => 1]); $locks->row('world_registry', ['id' => 1]);
             $city = Node::findOne(['code' => 'north-city', 'root_id' => $world, 'status' => 'active']);
@@ -79,7 +79,8 @@ final class NpcInfrastructure
             $configured = (new Query())->from('world_npc_policy')->where(['world_id' => $world])->one($this->db);
             if ($configured && !(int)$configured['enabled']) throw new GameError('NPC_POLICY_DISABLED', 'Политика NPC отключена администратором.', 409);
             $policy = $this->policy($world);
-            if ($policy && $this->ready($policy) && $this->storageLayoutReady($policy)) return ['changed' => false, 'world_id' => $world, 'site_node_id' => (int)$policy['site_node_id']];
+            $campReady = $policy && $this->ready($policy) && $this->storageLayoutReady($policy);
+            if ($campReady && !$this->marketNeedsPlacement($policy)) return ['changed' => false, 'world_id' => $world, 'site_node_id' => (int)$policy['site_node_id']];
             if (!$policy) {
                 $this->db->createCommand()->insert('world_npc_policy', ['world_id' => $world, 'bot_user_id' => $bot['id'], 'city_node_id' => $city->id,
                     'created_by' => $author, 'created_at' => time()])->execute();
@@ -88,6 +89,10 @@ final class NpcInfrastructure
             if ((int)$policy['bot_user_id'] !== (int)$bot['id']) throw new GameError('NPC_OWNER_CHANGED', 'Владелец политики NPC требует сверки.', 409);
             $operation = bin2hex(random_bytes(16));
             $this->db->createCommand()->insert('game_operation', ['id' => $operation, 'user_id' => $author, 'type' => 'world.npc.install', 'created_at' => time()] + EconomyRuntime::operationContext($this->db, ['node_id' => $world]))->execute();
+            if ($campReady) {
+                $market = $this->ensureMarket($policy, $operation);
+                return ['changed' => $market !== null, 'world_id' => $world, 'site_node_id' => (int)$policy['site_node_id'], 'market_node_id' => $market['node_id'] ?? null];
+            }
             foreach (Node::find()->where(['root_id' => $world, 'node_type' => ['WORLD', 'REGION', 'SETTLEMENT'], 'status' => 'active'])->all() as $public) {
                 if ((int)$public->owner_user_id === (int)$bot['id']) continue;
                 if ((new Query())->from('craft_storage')->where(['node_id' => $public->id])->andWhere(['<>', 'owner_user_id', $bot['id']])->exists($this->db))
@@ -120,6 +125,7 @@ final class NpcInfrastructure
             }
             $this->addCampFacilities($this->policy($world), $operation);
             $this->addCasino($this->policy($world), $operation);
+            $this->ensureMarket($this->policy($world), $operation);
             $objects['canteen'] = $this->canteen($site, $author, $operation);
             $this->retireWarehouseMini($objects['warehouse'], (int)$bot['id'], $author, $operation);
             $drill = $this->object('drilling-rig', $objects['mine'], (int)$bot['id'], 'Буровая установка', 'npc-bot-drilling', 'equipment', $author, $operation);
@@ -133,6 +139,51 @@ final class NpcInfrastructure
                 'funding' => 'existing_funds', 'money_created_cr' => '0.0000'];
         });
     }
+    private function marketNeedsPlacement(array $policy): bool
+    {
+        if (!$this->db->getTableSchema('world_npc_market') || !isset(EconomyRuntime::current($this->db)['raw_profile']['market'])) return false;
+        return !NpcMarket::locations()->andWhere(['m.city_id' => $policy['city_node_id']])->exists($this->db);
+    }
+
+    /** Caller holds the catalogue and world writer locks. Keep the identity of the old stockpile and all its slots. */
+    public function ensureMarket(array $policy, string $operation): ?array
+    {
+        $terms = EconomyRuntime::current($this->db)['raw_profile']['market'] ?? null;
+        if (!$terms || (int)$policy['world_id'] !== EconomyRuntime::world($this->db) || !$this->db->getTableSchema('world_npc_market')) return null;
+        if (!$this->db->getTransaction()) throw new \LogicException('Market placement requires a locked transaction.');
+        $bot = (int)$policy['bot_user_id'];
+        $cityId = (int)$policy['city_node_id'];
+        $placed = NpcMarket::locations()->andWhere(['m.city_id' => $cityId])->one($this->db);
+        if ($placed) return $placed;
+        $city = Node::findOne(['id' => $cityId, 'root_id' => $policy['world_id'], 'node_type' => 'SETTLEMENT', 'status' => 'active', 'owner_user_id' => $bot]);
+        if (!$city || !NodeAvailability::activePath($this->db, $cityId)) return null;
+        $this->db->createCommand()->upsert('world_template', [
+            'code' => 'city-market', 'name' => 'Городской рынок', 'kind' => 'BUILDING', 'hierarchy_level' => (int)$city->hierarchy_level + 1,
+            'build_seconds' => 1, 'materials_json' => '{}', 'defaults_json' => '{"building_kind":"market"}', 'enabled' => 1, 'player_buildable' => 0,
+        ], false)->execute();
+        $template = NodeTemplate::requireOne(['code' => 'city-market']);
+        $this->db->createCommand()->upsert('world_template_parent', ['template_id' => $template->id, 'parent_template_id' => $city->template_id], false)->execute();
+        $place = $this->object('city-market', $city, $bot, 'Городской рынок', 'npc-city-market-' . $cityId, 'market', $bot, $operation);
+        if ((int)$place->template_id !== (int)$template->id || self::role($place->getAttributes()) !== 'market') {
+            throw new GameError('NPC_OBJECT_COLLISION', 'Объект на месте городского рынка требует сверки.', 409);
+        }
+        $node = (int)$place->id;
+        $market = (new Query())->from('world_npc_market')->where(['city_id' => $cityId])->one($this->db);
+        if ($market) {
+            if ((int)$market['bot_user_id'] !== $bot || $this->db->createCommand()->update('craft_storage', ['node_id' => $node], [
+                'id' => $market['storage_id'], 'owner_user_id' => $bot, 'node_id' => $cityId, 'kind' => 'stockpile',
+            ])->execute() !== 1) throw new GameError('NPC_STORAGE_REVIEW_REQUIRED', 'Проверьте владельца и размещение склада рынка.', 409);
+        } else {
+            $this->db->createCommand()->insert('craft_storage', ['identity_key' => 'npc-market:city:' . $cityId, 'kind' => 'stockpile',
+                'node_id' => $node, 'owner_user_id' => $bot, 'capacity' => $terms['capacity']])->execute();
+            $storage = (int)$this->db->getLastInsertID();
+            $this->db->createCommand()->insert('world_npc_market', ['city_id' => $cityId, 'bot_user_id' => $bot, 'owner_user_id' => $bot, 'storage_id' => $storage])->execute();
+        }
+        $this->db->createCommand()->update('world_registry', ['content_revision' => new Expression('[[content_revision]]+1')], ['id' => 1])->execute();
+        WorldActivity::record($this->db, $operation, $bot, $node, 'world.market.opened', []);
+        return NpcMarket::locations()->andWhere(['m.city_id' => $cityId])->one($this->db);
+    }
+
     public function addCasino(array $policy, string $operation): void
     {
         if (Node::find()->where(['code' => Casino::CODE])->exists($this->db)) return;

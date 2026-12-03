@@ -15,6 +15,7 @@ class WorldActivity
     public const TYPES = ['world.source.completed', 'world.mining.completed', 'world.construction.started', 'world.construction.finished',
         'world.repair.started', 'world.building.repaired', 'world.crop.dig', 'world.crop.sow', 'world.crop.harvested',
         'world.build.hiring', 'world.repair.hiring', 'world.mine.stock-arrived', 'world.sale.listed', 'world.canteen.serving', 'world.dump.scavenged',
+        'world.market.opened', 'world.market.restocked', 'world.market.bought', 'world.market.sold',
         'world.character.arrived', 'world.character.departed', 'world.supply.gathered'];
     private const MODES = ['ranked', 'force', 'local', 'mute'];
     public function __construct(private readonly Connection $db) {}
@@ -65,11 +66,11 @@ class WorldActivity
             $audience = $owner;
         }
         $type = $event['event_type'];
-        $materials = in_array($type, ['world.source.completed', 'world.mining.completed', 'world.dump.scavenged'], true) ? ($payload['items'] ?? []) : [];
+        $materials = in_array($type, ['world.source.completed', 'world.mining.completed', 'world.dump.scavenged', 'world.market.restocked', 'world.market.bought', 'world.market.sold'], true) ? ($payload['items'] ?? []) : [];
         $data = ['version' => 1, 'type' => $type, 'server_time' => (int)$event['created_at'],
             'node_id' => (int)$context['node_id'], 'world_id' => (int)$context['world_id'],
             'node_name' => (string)$context['node_name'],
-            'actor' => in_array($type, ['world.source.completed', 'world.dump.scavenged', 'world.character.arrived', 'world.character.departed'], true) && isset($payload['actor'])
+            'actor' => in_array($type, ['world.source.completed', 'world.dump.scavenged', 'world.market.bought', 'world.market.sold', 'world.character.arrived', 'world.character.departed'], true) && isset($payload['actor'])
                 ? array_intersect_key($payload['actor'], ['id' => true, 'name' => true]) : null,
             'items' => array_map(static fn(array $item) => array_intersect_key($item, ['code' => true, 'name' => true, 'quantity' => true]), $materials)];
         if (in_array($type, ['world.build.hiring', 'world.repair.hiring'], true)) $data['labor_budget'] = $payload['labor_budget'];
@@ -122,7 +123,7 @@ class WorldActivity
         $rank = new Expression("CASE
             WHEN a.event_type IN ('world.build.hiring', 'world.repair.hiring') THEN 1
             WHEN a.event_type = 'world.construction.finished' AND origin.hierarchy_level <= 4 THEN 1
-            WHEN a.event_type IN ('world.construction.started', 'world.construction.finished', 'world.mine.stock-arrived', 'world.sale.listed', 'world.canteen.serving') THEN 2
+            WHEN a.event_type IN ('world.construction.started', 'world.construction.finished', 'world.mine.stock-arrived', 'world.sale.listed', 'world.canteen.serving', 'world.market.opened', 'world.market.restocked') THEN 2
             WHEN a.event_type IN ('world.source.completed', 'world.building.repaired', 'world.crop.harvested') THEN 3
             ELSE 4 END");
         $visibleNodes = Node::visibleTo($user)->select(['id', 'hierarchy_level', 'owner_user_id']);
