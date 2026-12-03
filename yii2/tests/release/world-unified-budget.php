@@ -51,6 +51,10 @@ $set = function ($service, $node, $rate) {
     $service->publish(9001, bin2hex(random_bytes(16)), $input, $preview['quote_id'], (array)$preview['expected_revisions']);
 };
 checkCraft($hierarchy->current($gardenId)['rate_bps'] === 1000 && $hierarchy->current($gardenId)['source'] === 'world', 'unconfigured parent uses the world rate');
+$db->createCommand()->update('world_node', ['owner_user_id' => 9002], ['id' => $root])->execute();
+try { $set($admin, $root, 1500); throw new RuntimeException('Administrator changed a foreign rate'); }
+catch (GameError $e) { checkCraft($e->status === 403, 'administering the world does not grant ownership of its rate'); }
+$db->createCommand()->update('world_node', ['owner_user_id' => 9001], ['id' => $root])->execute();
 $set($admin, $root, 1500);
 checkCraft($hierarchy->current($gardenId)['rate_bps'] === 1500 && $hierarchy->current($root)['rate_bps'] === 0, 'world fallback changes live while the root pays nothing');
 $set($policy, $parent, 2000);

@@ -1,6 +1,7 @@
 <?php
 namespace common\modules\world\models\domain;
 
+use common\modules\world\models\Node;
 use common\modules\world\modules\craft\models\domain\CanonicalInventory;
 use common\modules\world\modules\craft\models\domain\CraftStorage;
 use common\modules\world\modules\craft\models\domain\EquipmentInstances;
@@ -204,7 +205,27 @@ class WorldCultivation
         $store = new CraftStorage($this->db); $inventory = new CanonicalInventory($store); $backpack = $inventory->backpack($user);
         if (!$backpack) throw new GameError('BACKPACK_UNAVAILABLE', 'Рюкзак ещё не подготовлен.');
         $source = (new StorageAccessPolicy($this->db))->storage($user, (int)$backpack['id'], true);
-        $target = $action === 'harvest' && !$c['foreign'] ? GardenHarvest::provision($this->db, (int)$c['bed']['garden_node_id'], $user) : $source;
+        $target = $source;
+        $gardenId = (int)$c['bed']['garden_node_id'];
+        if ($c['foreign'] && in_array($action, ['sow', 'harvest'], true)) {
+            if ($action === 'sow' && !ExtractionStorage::local(Node::requireOne($gardenId))) {
+                throw new GameError('EMPLOYER_STORAGE_REQUIRED', 'Для найма садовода нужен мини-склад огорода.');
+            }
+            $terms += (new GardenEmployment($this->db))->quote($gardenId, $output['code'],
+                $action === 'sow' ? (int)$rules['yield_quantity'] : $quantity, $cycle);
+        }
+        if ($action === 'harvest') {
+            if ($c['foreign'] || $c['shared']) {
+                $target = ExtractionStorage::nearest(Node::requireOne($gardenId), ['output' => [$output['code'] => $quantity]], true, true);
+                $settings = json_decode($this->one('world_node', ['id' => $target['node_id']])['settings_json'] ?? '{}', true);
+                if ($c['foreign'] && ($settings['allow_sales'] ?? true) === true && in_array($output['kind'], ['material', 'product'], true)
+                    && NpcMaintenance::salePrice(EconomyRuntime::current($this->db) ?? [], $output['code']) !== null) {
+                    $terms['sale_node_id'] = (int)$target['node_id'];
+                }
+            } else {
+                $target = GardenHarvest::provision($this->db, $gardenId, $user);
+            }
+        }
         $plan = $inventory->planCraft([$source], $target, $required, $items, $output, $quantity);
         $revisions['storage:' . $source['id']] = (int)$source['revision'];
         $revisions['storage:' . $target['id']] = (int)$target['revision']; $revisions['catalog'] = (int)$this->one('craft_meta', ['id' => 1])['revision'];
@@ -272,14 +293,16 @@ class WorldCultivation
             $result = ['crop_id' => (int)$crop['id'], 'crop_revision_id' => (int)$this->db->getLastInsertID(), 'changed_node_ids' => []];
             $this->db->createCommand()->update('world_registry', ['content_revision' => new Expression('[[content_revision]]+1')], ['id' => 1])->execute();
         } else {
-            if ($action !== 'cancel') { $p['store']->operationId = $operation; (new CanonicalInventory($p['store']))->applyCraft($user, $p['plan'], $p['target'], $p['items'], $p['output'], 'cultivation.' . $action); }
+            if ($action !== 'cancel') { $p['store']->operationId = $operation; (new CanonicalInventory($p['store']))->applyCraft((int)$p['target']['owner_user_id'], $p['plan'], $p['target'], $p['items'], $p['output'], 'cultivation.' . $action); }
             if ($action === 'harvest') {
-                (new GardenHarvest($this->db, $this->flags))->recordHarvest($p['target'], $p['plan'], $operation);
-                if ($p['shared'] && !$p['foreign'] && $p['target']['kind'] === 'stockpile')
-                    (new NpcMaintenance($this->db))->priceStorage((int)$p['target']['node_id'], $operation);
+                $price = $p['shared'] ? NpcMaintenance::salePrice(EconomyRuntime::current($this->db) ?? [], $p['output']['code']) : null;
+                (new GardenHarvest($this->db, $this->flags))->recordHarvest($p['target'], $p['plan'], $operation, $price);
             }
             if ($action === 'sow' || $action === 'harvest') EconomyRuntime::fact($this->db, $user, $action === 'sow' ? 'carrot_sown' : 'carrot_harvested', 1, $operation);
             if ($action === 'sow') {
+                if (isset($terms['harvest_reward_cr'])) {
+                    $terms['harvest_commitment_id'] = (new GardenEmployment($this->db))->reserve($terms, $operation);
+                }
                 $this->db->createCommand()->insert('world_crop_cycle', ['bed_id' => $payload['bed_id'], 'owner_user_id' => $user, 'crop_revision_id' => $p['rules']['id'], 'operation_id' => $operation, 'status' => 'growing', 'planted_at' => $now, 'ready_at' => $now + (int)$p['rules']['grow_seconds'], 'water_due_at' => $p['rules']['water_item_id'] === null ? null : $now, 'terms_json' => CanonicalJson::encode($terms)])->execute();
                 $cycleId = (int)$this->db->getLastInsertID();
                 $this->db->createCommand()->update('world_bed', ['dug_at' => null], ['node_id' => $payload['bed_id']])->execute();
@@ -290,6 +313,7 @@ class WorldCultivation
                     $values = ['water_missed' => (int)$terms['water_missed'], 'water_due_at' => CultivationSchedule::nextWatering($p['cycle'], $p['rules'])];
                 }
                 else {
+                    (new GardenEmployment($this->db))->close($p['cycle'], $terms, $user, $operation);
                     $values = ['status' => $action === 'harvest' ? 'harvested' : 'cancelled', 'closed_at' => $now];
                     if ($this->db->createCommand()->delete('world_bed_active_cycle', ['bed_id' => $payload['bed_id'], 'cycle_id' => $cycleId])->execute() !== 1) throw new \RuntimeException('Crop guard changed.');
                     if ($action === 'harvest') $this->db->createCommand()->insert('world_harvest_result', ['cycle_id' => $cycleId, 'item_id' => $p['output']['id'], 'storage_id' => $p['target']['id'], 'operation_id' => $operation, 'quantity' => $terms['output']['quantity'], 'created_at' => $now])->execute();

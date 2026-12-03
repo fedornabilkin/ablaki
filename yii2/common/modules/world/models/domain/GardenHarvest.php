@@ -243,13 +243,13 @@ class GardenHarvest
         $result = ['changed_node_ids' => array_values(array_unique([$garden, $terms['finance_node_id'] ?? $garden])), 'changed_storage_ids' => $changed];
         $bus->emit($operation, $user, 'world.harvest.' . $action, $result); return $result;
     }
-    public function recordHarvest(array $storage, array $plan, string $operation): void
+    public function recordHarvest(array $storage, array $plan, string $operation, ?string $price = null): void
     {
         if ($storage['kind'] === 'backpack') return;
         foreach ($plan['grant'] as $grant) {
             $row = $this->one('craft_inventory', ['storage_id' => $storage['id'], 'slot' => $grant['position']]);
             if (!$row || $grant['inventory_id'] !== null) throw new \LogicException('Harvest batches must not merge.');
-            $this->db->createCommand()->insert('world_harvest_lot', ['inventory_id' => $row['id'], 'harvested_at' => time(), 'operation_id' => $operation])->execute();
+            $this->db->createCommand()->insert('world_harvest_lot', ['inventory_id' => $row['id'], 'harvested_at' => time(), 'spoiled_at' => $price === null ? null : time(), 'price' => $price, 'operation_id' => $operation])->execute();
         }
     }
 }

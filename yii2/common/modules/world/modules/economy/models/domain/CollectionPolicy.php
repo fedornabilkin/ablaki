@@ -43,10 +43,10 @@ class CollectionPolicy
         if (!$unified) $this->access->requireAdmin();
         WalletSchema::requireReady($this->db);
         $node = (new WorldQuery($this->db, $this->access))->node($input['node_id']);
+        if (!$node['owned_by_me']) throw new GameError('FORBIDDEN', 'Правило задаёт владелец объекта.', 403);
         if (!$node['has_finances']) throw new GameError('PARENT_BUDGET_REQUIRED', 'У этого объекта нет отдельного бюджета. Настройте финансы родителя.', 422);
         if ($node['status'] !== 'active') throw new GameError('FINANCE_UNAVAILABLE', 'Объект недоступен.');
         if ($unified) {
-            if (!$node['permissions']['manage']) throw new GameError('FORBIDDEN', 'Правило задаёт владелец объекта.', 403);
             $world = $node['id'] === $node['root_id'];
             if ($world && $input['rate_bps'] === null) throw new GameError('WORLD_RULE_REQUIRED', 'У мира всегда должна быть ставка.', 422);
             $rules = new BudgetRules($this->db);
