@@ -48,7 +48,7 @@ final class NpcMarket
         return [$market, $revision, $revision['raw_profile']['market']];
     }
 
-    private function catalogue(array $revision): array
+    public function catalogue(array $revision): array
     {
         $codes = EconomyRuntime::rawCodes($this->db);
         $rows = (new Query())->from('craft_item')->where(['active' => 1, 'kind' => 'material', 'storage_kind' => 'none', 'code' => $codes])->indexBy('id')->all($this->db);
@@ -76,7 +76,7 @@ final class NpcMarket
             $wallet = Money::parse((string)(new Query())->select('credit')->from('persone')->where(['user_id' => $market['bot_user_id']])->scalar($this->db));
             $reserve = Money::parse($policy['bot_reserve_cr']);
             return ['market' => ['city_id' => (int)$market['city_id'], 'node_id' => (int)$market['node_id'], 'profile_version' => $revision['version'], 'max_quantity' => $policy['max_quantity'],
-                'next_delivery_at' => (int)$market['last_restock_at'] + $policy['refill_seconds'],
+                'next_delivery_at' => $market['last_restock_at'] ? (int)$market['last_restock_at'] + $policy['refill_seconds'] : 0,
                 'buyback_available_cr' => ($wallet->compare($reserve) > 0 ? $wallet->subtract($reserve) : Money::parse('0'))->decimal(),
                 'fees' => array_intersect_key($policy, array_flip(['delivery_bps', 'city_bps', 'owner_bps', 'sell_burn_bps']))],
                 'buy' => ['items' => $stock, 'limits' => $this->purchaseUsage($user, $policy)],
