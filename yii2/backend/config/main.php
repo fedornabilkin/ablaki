@@ -95,6 +95,7 @@ return [
     'as access' => [
         'class' => AccessControl::class,
         'allowActions' => [
+            'referral-contest/index', // Controller checks p-admin for every action.
             'auth-settings/index', // Controller requires p-admin and retains CSRF protection.
             'entity-lookup/index',
             'entity-lookup/cells',

@@ -16,6 +16,7 @@ final class TelegramAuthController extends Controller
             'm261104_120000_telegram_auth.php',
             'm261106_120000_telegram_settings.php',
             'm261106_140000_telegram_unlink.php',
+            'm261204_110000_telegram_binding_history.php',
         ];
         $directory = sys_get_temp_dir() . '/ablaki-telegram-migrations-' . bin2hex(random_bytes(8));
         if (!mkdir($directory, 0700)) throw new \RuntimeException('Cannot prepare Telegram migrations.');

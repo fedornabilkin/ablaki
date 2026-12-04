@@ -55,6 +55,7 @@ final class TelegramAuthController extends Controller
     {
         $user = $this->actor(true);
         return ['telegram' => $this->service()->identity((int)$user->id),
+            'binding_history' => (new \common\services\auth\TelegramBindings(Yii::$app->db))->recentHistory((int)$user->id),
             'world_reward' => (new \common\modules\world\models\domain\TelegramReward(Yii::$app->db))->state((int)$user->id)];
     }
 
@@ -101,6 +102,11 @@ final class TelegramAuthController extends Controller
     private function browserCommand(string $method): array
     {
         $user = $this->actor(false);
+        if ($method === 'complete') {
+            $token = Yii::$app->request->post('wall_visit_token');
+            return $this->service()->complete($this->token('request_id'),$this->token('browser_secret'),
+                $user ? (int)$user->id : null,$user?->auth_key,is_string($token) && strlen($token)===64 ? $token : null);
+        }
         return $this->service()->$method($this->token('request_id'), $this->token('browser_secret'),
             $user ? (int)$user->id : null, $user?->auth_key);
     }
