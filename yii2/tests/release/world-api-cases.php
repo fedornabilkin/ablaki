@@ -5,8 +5,13 @@ new yii\web\Application([
     'id' => 'api', 'basePath' => $yiiRoot . '/api', 'runtimePath' => $app->runtimePath,
     'vendorPath' => $yiiRoot . '/vendor', 'controllerNamespace' => 'api\\controllers',
     'bootstrap' => ['world'], 'container' => $apiConfig['container'],
-    'modules' => ['world' => ['class' => common\modules\world\Module::class,
-        'flags' => ['world_read' => true, 'world_write' => true, 'storage_v2' => true, 'economy_tick' => true]]],
+    'modules' => [
+        'user' => $apiConfig['modules']['user'] + ['class' => dektrium\user\Module::class],
+        'world' => [
+            'class' => common\modules\world\Module::class,
+            'flags' => ['world_read' => true, 'world_write' => true, 'storage_v2' => true, 'economy_tick' => true],
+        ],
+    ],
     'components' => [
         'user' => ['class' => yii\web\User::class, 'identityClass' => CraftIdentity::class, 'enableSession' => false],
         'db' => $db, 'authManager' => $app->authManager,
@@ -22,6 +27,8 @@ try {
     if ($status !== 200) throw new RuntimeException("Personal activity returned $status");
     checkApiJsonSchema($activity, 'object items:list cursor:integer', 'Personal activity');
     require_once __DIR__ . '/notification-api-cases.php';
+    require_once __DIR__ . '/object-rename-api-cases.php';
+    checkObjectRenameApiCases($db, 'craft-test');
     checkNotificationApiCases($db, 'craft-test');
 } finally {
     Yii::$app = $app;
