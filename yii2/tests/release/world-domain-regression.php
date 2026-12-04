@@ -1,5 +1,7 @@
 <?php
 /** Compatible suites share the expensive initial fixture, not each other's mutations. */
+require_once dirname(__DIR__, 2) . '/vendor/autoload.php';
+$apiConfig = require dirname(__DIR__, 2) . '/api/config/main.php';
 require __DIR__ . '/world-economy-runtime.php';
 $fixture = get_defined_vars();
 foreach (['world-event-foundation.php', 'world-craft-refactor.php'] as $suite) {
@@ -14,3 +16,4 @@ foreach (['world-event-foundation.php', 'world-craft-refactor.php'] as $suite) {
     }
 }
 echo "World shared domain regression checks passed.\n";
+require __DIR__ . '/world-api-cases.php';

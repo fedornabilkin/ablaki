@@ -1,0 +1,344 @@
+# fixture	method	URL	status	JSON type and required properties	application error
+portal	GET	v1/bonus/available	200	object items:list refresh_at:integer	-
+portal	GET	v1/bonus/everyday	200	object message:string credit:integer	-
+portal	POST	v1/bonus/everyday	200	object message:string credit:integer	-
+portal	GET	v1/bonus/fund	200	object date:string timezone:string today:integer tomorrow:integer user_today:null user_tomorrow:null	-
+portal	GET	v1/bonus/my-fund	200	object date:string timezone:string today:integer tomorrow:integer user_today:integer user_tomorrow:integer	-
+portal	GET	v1/bonus/recipients	200	object items:list _links:object _meta:object	-
+portal	GET	v1/duel	200	object items:list	-
+portal	HEAD	v1/duel	200	null	-
+portal	POST	v1/duel	400	object name:string message:string code:integer status:integer	-
+portal	DELETE	v1/duel/<id:\d[\d,]*>	409	object name:string message:string code:integer status:integer	-
+portal	GET	v1/duel/history	200	object items:list _links:object _meta:object	-
+portal	GET	v1/duel/history-kons	200	list	-
+portal	GET	v1/duel/my	200	object items:list _links:object _meta:object	-
+portal	POST	v1/duel/play/<id:\d[\d,]*>	422	object errors:list	-
+portal	GET	v1/duel/recent	200	object items:list _links:object _meta:object	-
+portal	DELETE	v1/duel/remove	200	object deleted:integer refunded:integer	-
+portal	GET	v1/duel/stakes	200	list	-
+portal	GET	v1/duel/summary	200	object today:object own:object	-
+portal	GET	v1/exchange	200	object items:list _links:object _meta:object	-
+portal	HEAD	v1/exchange	200	null	-
+portal	POST	v1/exchange	422	object name:string message:string code:integer status:integer	-
+portal	DELETE	v1/exchange/<id:\d[\d,]*>	404	object name:string message:string code:integer status:integer	-
+portal	PUT	v1/exchange/<id:\d[\d,]*>	404	object name:string message:string code:integer status:integer	-
+portal	PATCH	v1/exchange/<id:\d[\d,]*>	404	object name:string message:string code:integer status:integer	-
+portal	GET	v1/exchange/available-count	200	integer	-
+portal	GET	v1/exchange/history	200	object items:list _links:object _meta:object	-
+portal	GET	v1/exchange/my	200	object items:list _links:object _meta:object	-
+portal	GET	v1/exchange/remove	204	null	-
+portal	GET	v1/five	200	object items:list _links:object _meta:object	-
+portal	HEAD	v1/five	200	null	-
+portal	POST	v1/five	400	object name:string message:string code:integer status:integer	-
+portal	DELETE	v1/five/<id:\d[\d,]*>	409	object name:string message:string code:integer status:integer	-
+portal	GET	v1/five/<id:\d[\d,]*>	200	object id:integer user_id:integer user_gamer:integer creator:object player:object username:string username_gamer:string kon:string bank:integer commission:number winner_amount:number last_hod:null status:string user_points:integer gamer_points:integer turn:null created_at:integer updated_at:integer completed_at:integer	-
+portal	HEAD	v1/five/<id:\d[\d,]*>	200	null	-
+portal	GET	v1/five/history	200	object items:list _links:object _meta:object	-
+portal	GET	v1/five/history-kons	200	list	-
+portal	GET	v1/five/my	200	object items:list _links:object _meta:object	-
+portal	POST	v1/five/play/<id:\d[\d,]*>	422	object errors:list	-
+portal	GET	v1/five/recent	200	object items:list _links:object _meta:object	-
+portal	DELETE	v1/five/remove	200	object deleted:integer refunded:integer	-
+portal	GET	v1/five/stakes	200	list	-
+portal	GET	v1/five/summary	200	object today:object own:object	-
+portal	GET	v1/forum-comment	200	object items:list _links:object _meta:object	-
+portal	HEAD	v1/forum-comment	200	null	-
+portal	POST	v1/forum-comment	422	list	-
+portal	POST	v1/forum-comment/<id:\d+>/gift	200	object commentId:integer alreadyGiven:boolean giftedByMe:boolean amount:integer giftCount:integer credit:integer	-
+portal	GET	v1/forum-comment/<id:\d+>/gifts	200	object items:list _links:object _meta:object	-
+portal	GET	v1/forum-comment/<id:\d[\d,]*>	200	object id:integer user_id:integer theme_id:integer comment:string active:integer created_at:integer editable_until:integer can_edit:boolean gift_count:integer gifted_by_me:boolean	-
+portal	HEAD	v1/forum-comment/<id:\d[\d,]*>	200	null	-
+portal	PUT	v1/forum-comment/<id:\d[\d,]*>	422	object name:string message:string code:integer status:integer	-
+portal	PATCH	v1/forum-comment/<id:\d[\d,]*>	422	object name:string message:string code:integer status:integer	-
+portal	GET	v1/forum-comment/my	200	object items:list _links:object _meta:object	-
+portal	GET	v1/forum-theme	200	object items:list _links:object _meta:object	-
+portal	HEAD	v1/forum-theme	200	null	-
+portal	POST	v1/forum-theme	422	list	-
+portal	DELETE	v1/forum-theme/<id:\d+>	403	object name:string message:string code:integer status:integer	-
+portal	PATCH	v1/forum-theme/<id:\d+>/close	403	object name:string message:string code:integer status:integer	-
+portal	POST	v1/forum-theme/<id:\d+>/visit	200	object view:integer	-
+portal	DELETE	v1/forum-theme/<id:\d[\d,]*>	403	object name:string message:string code:integer status:integer	-
+portal	GET	v1/forum-theme/<id:\d[\d,]*>	200	object id:integer user_id:integer title:string created_at:integer last_post:integer view:integer is_private:boolean is_closed:boolean user:object comment_count:integer last_comment_text:string last_comment_username:string last_comment_created_at:integer first_comment_user_id:integer first_comment_username:string can_moderate:boolean can_delete:boolean	-
+portal	HEAD	v1/forum-theme/<id:\d[\d,]*>	200	null	-
+portal	PUT	v1/forum-theme/<id:\d[\d,]*>	403	object name:string message:string code:integer status:integer	-
+portal	PATCH	v1/forum-theme/<id:\d[\d,]*>	403	object name:string message:string code:integer status:integer	-
+portal	GET	v1/forum-theme/my	200	object items:list _links:object _meta:object	-
+portal	GET	v1/history	200	object items:list _links:object _meta:object	-
+portal	HEAD	v1/history	200	null	-
+portal	GET	v1/history/balance	200	object items:list _links:object _meta:object	-
+portal	GET	v1/history/balance-type	200	list	-
+portal	GET	v1/history/rating	200	object items:list _links:object _meta:object	-
+portal	GET	v1/history/rating-type	200	list	-
+portal	GET	v1/orel	200	object items:list _links:object _meta:object	-
+portal	HEAD	v1/orel	200	null	-
+portal	POST	v1/orel	400	object name:string message:string code:integer status:integer	-
+portal	DELETE	v1/orel/<id:\d[\d,]*>	409	object name:string message:string code:integer status:integer	-
+portal	GET	v1/orel/history	200	object items:list _links:object _meta:object	-
+portal	GET	v1/orel/history-kons	200	list	-
+portal	GET	v1/orel/kon-count	200	list	-
+portal	GET	v1/orel/my	200	object items:list _links:object _meta:object	-
+portal	POST	v1/orel/play/<id:\d[\d,]*>	200	list	-
+portal	GET	v1/orel/recent	200	object items:list _links:object _meta:object	-
+portal	DELETE	v1/orel/remove	200	object deleted:integer refunded:integer	-
+portal	GET	v1/orel/remove	405	object name:string message:string code:integer status:integer	-
+portal	GET	v1/orel/stakes	200	list	-
+portal	GET	v1/orel/summary	200	object today:object own:object	-
+portal	GET	v1/rating/everyday	200	boolean	-
+portal	POST	v1/rating/everyday	200	boolean	-
+portal	GET	v1/saper	200	object items:list _links:object _meta:object	-
+portal	HEAD	v1/saper	200	null	-
+portal	POST	v1/saper	400	object name:string message:string code:integer status:integer	-
+portal	DELETE	v1/saper/<id:\d[\d,]*>	409	object name:string message:string code:integer status:integer	-
+portal	POST	v1/saper/double/<id:\d[\d,]*>	200	null	-
+portal	GET	v1/saper/history	200	object items:list _links:object _meta:object	-
+portal	GET	v1/saper/history-kons	200	list	-
+portal	GET	v1/saper/my	200	object items:list _links:object _meta:object	-
+portal	POST	v1/saper/play/<id:\d[\d,]*>	200	list	-
+portal	GET	v1/saper/recent	200	object items:list _links:object _meta:object	-
+portal	DELETE	v1/saper/remove	200	object deleted:integer refunded:integer	-
+portal	GET	v1/saper/remove	405	object name:string message:string code:integer status:integer	-
+portal	GET	v1/saper/stakes	200	list	-
+portal	GET	v1/saper/start/<id:\d[\d,]*>	400	object name:string message:string code:integer status:integer	-
+portal	POST	v1/saper/start/<id:\d[\d,]*>	400	object name:string message:string code:integer status:integer	-
+portal	GET	v1/saper/summary	200	object today:object own:object	-
+portal	GET	v1/stat	200	object users:integer games:object forum:object transfers:integer exchange:integer periods:object visitors_today:integer charts:object topRating:list	-
+portal	HEAD	v1/stat	200	object users:integer games:object forum:object transfers:integer exchange:integer periods:object visitors_today:integer charts:object topRating:list	-
+portal	GET	v1/stat/recent-games	400	object name:string message:string code:integer status:integer	-
+portal	GET	v1/stat/top	200	object items:list _links:object _meta:object	-
+portal	GET	v1/stat/user/<login:[-a-zA-Z0-9_\.@]+>	200	object games:object forum:object exchange:integer	-
+portal	GET	v1/tips/random	200	null	-
+portal	GET	v1/transfer	200	object items:list _links:object _meta:object	-
+portal	HEAD	v1/transfer	200	null	-
+portal	POST	v1/transfer	422	object name:string message:string code:integer status:integer	-
+portal	DELETE	v1/transfer/<id:\d[\d,]*>	404	object name:string message:string code:integer status:integer	-
+portal	GET	v1/transfer/<id:\d[\d,]*>	404	object name:string message:string code:integer status:integer	-
+portal	HEAD	v1/transfer/<id:\d[\d,]*>	404	object name:string message:string code:integer status:integer	-
+portal	PUT	v1/transfer/<id:\d[\d,]*>	404	object name:string message:string code:integer status:integer	-
+portal	PATCH	v1/transfer/<id:\d[\d,]*>	404	object name:string message:string code:integer status:integer	-
+portal	GET	v1/transfer/history	200	object items:list _links:object _meta:object	-
+portal	GET	v1/users	200	object items:list _links:object _meta:object	-
+portal	HEAD	v1/users	200	null	-
+portal	GET	v1/users/data	200	object user:string fieldName:string	-
+portal	POST	v1/users/heartbeat	200	object count:integer windowSeconds:integer	-
+portal	GET	v1/users/last	200	object items:list _links:object _meta:object	-
+portal	GET	v1/users/online	200	object items:list _links:object _meta:object	-
+portal	GET	v1/users/online-count	200	object count:integer windowSeconds:integer	-
+portal	GET	v1/users/profile	200	object id:integer created_at:integer last_login_at:integer latest_activity:null username:string person:object is_online:boolean email:string	-
+portal	GET	v1/users/referrals	200	object items:list _links:object _meta:object	-
+portal	GET	v1/users/visited	200	object items:list _links:object _meta:object	-
+portal	PATCH	v1/users/wall	422	object errors:object	-
+portal	GET	v1/users/wall/<login:[-a-zA-Z0-9_\.@]+>	200	object id:integer created_at:integer last_login_at:integer latest_activity:null username:string person:object is_online:boolean	-
+world	GET	v1/notifications	200	object items:list next_cursor:null unread_count:integer	-
+world	POST	v1/notifications/<id:\d+>/read	404	object code:string message:string	NOTIFICATION_NOT_FOUND
+world	POST	v1/notifications/read-all	422	object code:string message:string	INVALID_REQUEST_KEY
+world	GET	v1/notifications/unread-count	200	object unread_count:integer	-
+world	GET	v1/world	200	object contract_version:integer server_time:integer capabilities:object world:object regions:object home_node_id:integer	-
+world	GET	v1/world/achievements	200	object items:list _meta:object	-
+world	POST	v1/world/achievements/publish	422	object code:string message:string details:object	INVALID_ACHIEVEMENT
+world	POST	v1/world/achievements/publish-preview	422	object code:string message:string details:object	INVALID_ACHIEVEMENT
+world	GET	v1/world/activity	422	object code:string message:string details:object	INVALID_ID
+world	GET	v1/world/activity/absence	200	object period:null	-
+world	POST	v1/world/activity/absence/read	422	object code:string message:string details:object	INVALID_VERSION
+world	POST	v1/world/beds/<id:\d+>/cancel	422	object code:string message:string details:object	INVALID_COMMAND
+world	POST	v1/world/beds/<id:\d+>/cancel-preview	403	object code:string message:string details:object	BED_UNAVAILABLE
+world	GET	v1/world/beds/<id:\d+>/cultivation	403	object code:string message:string details:object	BED_UNAVAILABLE
+world	POST	v1/world/beds/<id:\d+>/dig	422	object code:string message:string details:object	INVALID_COMMAND
+world	POST	v1/world/beds/<id:\d+>/dig-preview	403	object code:string message:string details:object	BED_UNAVAILABLE
+world	POST	v1/world/beds/<id:\d+>/harvest	422	object code:string message:string details:object	INVALID_COMMAND
+world	POST	v1/world/beds/<id:\d+>/harvest-preview	403	object code:string message:string details:object	BED_UNAVAILABLE
+world	POST	v1/world/beds/<id:\d+>/sow	422	object code:string message:string details:object	INVALID_ID
+world	POST	v1/world/beds/<id:\d+>/sow-preview	422	object code:string message:string details:object	INVALID_ID
+world	POST	v1/world/beds/<id:\d+>/water	422	object code:string message:string details:object	INVALID_COMMAND
+world	POST	v1/world/beds/<id:\d+>/water-preview	403	object code:string message:string details:object	BED_UNAVAILABLE
+world	GET	v1/world/builds	200	object items:list _links:object _meta:object	-
+world	POST	v1/world/builds	422	object code:string message:string details:object	INVALID_BUILD
+world	GET	v1/world/builds/<id:\d+>	200	object build:object work:list	-
+world	POST	v1/world/builds/<id:\d+>/cancel	422	object code:string message:string details:object	INVALID_REQUEST_KEY
+world	POST	v1/world/builds/<id:\d+>/heartbeat	422	object code:string message:string details:object	INVALID_REQUEST_KEY
+world	POST	v1/world/builds/<id:\d+>/settings	422	object code:string message:string details:object	INVALID_REQUEST_KEY
+world	POST	v1/world/builds/<id:\d+>/start	422	object code:string message:string details:object	INVALID_REQUEST_KEY
+world	POST	v1/world/builds/<id:\d+>/stop	422	object code:string message:string details:object	INVALID_REQUEST_KEY
+world	GET	v1/world/builds/active	200	object build:null	-
+world	GET	v1/world/casino	404	object code:string message:string details:object	CASINO_UNAVAILABLE
+world	GET	v1/world/chronicle	200	object items:list spotlight:null next_cursor:null cursor:integer reset:boolean stream_enabled:boolean server_time:integer	-
+world	GET	v1/world/crops	200	object items:list _meta:object	-
+world	POST	v1/world/crops/publish	422	object code:string message:string details:object	INVALID_CROP
+world	POST	v1/world/crops/publish-preview	422	object code:string message:string details:object	INVALID_CROP
+world	GET	v1/world/economy	200	object enabled:boolean profile_version:integer world_instance:string can_fund_goals:boolean personal_credit_cr:string target_start_credit_cr:string starter_funding:null starter_funding_mode:string second_milestone_day:integer admission:object health:object goals:list checklist_steps:list telegram_reward:null development:object quotas:list feedback_path:string server_time:integer	-
+world	GET	v1/world/economy/automation	200	object enabled:boolean	-
+world	POST	v1/world/economy/buy-elixir	422	object code:string message:string details:object	INVALID_ID
+world	POST	v1/world/economy/food	422	object code:string message:string details:object	INVALID_CODE
+world	POST	v1/world/economy/goals/claim	422	object code:string message:string details:object	INVALID_CODE
+world	POST	v1/world/economy/goals/fund	403	object code:string message:string details:object	FORBIDDEN
+world	GET	v1/world/economy/history	200	object items:list _meta:object server_time:integer	-
+world	GET	v1/world/economy/kitchen/<id:\d+>	403	object code:string message:string details:object	KITCHEN_UNAVAILABLE
+world	GET	v1/world/economy/progression	200	object craft:list professions:list extraction_work:null server_time:integer	-
+world	GET	v1/world/economy/storage/<id:\d+>	200	object storage_id:integer kind:string capacity:integer options:list profile_version:integer writable:boolean server_time:integer	-
+world	POST	v1/world/economy/storage/<id:\d+>/expand	422	object code:string message:string details:object	INVALID_COMMAND
+world	POST	v1/world/economy/storage/<id:\d+>/expand-preview	422	object code:string message:string details:object	INVALID_CODE
+world	GET	v1/world/equipment/<id:\d+>/wear	200	object instance_id:integer name:string storage_id:integer storage_kind:string return_node_id:null durability:integer max_durability:integer exposure_class:string daily_wear:integer items:list _meta:object server_time:integer	-
+world	GET	v1/world/events	422	object code:string message:string details:object	INVALID_ID
+world	GET	v1/world/markets/<id:\d+>	409	object code:string message:string details:object	MARKET_UNAVAILABLE
+world	POST	v1/world/markets/<id:\d+>/trade	422	object code:string message:string details:object	INVALID_TRADE
+world	GET	v1/world/nodes/<id:\d+>	200	object id:integer type:string parent_id:null root_id:integer code:string name:string label:string status:string visibility:string revision:integer portable:boolean map:object has_finances:boolean coordinates:object footprint:null child_count:integer treasury_enabled:boolean presence_count:integer is_here:boolean descendant_count:integer population_total:integer owned_by_me:boolean details:object permissions:object actions:list can_contain_nodes:boolean extensions:list owner:object	-
+world	GET	v1/world/nodes/<id:\d+>/actions	200	object items:list	-
+world	POST	v1/world/nodes/<id:\d+>/archive	403	object code:string message:string details:object	FORBIDDEN
+world	POST	v1/world/nodes/<id:\d+>/archive-preview	403	object code:string message:string details:object	FORBIDDEN
+world	POST	v1/world/nodes/<id:\d+>/budget-grant	422	object code:string message:string details:object	INVALID_GRANT
+world	POST	v1/world/nodes/<id:\d+>/budget-grant-preview	422	object code:string message:string details:object	INVALID_GRANT
+world	GET	v1/world/nodes/<id:\d+>/building-operation	403	object code:string message:string details:object	BUILDING_OWNER_REQUIRED
+world	POST	v1/world/nodes/<id:\d+>/building-pause	422	object code:string message:string details:object	INVALID_COMMAND
+world	POST	v1/world/nodes/<id:\d+>/building-pause-preview	403	object code:string message:string details:object	BUILDING_OWNER_REQUIRED
+world	GET	v1/world/nodes/<id:\d+>/building-repair	403	object code:string message:string details:object	BUILDING_OWNER_REQUIRED
+world	POST	v1/world/nodes/<id:\d+>/building-repair	422	object code:string message:string details:object	INVALID_COMMAND
+world	POST	v1/world/nodes/<id:\d+>/building-repair-preview	403	object code:string message:string details:object	BUILDING_OWNER_REQUIRED
+world	POST	v1/world/nodes/<id:\d+>/building-resume	422	object code:string message:string details:object	INVALID_COMMAND
+world	POST	v1/world/nodes/<id:\d+>/building-resume-preview	403	object code:string message:string details:object	BUILDING_OWNER_REQUIRED
+world	GET	v1/world/nodes/<id:\d+>/campsite	403	object code:string message:string details:object	CAMPSITE_OWNER_REQUIRED
+world	GET	v1/world/nodes/<id:\d+>/children	200	object items:list _meta:object	-
+world	POST	v1/world/nodes/<id:\d+>/collect	422	object code:string message:string details:object	INVALID_COMMAND
+world	POST	v1/world/nodes/<id:\d+>/collect-preview	403	object code:string message:string details:object	FINANCE_OWNER_REQUIRED
+world	GET	v1/world/nodes/<id:\d+>/construction	403	object code:string message:string details:object	CONSTRUCTION_FORBIDDEN
+world	POST	v1/world/nodes/<id:\d+>/construction-cancel	422	object code:string message:string details:object	INVALID_COMMAND
+world	POST	v1/world/nodes/<id:\d+>/construction-cancel-preview	403	object code:string message:string details:object	CONSTRUCTION_FORBIDDEN
+world	POST	v1/world/nodes/<id:\d+>/construction-pause	422	object code:string message:string details:object	INVALID_COMMAND
+world	POST	v1/world/nodes/<id:\d+>/construction-pause-preview	403	object code:string message:string details:object	CONSTRUCTION_FORBIDDEN
+world	POST	v1/world/nodes/<id:\d+>/construction-resume	422	object code:string message:string details:object	INVALID_COMMAND
+world	POST	v1/world/nodes/<id:\d+>/construction-resume-preview	403	object code:string message:string details:object	CONSTRUCTION_FORBIDDEN
+world	POST	v1/world/nodes/<id:\d+>/demolish	422	object code:string message:string details:object	INVALID_COMMAND
+world	POST	v1/world/nodes/<id:\d+>/demolish-preview	403	object code:string message:string details:object	DEMOLITION_OWNER_REQUIRED
+world	GET	v1/world/nodes/<id:\d+>/demolition	403	object code:string message:string details:object	DEMOLITION_OWNER_REQUIRED
+world	GET	v1/world/nodes/<id:\d+>/demolitions	403	object code:string message:string details:object	DEMOLITION_OWNER_REQUIRED
+world	GET	v1/world/nodes/<id:\d+>/economy	200	object node_id:integer finance_node_id:integer has_finances:boolean currency:string balances:null can_view_finances:boolean collection_rule:null unified_budget:boolean child_policy:null treasury_enabled:boolean can_invest:boolean can_grant:boolean grant_targets:list grant_preview:string grant_execute:string wallet_ready:boolean treasury_catching_up:boolean collect_available:boolean can_pay:boolean entries:object server_time:integer	-
+world	POST	v1/world/nodes/<id:\d+>/equipment-expand	422	object code:string message:string details:object	INVALID_EXPANSION
+world	POST	v1/world/nodes/<id:\d+>/equipment-expand-preview	422	object code:string message:string details:object	INVALID_EXPANSION
+world	GET	v1/world/nodes/<id:\d+>/equipment-expansion	403	object code:string message:string details:object	EXPANSION_OWNER_REQUIRED
+world	GET	v1/world/nodes/<id:\d+>/finance-hierarchy	403	object code:string message:string details:object	FINANCE_OWNER_REQUIRED
+world	POST	v1/world/nodes/<id:\d+>/finance-policy	422	object code:string message:string details:object	INVALID_FINANCE_POLICY
+world	POST	v1/world/nodes/<id:\d+>/finance-policy-preview	422	object code:string message:string details:object	INVALID_FINANCE_POLICY
+world	GET	v1/world/nodes/<id:\d+>/finance-report	403	object code:string message:string details:object	FINANCE_OWNER_REQUIRED
+world	GET	v1/world/nodes/<id:\d+>/garden	403	object code:string message:string details:object	GARDEN_SITE_REQUIRED
+world	POST	v1/world/nodes/<id:\d+>/garden-buy	422	object code:string message:string details:object	INVALID_GARDEN
+world	POST	v1/world/nodes/<id:\d+>/garden-buy-preview	422	object code:string message:string details:object	INVALID_GARDEN
+world	POST	v1/world/nodes/<id:\d+>/garden-expand	422	object code:string message:string details:object	INVALID_GARDEN
+world	POST	v1/world/nodes/<id:\d+>/garden-expand-preview	422	object code:string message:string details:object	INVALID_GARDEN
+world	POST	v1/world/nodes/<id:\d+>/garden-publish	422	object code:string message:string details:object	INVALID_GARDEN
+world	POST	v1/world/nodes/<id:\d+>/garden-publish-preview	422	object code:string message:string details:object	INVALID_GARDEN
+world	POST	v1/world/nodes/<id:\d+>/garden-withdraw	422	object code:string message:string details:object	INVALID_COMMAND
+world	POST	v1/world/nodes/<id:\d+>/garden-withdraw-preview	403	object code:string message:string details:object	GARDEN_SITE_REQUIRED
+world	GET	v1/world/nodes/<id:\d+>/ground	409	object code:string message:string details:object	TRAVEL_REQUIRED
+world	POST	v1/world/nodes/<id:\d+>/ground-drop	422	object code:string message:string details:object	INVALID_COMMAND
+world	POST	v1/world/nodes/<id:\d+>/ground-pick	422	object code:string message:string details:object	INVALID_COMMAND
+world	GET	v1/world/nodes/<id:\d+>/harvest	404	object code:string message:string details:object	STORAGE_UNAVAILABLE
+world	POST	v1/world/nodes/<id:\d+>/harvest-buy	422	object code:string message:string details:object	INVALID_HARVEST
+world	POST	v1/world/nodes/<id:\d+>/harvest-buy-preview	422	object code:string message:string details:object	INVALID_HARVEST
+world	POST	v1/world/nodes/<id:\d+>/harvest-price	422	object code:string message:string details:object	INVALID_HARVEST
+world	POST	v1/world/nodes/<id:\d+>/harvest-price-preview	422	object code:string message:string details:object	INVALID_HARVEST
+world	POST	v1/world/nodes/<id:\d+>/harvest-withdraw	422	object code:string message:string details:object	INVALID_HARVEST
+world	POST	v1/world/nodes/<id:\d+>/harvest-withdraw-preview	422	object code:string message:string details:object	INVALID_HARVEST
+world	GET	v1/world/nodes/<id:\d+>/housing	403	object code:string message:string details:object	HOUSING_OWNER_REQUIRED
+world	POST	v1/world/nodes/<id:\d+>/housing-leave	422	object code:string message:string details:object	INVALID_COMMAND
+world	POST	v1/world/nodes/<id:\d+>/housing-leave-preview	403	object code:string message:string details:object	HOUSING_OWNER_REQUIRED
+world	POST	v1/world/nodes/<id:\d+>/housing-lodge	422	object code:string message:string details:object	INVALID_COMMAND
+world	POST	v1/world/nodes/<id:\d+>/housing-lodge-preview	403	object code:string message:string details:object	HOUSING_OWNER_REQUIRED
+world	POST	v1/world/nodes/<id:\d+>/invest	422	object code:string message:string details:object	INVALID_INVESTMENT
+world	POST	v1/world/nodes/<id:\d+>/invest-preview	422	object code:string message:string details:object	INVALID_INVESTMENT
+world	GET	v1/world/nodes/<id:\d+>/map	200	object node_id:integer bounds:object equipment_cells:list items:list cells:list can_expand:boolean exploration:object pricing:object	-
+world	POST	v1/world/nodes/<id:\d+>/map-buy	422	object code:string message:string details:object	INVALID_MAP_CELL
+world	POST	v1/world/nodes/<id:\d+>/map-buy-preview	422	object code:string message:string details:object	INVALID_MAP_CELL
+world	POST	v1/world/nodes/<id:\d+>/map-explore	422	object code:string message:string details:object	INVALID_MAP_CELL
+world	POST	v1/world/nodes/<id:\d+>/map-explore-preview	422	object code:string message:string details:object	INVALID_MAP_CELL
+world	POST	v1/world/nodes/<id:\d+>/move	403	object code:string message:string details:object	FORBIDDEN
+world	POST	v1/world/nodes/<id:\d+>/move-preview	403	object code:string message:string details:object	FORBIDDEN
+world	GET	v1/world/nodes/<id:\d+>/navigation	200	object node:object breadcrumbs:list parent_id:null siblings:object	-
+world	GET	v1/world/nodes/<id:\d+>/nights	403	object code:string message:string details:object	NIGHT_OWNER_REQUIRED
+world	GET	v1/world/nodes/<id:\d+>/obligations	403	object code:string message:string details:object	FINANCE_OWNER_REQUIRED
+world	POST	v1/world/nodes/<id:\d+>/order-cancel	422	object code:string message:string details:object	INVALID_ID
+world	POST	v1/world/nodes/<id:\d+>/order-cancel-preview	422	object code:string message:string details:object	INVALID_ID
+world	POST	v1/world/nodes/<id:\d+>/order-deliver	422	object code:string message:string details:object	INVALID_ID
+world	POST	v1/world/nodes/<id:\d+>/order-deliver-preview	422	object code:string message:string details:object	INVALID_ID
+world	GET	v1/world/nodes/<id:\d+>/order-items	409	object code:string message:string details:object	ORDER_SETTLEMENT_UNAVAILABLE
+world	POST	v1/world/nodes/<id:\d+>/order-publish	422	object code:string message:string details:object	INVALID_ID
+world	POST	v1/world/nodes/<id:\d+>/order-publish-preview	422	object code:string message:string details:object	INVALID_ID
+world	GET	v1/world/nodes/<id:\d+>/order-stock	422	object code:string message:string details:object	INVALID_ID
+world	GET	v1/world/nodes/<id:\d+>/orders	409	object code:string message:string details:object	ORDER_SETTLEMENT_UNAVAILABLE
+world	POST	v1/world/nodes/<id:\d+>/pay	422	object code:string message:string details:object	INVALID_ID
+world	POST	v1/world/nodes/<id:\d+>/pay-preview	422	object code:string message:string details:object	INVALID_ID
+world	GET	v1/world/nodes/<id:\d+>/placement-options	200	object node_id:integer items:list	-
+world	GET	v1/world/nodes/<id:\d+>/premises	409	object code:string message:string details:object	PREMISES_PLACE_UNAVAILABLE
+world	POST	v1/world/nodes/<id:\d+>/premises-buy	422	object code:string message:string details:object	INVALID_ID
+world	POST	v1/world/nodes/<id:\d+>/premises-buy-preview	422	object code:string message:string details:object	INVALID_ID
+world	POST	v1/world/nodes/<id:\d+>/premises-publish	422	object code:string message:string details:object	INVALID_PREMISES
+world	POST	v1/world/nodes/<id:\d+>/premises-publish-preview	422	object code:string message:string details:object	INVALID_PREMISES
+world	POST	v1/world/nodes/<id:\d+>/premises-withdraw	422	object code:string message:string details:object	INVALID_ID
+world	POST	v1/world/nodes/<id:\d+>/premises-withdraw-preview	422	object code:string message:string details:object	INVALID_ID
+world	GET	v1/world/nodes/<id:\d+>/presence	200	object enabled:boolean ground_enabled:boolean current:object items:list ttl:integer server_time:integer destination:object	-
+world	POST	v1/world/nodes/<id:\d+>/presence	422	object code:string message:string details:object	INVALID_COMMAND
+world	POST	v1/world/nodes/<id:\d+>/repair-contract	422	object code:string message:string details:object	INVALID_ID
+world	POST	v1/world/nodes/<id:\d+>/repair-contract-preview	422	object code:string message:string details:object	INVALID_ID
+world	GET	v1/world/nodes/<id:\d+>/repair-contracts	403	object code:string message:string details:object	BUILDING_OWNER_REQUIRED
+world	GET	v1/world/nodes/<id:\d+>/shelter	403	object code:string message:string details:object	SHELTER_SITE_REQUIRED
+world	POST	v1/world/nodes/<id:\d+>/shelter-claim	422	object code:string message:string details:object	INVALID_COMMAND
+world	POST	v1/world/nodes/<id:\d+>/shelter-claim-preview	422	object code:string message:string details:object	INVALID_COMMAND
+world	POST	v1/world/nodes/<id:\d+>/shelter-deploy	422	object code:string message:string details:object	INVALID_COMMAND
+world	POST	v1/world/nodes/<id:\d+>/shelter-deploy-preview	422	object code:string message:string details:object	INVALID_COMMAND
+world	POST	v1/world/nodes/<id:\d+>/shelter-fold	422	object code:string message:string details:object	INVALID_COMMAND
+world	POST	v1/world/nodes/<id:\d+>/shelter-fold-preview	422	object code:string message:string details:object	INVALID_COMMAND
+world	POST	v1/world/nodes/<id:\d+>/shelter-leave	422	object code:string message:string details:object	INVALID_COMMAND
+world	POST	v1/world/nodes/<id:\d+>/shelter-leave-preview	422	object code:string message:string details:object	INVALID_COMMAND
+world	POST	v1/world/nodes/<id:\d+>/shelter-lodge	422	object code:string message:string details:object	INVALID_COMMAND
+world	POST	v1/world/nodes/<id:\d+>/shelter-lodge-preview	422	object code:string message:string details:object	INVALID_COMMAND
+world	POST	v1/world/nodes/<id:\d+>/shelter-repair	422	object code:string message:string details:object	INVALID_COMMAND
+world	POST	v1/world/nodes/<id:\d+>/shelter-repair-preview	422	object code:string message:string details:object	INVALID_COMMAND
+world	GET	v1/world/nodes/<id:\d+>/statistics	200	object items:list	-
+world	POST	v1/world/nodes/<id:\d+>/supplies-gather	422	object code:string message:string details:object	INVALID_COMMAND
+world	POST	v1/world/nodes/<id:\d+>/supplies-gather-preview	403	object code:string message:string details:object	CAMPSITE_OWNER_REQUIRED
+world	POST	v1/world/nodes/<id:\d+>/supplies-starter	422	object code:string message:string details:object	INVALID_COMMAND
+world	POST	v1/world/nodes/<id:\d+>/supplies-starter-preview	403	object code:string message:string details:object	CAMPSITE_OWNER_REQUIRED
+world	GET	v1/world/nodes/<id:\d+>/treasury-receipts	403	object code:string message:string details:object	FINANCE_OWNER_REQUIRED
+world	GET	v1/world/nodes/<id:\d+>/warehouse	403	object code:string message:string details:object	STORAGE_FORBIDDEN
+world	POST	v1/world/nodes/<id:\d+>/warehouse-expand	422	object code:string message:string details:object	INVALID_COMMAND
+world	POST	v1/world/nodes/<id:\d+>/warehouse-expand-preview	403	object code:string message:string details:object	STORAGE_FORBIDDEN
+world	GET	v1/world/notification-preferences	200	object items:list quiet_hours_behavior:string	-
+world	POST	v1/world/notification-preferences	422	object code:string message:string details:object	INVALID_NOTIFICATION_PREFERENCE
+world	GET	v1/world/notifications	200	object items:list unread_count:integer _meta:object server_time:integer	-
+world	POST	v1/world/notifications/<id:\d+>/read	404	object code:string message:string details:object	NOTIFICATION_NOT_FOUND
+world	GET	v1/world/objects	200	object items:list _links:object _meta:object	-
+world	GET	v1/world/objects/<id:\d+>	200	object id:integer parent_id:null root_id:integer template_id:integer hierarchy_level:integer node_type:string name:string status:string visibility:string owner_user_id:null building_kind:null position_x:integer position_y:integer revision:integer	-
+world	GET	v1/world/objects/<id:\d+>/budget	403	object code:string message:string details:object	OWNER_REQUIRED
+world	POST	v1/world/objects/<id:\d+>/budget	422	object code:string message:string details:object	INVALID_AMOUNT
+world	GET	v1/world/objects/<id:\d+>/gather	403	object code:string message:string details:object	OWNER_REQUIRED
+world	POST	v1/world/objects/<id:\d+>/gather	422	object code:string message:string details:object	INVALID_REQUEST_KEY
+world	GET	v1/world/objects/<id:\d+>/mining	422	object code:string message:string details:object	MINING_UNAVAILABLE
+world	POST	v1/world/objects/<id:\d+>/mining/heartbeat	422	object code:string message:string details:object	INVALID_REQUEST_KEY
+world	POST	v1/world/objects/<id:\d+>/mining/settings	422	object code:string message:string details:object	INVALID_EMPLOYMENT
+world	POST	v1/world/objects/<id:\d+>/mining/start	422	object code:string message:string details:object	INVALID_REQUEST_KEY
+world	POST	v1/world/objects/<id:\d+>/mining/stop	422	object code:string message:string details:object	INVALID_REQUEST_KEY
+world	POST	v1/world/objects/<id:\d+>/rename	422	object code:string message:string details:object	INVALID_EXPECTED_NAME
+world	POST	v1/world/objects/<id:\d+>/repair	422	object code:string message:string details:object	INVALID_REQUEST_KEY
+world	POST	v1/world/objects/<id:\d+>/starter-reserve	422	object code:string message:string details:object	INVALID_STARTER_RESERVE
+world	GET	v1/world/onboarding	200	object world_id:integer joined:boolean starter_site_id:integer joined_at:integer grace_until:integer server_time:integer join_available:boolean	-
+world	POST	v1/world/onboarding/join	422	object code:string message:string details:object	INVALID_COMMAND
+world	POST	v1/world/onboarding/preview	422	object code:string message:string details:object	INVALID_ID
+world	GET	v1/world/professions	200	object items:list _meta:object server_time:integer	-
+world	POST	v1/world/professions/<id:\d+>/enroll	422	object code:string message:string details:object	INVALID_COMMAND
+world	POST	v1/world/professions/<id:\d+>/enroll-preview	404	object code:string message:string details:object	PROFESSION_UNAVAILABLE
+world	POST	v1/world/professions/<id:\d+>/level-up	422	object code:string message:string details:object	INVALID_COMMAND
+world	POST	v1/world/professions/<id:\d+>/level-up-preview	404	object code:string message:string details:object	PROFESSION_UNAVAILABLE
+world	POST	v1/world/professions/publish	422	object code:string message:string details:object	INVALID_PROFESSION
+world	POST	v1/world/professions/publish-preview	422	object code:string message:string details:object	INVALID_PROFESSION
+world	GET	v1/world/start	200	object node:object funding:null starter_funding:null	-
+world	POST	v1/world/start	422	object code:string message:string details:object	INVALID_ID
+world	GET	v1/world/storage/<id:\d+>	200	object storage:object items:list slots:list container:null location:object _meta:object server_time:integer writable:boolean	-
+world	POST	v1/world/storage/chest-repair	422	object code:string message:string details:object	INVALID_ID
+world	POST	v1/world/storage/chest-repair-preview	422	object code:string message:string details:object	INVALID_ID
+world	POST	v1/world/storage/recover	422	object code:string message:string details:object	INVALID_ID
+world	GET	v1/world/storage/recovery	200	object items:list recovery_storage_id:null writable:boolean _meta:object server_time:integer	-
+world	POST	v1/world/storage/recovery-preview	422	object code:string message:string details:object	INVALID_ID
+world	POST	v1/world/storage/transfer	422	object code:string message:string details:object	INVALID_ID
+world	POST	v1/world/storage/transfer-preview	422	object code:string message:string details:object	INVALID_ID
+world	GET	v1/world/storages	200	object items:list server_time:integer	-
+world	GET	v1/world/templates	422	object code:string message:string details:object	INVALID_ID
+world	GET	v1/world/workspace	422	object code:string message:string details:object	INVALID_ID
+world	POST	v1/world/workspace/craft	422	object code:string message:string details:object	INVALID_ID
+world	POST	v1/world/workspace/preview	422	object code:string message:string details:object	INVALID_ID

@@ -156,6 +156,10 @@ jobs:
           bash deploy/tests/pipeline.sh
           bash deploy/tests/production-release.sh
           python3 deploy/tests/world-socket-route.py
+      - name: Run isolated PHP unit tests
+        run: python3 deploy/unit-tests.py
+      - name: Check the local HTTP API
+        run: python3 deploy/tests/api-http.py
       - name: Check authentication, rewards, refunds and API routes
         working-directory: yii2
         run: |

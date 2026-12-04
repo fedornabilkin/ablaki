@@ -67,7 +67,8 @@ if (($argv[1] ?? '') === 'worker') {
     exit(0);
 }
 // Exercise the real API proxy configuration without trusting headers inserted by the test.
-$requestConfig = (require dirname(__DIR__, 2) . '/api/config/main.php')['components']['request'];
+$dispatchConfig = require dirname(__DIR__, 2) . '/api/config/main.php';
+$requestConfig = $dispatchConfig['components']['request'];
 $originalServer = $_SERVER;
 try {
     foreach ([
@@ -211,6 +212,9 @@ tgCheck($settings->read()['enabled'], 'provider enabled by default');
 $settings->registerBot('12345', 'AblakinTestBot');
 putenv('TELEGRAM_AUTH_API_KEY=' . $config->apiKey);
 $_SERVER['REQUEST_METHOD'] = 'POST'; $_SERVER['HTTPS'] = 'on';
+require_once __DIR__ . '/api-dispatch.php';
+require __DIR__ . '/telegram-api-cases.php';
+$_SERVER['REQUEST_METHOD'] = 'POST';
 $app->request->headers->set('Accept', 'application/json');
 $app->request->setBodyParams(['request_id' => $r['id'], 'telegram_user_id' => '1234567890123', 'approve' => true]);
 $app->request->headers->set('Authorization', 'Bearer browser-not-bot');

@@ -1,5 +1,5 @@
 <?php
-// Inspect the real API route configuration without opening a database or executing actions.
+// Enumerate real URL rules. The default CLI run also exercises their contracts on disposable SQLite.
 defined('YII_ENABLE_ERROR_HANDLER') || define('YII_ENABLE_ERROR_HANDLER', false);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 require dirname(__DIR__, 2) . '/vendor/yiisoft/yii2/Yii.php';
@@ -34,22 +34,34 @@ function routeLeaves($rules): array {
     }
     return $leaves;
 }
+function apiVariants(string $name, string $route): array {
+    if (preg_match('~<(\w+):([a-z-]+(?:\|[a-z-]+)+)>~', $name, $match)) {
+        $variants = [];
+        foreach (explode('|', $match[2]) as $value) {
+            $variants = array_merge($variants, apiVariants(str_replace($match[0], $value, $name),
+                str_replace('<' . $match[1] . '>', $value, $route)));
+        }
+        return $variants;
+    }
+    return [[$name, $route]];
+}
+
 $rows = []; $missing = []; $duplicates = []; $seen = [];
 foreach (routeLeaves($app->urlManager->rules) as $rule) {
-    // Server-rendered craft navigation has dynamic controllers, not JSON API operations.
-    if (strpos($rule->route, '<') !== false) continue;
-    $resolved = $app->createController($rule->route);
-    $action = null; $error = null;
-    try { $action = $resolved ? $resolved[0]->createAction($resolved[1]) : null; }
-    catch (Throwable $failure) { $error = $failure->getMessage(); }
-    $row = ['methods' => $rule->verb ?: ['*'], 'pattern' => $rule->name, 'route' => $rule->route,
-        'handler' => $action ? get_class($action->controller) . '::' . ($action instanceof yii\base\InlineAction ? $action->actionMethod : get_class($action)) : null];
-    $rows[] = $row;
-    if (!$action) $missing[] = $row + ['error' => $error];
-    foreach ($row['methods'] as $method) {
-        $key = $method . ' ' . $rule->pattern;
-        if (isset($seen[$key])) $duplicates[] = [$seen[$key], $row];
-        $seen[$key] = $row;
+    // These two rules serve server-rendered craft pages.
+    if (str_starts_with($rule->route, 'world/craft/<controller>')) continue;
+    foreach (apiVariants($rule->name, $rule->route) as [$pattern, $route]) {
+        $resolved = $app->createController($route);
+        $action = $resolved ? $resolved[0]->createAction($resolved[1]) : null;
+        $row = ['methods' => $rule->verb ?: ['*'], 'pattern' => $pattern, 'route' => $route,
+            'handler' => $action ? get_class($action->controller) . '::' . ($action instanceof yii\base\InlineAction ? $action->actionMethod : get_class($action)) : null];
+        $rows[] = $row;
+        if (!$action) $missing[] = $row;
+        foreach ($row['methods'] as $method) {
+            $key = $method . ' ' . $pattern;
+            if (isset($seen[$key])) $duplicates[] = [$seen[$key], $row];
+            $seen[$key] = $row;
+        }
     }
 }
 $result = ['routes' => $rows, 'missing_actions' => $missing, 'duplicate_patterns' => $duplicates];
@@ -58,5 +70,9 @@ else {
     echo count($rows) . ' route rules; ' . count($missing) . ' missing actions; ' . count($duplicates) . " duplicate patterns\n";
     foreach ($missing as $row) echo 'MISSING ' . implode(',', $row['methods']) . ' ' . $row['pattern'] . ' -> ' . $row['route'] . PHP_EOL;
     foreach ($duplicates as $pair) echo 'DUPLICATE ' . $pair[1]['pattern'] . ' -> ' . $pair[1]['route'] . PHP_EOL;
+}
+if (!$missing && !$duplicates && !in_array('--json', $argv, true)) {
+    require __DIR__ . '/api-operation-contracts.php';
+    checkApiOperations($app, $rows);
 }
 exit($missing || $duplicates ? 1 : 0);

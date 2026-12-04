@@ -30,27 +30,11 @@ function routeCheck(bool $condition, string $message): void
     echo 'PASS ' . $message . PHP_EOL;
 }
 
+require_once __DIR__ . '/api-dispatch.php';
+
 function dispatch(string $method, string $path, bool $authenticated = false, array $query = [], array $body = []): array
 {
-    $app = Yii::$app;
-    $app->user->setIdentity(null);
-    $app->response->setStatusCode(200);
-    $_SERVER['REQUEST_METHOD'] = $method;
-    $app->request->getHeaders()->removeAll();
-    $app->request->getHeaders()->set('Accept', 'application/json');
-    if ($authenticated) $app->request->getHeaders()->set('Authorization', 'Bearer local-test-token');
-    $app->request->setQueryParams($query);
-    $app->request->setBodyParams($body);
-    $app->request->setPathInfo($path);
-    $route = $app->urlManager->parseRequest($app->request);
-    if ($route === false) return [404, null];
-    try {
-        // Match Request::resolve(): route parameters take precedence over the query string.
-        $data = $app->runAction($route[0], $route[1] + $query);
-        return [$app->response->getStatusCode(), $data];
-    } catch (\yii\web\HttpException $error) {
-        return [$error->statusCode, null];
-    }
+    return fixtureApiRequest($method, $path, $authenticated ? 'local-test-token' : null, $query, $body);
 }
 
 $file = tempnam(sys_get_temp_dir(), 'ablakin-routing-');
@@ -67,7 +51,7 @@ try {
             'db' => ['class' => \yii\db\Connection::class, 'dsn' => 'sqlite:' . $file],
             'request' => ['cookieValidationKey' => 'local-test', 'scriptFile' => __FILE__, 'scriptUrl' => '/index.php', 'hostInfo' => 'http://test.invalid'],
             'user' => ['identityClass' => RoutingIdentity::class, 'enableSession' => false],
-            'response' => ['format' => \yii\web\Response::FORMAT_JSON],
+            'response' => ['class' => FixtureJsonResponse::class, 'format' => \yii\web\Response::FORMAT_JSON],
             'urlManager' => ['enablePrettyUrl' => true, 'enableStrictParsing' => true, 'showScriptName' => false, 'rules' => array_merge(
                 require dirname(__DIR__, 2) . '/api/modules/v1/config/urlRules.php',
                 require dirname(__DIR__, 2) . '/common/modules/games/config/urlRules.php',
@@ -210,7 +194,7 @@ try {
     } finally {
         $rankingTransaction->rollBack();
     }
-    routeCheck(dispatch('GET', 'v1/tips/random') === [200, null], 'random tip exact path returns null when existing facts are empty');
+    routeCheck(dispatch('GET', 'v1/tips/random') === [200, null, null], 'random tip exact path returns null when existing facts are empty');
     $historyTransaction = $db->beginTransaction();
     try {
         foreach (['balance', 'rating'] as $kind) {
@@ -354,6 +338,7 @@ try {
     require __DIR__ . '/forum-67-cases.php';
     require __DIR__ . '/forum-68-cases.php';
     require __DIR__ . '/forum-72-cases.php';
+    require __DIR__ . '/portal-api-cases.php';
     echo "API routing integration passed on disposable SQLite.\n";
 } finally {
     if (isset($db)) $db->close();
