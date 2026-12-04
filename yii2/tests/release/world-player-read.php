@@ -211,8 +211,12 @@ foreach ($ranks as $type => $rank) {
 }
 $local = $feed->history(2, 'object', 7, null, $cursor)['items'];
 $check(count($local) === 6 && array_column($local, 'rank', 'type') === $ranks, 'all six local events replay once with their ranks');
-$check(array_unique(array_column($local, 'actor'), SORT_REGULAR) === [null] && array_unique(array_column($local, 'items'), SORT_REGULAR) === [[]],
-    'non-extraction activity omits workers and inventory even when present in the source');
+foreach ($local as $event) {
+    $crop = in_array($event['type'], ['world.crop.dig', 'world.crop.sow', 'world.crop.harvested'], true);
+    $expectedActor = $crop ? ['id' => 1, 'name' => 'demix'] : null;
+    $check($event['actor'] === $expectedActor && $event['items'] === [],
+        $event['type'] . ' exposes only permitted actor fields and omits inventory');
+}
 $check(array_column($feed->history(2, 'object', 5, null, $cursor)['items'], 'type') === ['world.construction.started', 'world.building.repaired', 'world.crop.harvested'],
     'only milestones from a deeper node reach a building');
 $check(array_column($feed->history(2, 'object', 3, null, $cursor)['items'], 'id') === ['7/world.construction.started:object']

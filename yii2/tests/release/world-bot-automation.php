@@ -21,6 +21,35 @@ try {
     $engine = new CharacterAutomation($db);
     $count = static fn() => AutomationElixir::count($db, $bot);
     $jobs = static fn() => (new Query())->from('game_job')->where(['type' => CharacterAutomation::JOB, 'owner_user_id' => $bot])->count('*', $db);
+    $emptyWorld = $db->beginTransaction();
+    try {
+        $db->createCommand()->update('world_npc_policy',['last_refill_at'=>0],['id'=>$policy['id']])->execute();
+        $maintenance = new \common\modules\world\models\domain\NpcMaintenance($db);
+        $maintenance->discover();
+        $queue = new \common\modules\world\support\JobQueue($db);
+        $job = $queue->claim(['world.npc.maintain']);
+        economyCheck($job && $queue->perform($job,[$maintenance,'perform']), 'maintenance enrolls the resident bot without a human visit');
+        Clock::$at += 600;
+        $engine->discover();
+        do {
+            $job = $queue->claim([CharacterAutomation::JOB]);
+            economyCheck($job && $queue->perform($job,[$engine,'perform']), 'the offline worker runs with no visitors');
+        } while ((int)$job['owner_user_id'] !== $bot);
+        $journey = (new WorldPresence($db))->current($bot)['journey'];
+        economyCheck($journey && $count() === 0 && !$engine->view($bot)['until_at'], 'the resident starts walking with no visit or elixir');
+        Clock::$at = $journey['arrives_at'] + 30;
+        $engine->perform(['world'=>$world,'user'=>$bot],['owner_user_id'=>$bot]);
+        economyCheck($engine->view($bot)['phase'] === 'dig', 'the unattended bot works its public bed after arrival');
+        $operations = (new Query())->select('id')->from('game_operation')->where(['user_id'=>$bot,'created_at'=>Clock::$at]);
+        $dig = (new Query())->from('game_outbox')->where(['event_type'=>'world.crop.dig','user_id'=>$bot,'operation_id'=>$operations])->one($db);
+        economyCheck((bool)$dig, 'the unattended garden step emits its crop event');
+        $journal = new \common\modules\world\models\domain\WorldActivity($db);
+        $journal->consume(json_decode($dig['payload_json'],true,512,JSON_THROW_ON_ERROR),$dig);
+        $entries = $journal->history(0,'chronicle',null)['items'];
+        $story = array_values(array_filter($entries,static fn($entry)=>$entry['id']===$dig['id'].':object'));
+        economyCheck(count($story) === 1 && $story[0]['actor'] === ['id'=>$bot,'name'=>'bot']
+            && $story[0]['node_id'] === $journey['target_node_id'], 'visitors see the bot named on its public garden action');
+    } finally { $emptyWorld->rollBack(); Clock::$at=$start; }
     $engine->discover();
     economyCheck($count() === 0 && !$supply->deliver($bot, true, $start), 'worker discovery and the NPC itself never grant elixirs');
     economyCheck($supply->deliver($freshUser, false, $start) && $count() === 1, 'a visible human visit grants the first ordinary dose');
@@ -53,7 +82,7 @@ try {
     Clock::$at = $start + 86400;
     economyCheck(!$supply->deliver($freshUser, false, Clock::$at) && $supply->deliver($freshUser, true, Clock::$at), 'a real game action can supply a dose after one day');
     $tick();
-    economyCheck($engine->view($bot)['phase'] === 'no_elixir' && $count() === 1, 'a newly granted dose cannot pay for time before the triggering visit');
+    economyCheck($engine->view($bot)['until_at'] === 0 && $count() === 1, 'a newly granted dose cannot pay for time before the triggering visit');
     AutomationElixir::move($db, $bot, -1, CharacterAutomation::operation($db, $bot));
     Clock::$at += 172799;
     $engine->discover();

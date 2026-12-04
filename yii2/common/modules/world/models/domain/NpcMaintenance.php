@@ -41,6 +41,10 @@ final class NpcMaintenance
         $infrastructure->addMissingDump($policy, $operation);
         $infrastructure->addMissingCanteen($policy, $operation);
         if ((int)$policy['world_id'] === EconomyRuntime::world($this->db)) {
+            $supply = new NpcElixirSupply($this->db);
+            if ($supply->resident((int)$policy['world_id'], (int)$policy['bot_user_id']) && isset(EconomyRuntime::current($this->db)['profile']['automation'])) {
+                $supply->enroll($policy, time());
+            }
             try {
                 $this->db->transaction(fn() => $infrastructure->addCasino($policy, $operation));
             } catch (GameError $error) {

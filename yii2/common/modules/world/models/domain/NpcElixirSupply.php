@@ -29,6 +29,20 @@ final class NpcElixirSupply
         return $this->policy()->andWhere(['p.world_id' => $world, 'p.bot_user_id' => $user])->one($this->db) ?: null;
     }
 
+    /** Called under the bot's owner lock and the world registry lock by maintenance or a delivery. */
+    public function enroll(array $policy, int $now): void
+    {
+        $world = (int)$policy['world_id'];
+        $bot = (int)$policy['bot_user_id'];
+        $key = ['user_id' => $bot, 'world_id' => $world];
+        (new ActorResolver($this->db))->player($bot);
+        if ((new Query())->from('world_membership')->where($key)->exists($this->db)) return;
+        $this->db->createCommand()->insert('world_membership', $key + ['starter_site_id' => (int)$policy['site_node_id'],
+            'joined_at' => $now, 'grace_until' => $now + 86400])->execute();
+        $member = (new Query())->from('world_membership')->where($key)->one($this->db);
+        (new WorldNights($this->db, new WorldFlags($this->db, \Yii::$app->getModule('world'))))->joined($member);
+    }
+
     public function deliver(int $visitor, bool $gameAction, int $now): bool
     {
         $db = $this->db;
@@ -54,13 +68,7 @@ final class NpcElixirSupply
             $rules = EconomyRuntime::current($db)['profile']['automation'] ?? null;
             if (!$rules) return false;
             $key = ['user_id' => $bot, 'world_id' => $world];
-            (new ActorResolver($db))->player($bot);
-            if (!(new Query())->from('world_membership')->where($key)->exists($db)) {
-                $db->createCommand()->insert('world_membership', $key + ['starter_site_id' => (int)$policy['site_node_id'],
-                    'joined_at' => $now, 'grace_until' => $now + 86400])->execute();
-                $member = (new Query())->from('world_membership')->where($key)->one($db);
-                (new WorldNights($db, $flags))->joined($member);
-            }
+            $this->enroll($policy,$now);
             $until = (int)(new Query())->from('world_automation')->where($key)->max('until_at', $db);
             $dose = (new Query())->from('world_automation_log')->where($key + ['kind' => 'dose'])->max('created_at', $db);
             $lastEnd = max($until, $dose === null ? 0 : (int)$dose + $rules['dose_seconds']);

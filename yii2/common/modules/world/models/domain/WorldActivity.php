@@ -16,7 +16,7 @@ class WorldActivity
         'world.repair.started', 'world.building.repaired', 'world.crop.dig', 'world.crop.sow', 'world.crop.harvested',
         'world.build.hiring', 'world.repair.hiring', 'world.mine.stock-arrived', 'world.sale.listed', 'world.canteen.serving', 'world.dump.scavenged',
         'world.market.opened', 'world.market.restocked', 'world.market.bought', 'world.market.sold',
-        'world.character.arrived', 'world.character.departed', 'world.supply.gathered'];
+        'world.character.arrived', 'world.character.departed', 'world.character.activity', 'world.supply.gathered'];
     private const MODES = ['ranked', 'force', 'local', 'mute'];
     public function __construct(private readonly Connection $db) {}
 
@@ -39,16 +39,29 @@ class WorldActivity
     }
 
     /** Source commands and inventory movements hold the write locks until commit. */
-    public static function record(Connection $db, string $operation, ?int $user, int $node, string $type, array $facts, ?int $occurredAt = null, string $displayMode = 'ranked'): void
+    public static function record(Connection $db, string $operation, ?int $user, int $node, string $type, array $facts, ?int $occurredAt = null, string $displayMode = 'ranked', ?int $diaryUser = null): void
     {
         if (!$db->getTransaction()) throw new \LogicException('Activity requires a source transaction.');
         $context = self::context($db, $node, $displayMode);
+        if ($diaryUser !== null) $context['diary_user'] = $diaryUser;
         if ($context['audience_user_id'] !== null && in_array($type, ['world.build.hiring', 'world.repair.hiring', 'world.sale.listed', 'world.canteen.serving'], true)) return;
         $db->createCommand()->insert('game_outbox', [
             'id' => bin2hex(random_bytes(16)), 'operation_id' => $operation, 'user_id' => $user,
             'event_type' => $type, 'event_version' => 1, 'created_at' => $occurredAt ?? time(),
             'payload_json' => json_encode(['activity' => $context] + $facts, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
         ])->execute();
+    }
+
+    public static function actor(Connection $db, int $user): array
+    {
+        $name = (new Query())->select('username')->from('user')->where(['id'=>$user])->scalar($db);
+        return ['id' => $user, 'name' => (string)$name];
+    }
+
+    public static function characterAction(Connection $db, string $operation, int $user, int $node, string $action, ?int $at = null): void
+    {
+        self::record($db, $operation, $user, $node, 'world.character.activity',
+            ['action'=>$action, 'actor'=>self::actor($db, $user)], $at, diaryUser: $action === 'recovered' ? null : $user);
     }
 
     public function consume(array $payload, array $event): void
@@ -70,9 +83,11 @@ class WorldActivity
         $data = ['version' => 1, 'type' => $type, 'server_time' => (int)$event['created_at'],
             'node_id' => (int)$context['node_id'], 'world_id' => (int)$context['world_id'],
             'node_name' => (string)$context['node_name'],
-            'actor' => in_array($type, ['world.source.completed', 'world.dump.scavenged', 'world.market.bought', 'world.market.sold', 'world.character.arrived', 'world.character.departed'], true) && isset($payload['actor'])
+            'actor' => in_array($type, ['world.source.completed', 'world.dump.scavenged', 'world.market.bought', 'world.market.sold', 'world.character.arrived', 'world.character.departed', 'world.character.activity', 'world.supply.gathered',
+                'world.crop.dig', 'world.crop.sow', 'world.crop.harvested'], true) && isset($payload['actor'])
                 ? array_intersect_key($payload['actor'], ['id' => true, 'name' => true]) : null,
             'items' => array_map(static fn(array $item) => array_intersect_key($item, ['code' => true, 'name' => true, 'quantity' => true]), $materials)];
+        if ($type === 'world.character.activity') $data['action'] = $payload['action'];
         if (in_array($type, ['world.build.hiring', 'world.repair.hiring'], true)) $data['labor_budget'] = $payload['labor_budget'];
         if (in_array($type, ['world.mine.stock-arrived', 'world.sale.listed', 'world.canteen.serving'], true)) {
             $data['resource'] = array_intersect_key($payload['resource'], ['name' => true, 'code' => true]);
