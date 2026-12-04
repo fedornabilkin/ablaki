@@ -173,6 +173,6 @@ final class WorldPresence
     {
         if (!$this->timed()) return;
         $current = $this->current($user);
-        if ($current['node_id'] !== $node) throw new GameError('TRAVEL_REQUIRED', 'Для этого действия персонажу нужно дойти до объекта.', 409);
+        if ($current['node_id'] !== $node) throw new GameError('TRAVEL_REQUIRED', 'Для этого действия персонажу нужно дойти до объекта.', 409, ['node_id' => $node]);
     }
 }
