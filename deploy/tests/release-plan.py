@@ -33,6 +33,32 @@ class ReleasePlanTests(unittest.TestCase):
         self.assertFalse(result['publish'])
         self.assertTrue(result['database'] and result['portable'])
 
+    def test_minimum_covers_isolated_unit_and_loopback_changes(self):
+        for path in ('yii2/tests/unit/notification-test.php', 'yii2/tests/unit/isolation.php',
+                     'deploy/unit-tests.py', 'deploy/tests/api-http.py', 'yii2/tests/release/fixtures/http-entry.php'):
+            with self.subTest(path=path):
+                self.assertEqual({key for key, enabled in plan.classify([path]).items() if enabled}, {'checks'})
+                for other in ('yii2/tests/release/world-domain-regression.php', 'docker/php/Dockerfile',
+                              'yii2/console/migrations/example.php'):
+                    self.assertEqual(plan.classify([path, other]), plan.classify([other]))
+                self.assertTrue(all(plan.classify([path], known=False).values()))
+                self.assertTrue(all(plan.classify([path], force=True).values()))
+
+    def test_ci_tools_select_the_suites_they_run(self):
+        for path in ('deploy/release-plan.py', 'deploy/tests/release-plan.py'):
+            self.assertFalse(any(plan.classify([path]).values()))
+            for other in ('yii2/composer.lock', 'docker/php/entrypoint.sh', 'yii2/common/models/Account.php'):
+                self.assertEqual(plan.classify([path, other]), plan.classify([other]))
+        runner = 'deploy/backend-checks.sh'
+        self.assertEqual({key for key, enabled in plan.classify([runner]).items() if enabled},
+                         {'checks', 'database', 'portable'})
+        mixed = plan.classify([runner, 'docker/nginx/add/php.conf'])
+        self.assertTrue(mixed['publish'] and mixed['runtime'] and mixed['database'] and mixed['portable'])
+
+    def test_unrecognized_unit_helpers_keep_full_checks(self):
+        for path in ('yii2/tests/unit/custom.php', 'yii2/tests/unit/nested/new-test.php'):
+            self.assertTrue(plan.classify([path])['portable'])
+
     def test_proxy_runs_cors_without_database(self):
         result = plan.classify(['docker/nginx/add/php.conf'])
         self.assertTrue(result['runtime'] and result['publish'])
