@@ -1,7 +1,7 @@
 <?php
 namespace console\controllers;
 
-use common\services\referral\{ContestPrizes, ReferralRewards};
+use common\services\referral\{ContestPrizes, ReferralRewards, WeeklyContestSchedule};
 use Yii;
 use yii\console\{Controller, ExitCode};
 use yii\db\Query;
@@ -25,27 +25,10 @@ final class ReferralController extends Controller
         return $failed ? ExitCode::UNSPECIFIED_ERROR : ExitCode::OK;
     }
 
-    /** Set the first participating Monday to opt in. Missed weeks are closed in order. */
+    /** Settle published contests and completed weeks enabled in the admin calendar. */
     public function actionWeekly(): int
     {
-        (new ContestPrizes(Yii::$app->db))->closeDue(time());
-        $configured = getenv('REFERRAL_CONTEST_START');
-        if (!$configured) return ExitCode::OK;
-        $zone = new \DateTimeZone('Europe/Moscow');
-        $week = \DateTimeImmutable::createFromFormat('!Y-m-d',$configured,$zone);
-        if (!$week || $week->format('Y-m-d') !== $configured || $week->format('N') !== '1') {
-            throw new \InvalidArgumentException('REFERRAL_CONTEST_START должен быть датой понедельника.');
-        }
-        $thisWeek = (new \DateTimeImmutable('now',$zone))->modify('monday this week')->setTime(0,0);
-        $closed = (new Query())->select('week')->from('referral_contest')->where(['>=','week',$configured])->andWhere(['>','closed_at',0])->column(Yii::$app->db);
-        $closed = array_fill_keys($closed,true);
-        $contests = new ContestPrizes(Yii::$app->db);
-        $count = 0;
-        while ($week < $thisWeek && $count < 12) {
-            $key = $week->format('Y-m-d');
-            if (!isset($closed[$key])) { $contests->close($key,time()); $count++; }
-            $week = $week->modify('+1 week');
-        }
+        (new WeeklyContestSchedule(Yii::$app->db))->settle(time());
         return ExitCode::OK;
     }
 
