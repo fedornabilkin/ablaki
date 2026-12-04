@@ -273,7 +273,7 @@ final class AutomationWork
         } catch (GameError|HttpException $ignored) { /* Access or tool availability changed since selection. */ }
     }
 
-    public function choose(int $user, int $site, array $state, string $op): array
+    public function choose(int $user, int $site, array $state, string $op, ?NpcProductionStock $stock = null): array
     {
         $db = $this->db; $blocked = 'idle'; $blockedParents = []; $waitingAt = null;
         $options = $this->candidates($user,$site,$state);
@@ -284,9 +284,14 @@ final class AutomationWork
         foreach ($options as $option) {
             $node = $option['node']; $kind = $option['kind'];
             if (isset($blockedParents[$node]) && in_array($kind,['repair','build'],true)) continue;
+            $target = null;
+            if ($stock && $kind === 'source' && !$option['paid'] && !$option['accepted']) {
+                $target = $stock->target($node, $option['definition']['output']);
+                if ($target === null) continue;
+            }
 
             try {
-                return $db->transaction(function () use ($option,$node,$kind,$user,$op,$db,$state) {
+                return $db->transaction(function () use ($option,$node,$kind,$user,$op,$db,$state,$target) {
                     $step = null;
                     if ($kind === 'furnishing') $this->repairItem($user,$option['unit'],$op);
                     elseif ($kind === 'chest') {
@@ -303,7 +308,7 @@ final class AutomationWork
                                 return ['tool_repaired',$node,null];
                             } catch (GameError|HttpException $ignored) { /* The source resolver can use a spare. */ }
                         }
-                        $batch = WorldSources::start($node,$user,$op,$option['action'],null,null,true);
+                        $batch = WorldSources::start($node,$user,$op,$option['action'],$target,null,true);
                         $step = (int)$batch['id'];
                         if ($batch['blocked_code']) {
                             WorldSources::checkpoint($node,$op,$user);

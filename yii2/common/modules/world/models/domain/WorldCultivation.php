@@ -258,6 +258,8 @@ class WorldCultivation
         $bus = new CommandBus($this->db, $this->flags);
         $p = $this->prepare($user, $action, $payload);
         $diary = $terms === null ? ['diary_user' => $user] : [];
+        $gardener = $diary && in_array($action, ['dig', 'sow', 'harvest'], true)
+            ? ['actor' => WorldActivity::actor($this->db, $user)] : [];
         $terms ??= $p['terms'];
         if (CanonicalJson::encode($p['terms']) !== CanonicalJson::encode($terms)) throw new GameError('CROP_CHANGED', 'Условия выращивания изменились. Повторите расчёт.');
         $now = time();
@@ -274,7 +276,7 @@ class WorldCultivation
             $this->db->createCommand()->update('world_node', ['revision' => new Expression('[[revision]]+1')], ['id' => $payload['bed_id']])->execute();
             EconomyRuntime::fact($this->db, $user, 'bed_dug', 1, $operation);
             $result = ['changed_node_ids' => [$payload['bed_id']], 'changed_storage_ids' => []];
-            $bus->emit($operation, $user, 'world.crop.dig', $result + ['activity' => WorldActivity::context($this->db, $payload['bed_id']) + $diary]);
+            $bus->emit($operation, $user, 'world.crop.dig', $result + $gardener + ['activity' => WorldActivity::context($this->db, $payload['bed_id']) + $diary]);
             return $result;
         }
         if ($action === 'withdraw') {
@@ -324,7 +326,7 @@ class WorldCultivation
             if ($this->db->createCommand()->update('world_node', ['revision' => new Expression('[[revision]]+1')], ['id' => $payload['bed_id']])->execute() !== 1) throw new \RuntimeException('Bed revision update failed.');
             $result = ['cycle_id' => $cycleId, 'changed_node_ids' => [$payload['bed_id'], (int)$p['bed']['garden_node_id']], 'changed_storage_ids' => $action === 'cancel' ? [] : [(int)$p['target']['id']]];
         }
-        $event = $result;
+        $event = $result + $gardener;
         if ($action === 'sow' || $action === 'harvest') $event['activity'] = WorldActivity::context($this->db, $payload['bed_id']) + $diary;
         $bus->emit($operation, $user, $action === 'harvest' ? 'world.crop.harvested' : 'world.crop.' . $action, $event);
         return $result;

@@ -228,6 +228,13 @@ class WorldNights
             $next += ['next_sequence' => $night['sequence'] + 1, 'processed_until' => $night['ended_at'], 'revision' => (int)$health['revision'] + 1];
             if ($this->db->createCommand()->update('actor_night_health', $next, ['actor_id' => $id, 'revision' => $health['revision']])->execute() !== 1) throw new \RuntimeException('Health checkpoint write failed.');
             WorldFood::night($this->db, (int)$membership['user_id'], $protected, $operation);
+            if ($next['severity'] < $health['severity'] && $this->db->getTableSchema('world_activity')) {
+                $place = $coverage['inn_id'] ?? (int)$membership['starter_site_id'];
+                if ($coverage['housing_place_id']) {
+                    $place = (int)(new Query())->select('room_id')->from('world_housing_place')->where(['id'=>$coverage['housing_place_id']])->scalar($this->db);
+                }
+                WorldActivity::characterAction($this->db,$operation,(int)$membership['user_id'],$place,'recovered',$night['ended_at']);
+            }
             $health = array_merge($health, $next);
             (new CommandBus($this->db, $this->flags))->emit($operation, (int)$membership['user_id'], 'world.night.resolved', ['actor_id' => $id, 'period_id' => (int)$period['id'], 'outcome' => $protected ? 'protected' : 'unprotected', 'severity' => $next['severity']]);
         }

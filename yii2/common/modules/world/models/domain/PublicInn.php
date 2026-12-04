@@ -59,6 +59,7 @@ final class PublicInn
         $this->db->createCommand()->insert('world_inn_stay', ['actor_id'=>$actor,'inn_id'=>$node,'policy_id'=>$offer['policy_id'],
             'sequence'=>$offer['sequence'],'bed'=>self::CAPACITY-$offer['free']+1,'operation_id'=>$op,'price_cr'=>self::PRICE,'checked_in_at'=>time()])->execute();
         CharacterAutomation::log($this->db,(int)$inn['root_id'],$user,'inn_stay',$node);
+        WorldActivity::characterAction($this->db,$op,$user,$node,'inn_stay');
     }
 
     public function coverage(int $actor, int $policy, int $sequence): ?array

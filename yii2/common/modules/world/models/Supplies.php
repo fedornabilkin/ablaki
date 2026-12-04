@@ -39,14 +39,16 @@ final class Supplies
         return ['gather_available' => !(new Query())->from('craft_event')->where(['user_id' => $user, 'action' => 'gather'])->andWhere(['>=', 'created_at', $period])->exists(Node::getDb()),
             'gather_available_at' => $period + 86400, 'server_time' => time()];
     }
-    public static function gather(int $nodeId, int $user, string $operation): array
+    public static function gather(int $nodeId, int $user, string $operation, bool $offline = false): array
     {
         self::campsite($nodeId, $user);
         $db = Node::getDb(); $store = new CraftStorage($db); $store->operationId = $operation;
         $grant = new SupplyGrant($db); $plan = $grant->plan($user, 'gather');
         $message = $grant->grant($store, $user, 'gather', $plan);
         if ($operation !== '' && $db->getTableSchema('world_activity')) {
-            domain\WorldActivity::record($db,$operation,$user,$nodeId,'world.supply.gathered',[],displayMode:'mute');
+            $facts = $offline ? ['actor' => domain\WorldActivity::actor($db, $user)] : [];
+            domain\WorldActivity::record($db,$operation,$user,$nodeId,'world.supply.gathered',$facts,
+                displayMode: $offline ? 'ranked' : 'mute', diaryUser: $offline ? $user : null);
         }
         return ['message' => $message, 'gathered_items' => $plan['items']] + self::state($nodeId, $user);
     }
