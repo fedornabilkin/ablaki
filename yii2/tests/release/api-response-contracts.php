@@ -58,6 +58,11 @@ function runApiResponseContracts(string $suite, string $memberToken): void
             [$status, , $json] = fixtureApiRequest($method, $path, $token, $suite === 'portal' ? ['envelope' => '1'] : []);
             if ($status !== (int)$expected) throw new RuntimeException("$key: expected $expected, got $status");
             if ($method !== 'HEAD') checkApiJsonSchema($json, $schema, $key);
+            if ($suite === 'portal' && str_contains($schema, '_links:object _meta:object')) {
+                checkApiJsonSchema($json->_meta, 'object totalCount:integer pageCount:integer currentPage:integer perPage:integer', "$key pagination");
+                checkApiJsonSchema($json->_links, 'object self:object', "$key links");
+                checkApiJsonSchema($json->_links->self, 'object href:string', "$key self link");
+            }
             if ($errorCode !== '-' && ($json->code ?? null) !== $errorCode) {
                 throw new RuntimeException("$key: expected application error $errorCode");
             }

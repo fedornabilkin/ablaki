@@ -8,12 +8,16 @@ case "${1:?Choose unit, api, isolated, database or mariadb}" in
     ;;
   api)
     unset ABL_TEST_DSN TELEGRAM_TEST_DSN
+    python3 ../deploy/tests/api-http.py
     for suite in api-route-catalog auth-response telegram-auth frontend-api-routing world-domain-regression; do
       php "tests/release/$suite.php"
     done
     ;;
   isolated)
-    if [[ "${CORE_CHECKED:-false}" != true ]]; then python3 ../deploy/unit-tests.py; fi
+    if [[ "${CORE_CHECKED:-false}" != true ]]; then
+      python3 ../deploy/unit-tests.py
+      python3 ../deploy/tests/api-http.py
+    fi
     unset ABL_TEST_DSN
     suites=(frontend-lists game-overview five-game forum-gift forum-install topic68-economy worker-barrier-test world-economy-gameplay user-activity user-cleanup world-domain-regression world-development-route world-rating world-telegram-reward world-npc-funding world-unified-budget)
     if [[ "${CORE_CHECKED:-false}" != true ]]; then
