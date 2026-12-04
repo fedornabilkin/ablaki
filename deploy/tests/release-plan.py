@@ -53,10 +53,25 @@ class ReleasePlanTests(unittest.TestCase):
         self.assertTrue(all(plan.classify(['docs/a.md'], force=True).values()))
 
     def test_base_is_successful_publish_not_audit_or_failed_release(self):
+        # A candidate run is never a successful publication.
         runs = {'workflow_runs': [{'id': 3, 'head_branch': 'master', 'head_sha': 'c'*40}, {'id': 2, 'head_branch': 'master', 'head_sha': 'b'*40}, {'id': 1, 'head_branch': 'master', 'head_sha': 'a'*40}]}
         responses = [runs, {'jobs': [{'name': 'Read-only production preflight', 'conclusion': 'success'}]}, {'jobs': [{'name': 'Deploy backend to production', 'conclusion': 'failure'}]}, {'jobs': [{'name': 'Deploy backend to production', 'conclusion': 'success'}]}]
         with patch.object(plan, 'api', side_effect=responses), patch.dict(plan.os.environ, {'GITHUB_RUN_ID': '9'}):
             self.assertEqual(plan.published_base('production'), 'a'*40)
+
+    def test_candidate_requires_exact_commit_base_repository_and_recent_success(self):
+        sha, base = 'a'*40, 'b'*40
+        run = dict(id=19, run_attempt=1, head_sha=sha, event='push', conclusion='success',
+                   head_branch='feature/new', head_repository={'full_name': 'team/game'},
+                   created_at=plan.datetime.now(plan.timezone.utc).isoformat())
+        job = dict(name='Checked production candidate '+base, conclusion='success')
+        cases = [({}, {}, '19'), ({'head_sha': base}, {}, ''), ({'head_branch': 'test'}, {}, ''),
+                 ({'created_at': '2020-01-01T00:00:00Z'}, {}, ''), ({'head_repository': {'full_name': 'other/game'}}, {}, ''),
+                 ({}, {'name': 'Checked production candidate '+sha}, ''), ({}, {'conclusion': 'skipped'}, '')]
+        for change, job_change, expected in cases:
+            with self.subTest(change=change, job=job_change), patch.dict(plan.os.environ, {'GITHUB_REPOSITORY': 'team/game'}), \
+                    patch.object(plan, 'api', side_effect=[{'workflow_runs': [run | change]}, {'jobs': [job | job_change]}]):
+                self.assertEqual(plan.candidate_run(base, sha), expected)
 
     def test_diff_includes_intermediate_commits_and_rename_source(self):
         with tempfile.TemporaryDirectory() as directory:

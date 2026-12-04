@@ -6,6 +6,7 @@ import re
 import subprocess
 import time
 import urllib.request
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 
@@ -24,13 +25,16 @@ def published_base(target):
     # Environment deployment records also include read-only audits. Only a successful
     # publish job certifies a release; failed tests/checks-only jobs never advance it.
     deadline = time.monotonic() + 20
-    runs = api('actions/workflows/backend.yml/runs?per_page=50')['workflow_runs']
+    query = '&branch=master' if target == 'production' else ''
+    runs = api('actions/workflows/backend.yml/runs?per_page=50'+query)['workflow_runs']
     for run in runs:
         if time.monotonic() >= deadline:
             return ''  # A slow/unavailable API must not delay selection indefinitely.
         if str(run['id']) == os.environ.get('GITHUB_RUN_ID'):
             continue
         if target == 'production' and run.get('head_branch') != 'master':
+            continue
+        if run.get('event') == 'push' and run.get('head_branch') not in ('test', 'master'):
             continue
         jobs = api(f"actions/runs/{run['id']}/jobs?per_page=100")['jobs']
         if any(job['name'] == f'Deploy backend to {target}' and job['conclusion'] == 'success' for job in jobs):
@@ -88,6 +92,23 @@ def changed_files(base, head):
         return None
 
 
+def candidate_run(base, head):
+    """Only reuse checks recorded by this workflow for this exact production delta."""
+    if not re.fullmatch('[a-f0-9]{40}', base) or not re.fullmatch('[a-f0-9]{40}', head):
+        return ''
+    runs = api(f'actions/workflows/backend.yml/runs?event=push&status=success&head_sha={head}&per_page=20')['workflow_runs']
+    deadline = datetime.now(timezone.utc) - timedelta(days=1)
+    for run in runs[:5]:
+        if not (run['head_sha'] == head and run['event'] == 'push' and run['conclusion'] == 'success'
+                and run['head_branch'].startswith('feature/') and run['head_repository']['full_name'] == os.environ['GITHUB_REPOSITORY']
+                and datetime.fromisoformat(run['created_at'].replace('Z', '+00:00')) >= deadline):
+            continue
+        jobs = api(f"actions/runs/{int(run['id'])}/attempts/{int(run['run_attempt'])}/jobs?per_page=100")['jobs']
+        if any(job['name'] == f'Checked production candidate {base}' and job['conclusion'] == 'success' for job in jobs):
+            return str(run['id'])
+    return ''
+
+
 def main():
     event = os.environ.get('GITHUB_EVENT_NAME')
     forced = os.environ.get('FORCE_FULL') == 'true' or event in ('schedule', 'pull_request')
@@ -110,8 +131,18 @@ def main():
         plan = classify([], force=True)
     if event in ('schedule', 'pull_request') or os.environ.get('CHECKS_ONLY') == 'true':
         plan['publish'] = False
+    preparing = event == 'push' and os.environ.get('GITHUB_REF_NAME', '').startswith('feature/')
+    if preparing:
+        plan['publish'] = False
     values = {key: str(value).lower() for key, value in plan.items()}
     values['base'] = base if paths is not None else ''
+    values['candidate_run'] = ''
+    if (not preparing and not forced and target == 'production' and plan['publish']
+            and os.environ.get('MAINTENANCE') != 'true' and os.environ.get('GITHUB_REF_NAME') == 'master'):
+        try:
+            values['candidate_run'] = candidate_run(values['base'], head)
+        except (ValueError, KeyError, TypeError, OSError):
+            print('Candidate evidence unavailable; running release checks.')
     with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
         output.write(''.join(f'{key}={value}\n' for key, value in values.items()))
     print(json.dumps({'head': head, 'base': values['base'] or 'unknown', 'changed_files': len(paths) if paths is not None else None, **plan}))
