@@ -158,26 +158,27 @@ def pg_volumes(rows):
     return result
 
 
-def unstarted_storage(row):
-    # Read signatures on the two PG mounts without starting the original server.
-    # An empty directory and an inaccessible directory are different findings.
-    image = run(['docker','inspect','-f','{{.Image}}',row['name']])
+def volume_signature(image, volume):
     check = """cd /var/lib/postgresql/data && test -r . && test -x . || exit 1
 for f in PG_VERSION pgdata/PG_VERSION; do
   if [ -f "$f" ]; then printf 'initialized PostgreSQL '; cat "$f"; exit; fi
 done
 if [ -z "$(ls -A .)" ]; then echo empty; else echo 'nonempty; no PG_VERSION at expected paths'; fi"""
+    mount = 'type=volume,source={},target=/var/lib/postgresql/data,readonly,volume-nocopy'.format(volume)
+    run(['docker','volume','inspect','-f','{{.Name}}',volume])
+    return run(['docker','run','--rm','--read-only','--network','none','--cap-drop=ALL',
+                '--security-opt','no-new-privileges','--user','postgres','--mount',mount,'--entrypoint','sh',
+                image,'-ec',check])
+
+
+def unstarted_storage(row):
+    image = run(['docker','inspect','-f','{{.Image}}',row['name']])
     results = {}
     for item in row['volumes']:
         volume, dest = item.split('=',1)
         if dest not in ('/data/postgres','/var/lib/postgresql/data'):
             continue
-        # Use the image's declared VOLUME as the probe mount, avoiding any anonymous writable data volume.
-        mount = 'type=volume,source={},target=/var/lib/postgresql/data,readonly,volume-nocopy'.format(volume)
-        run(['docker','volume','inspect','-f','{{.Name}}',volume])
-        results[volume] = probe(run, ['docker','run','--rm','--read-only','--network','none','--cap-drop=ALL',
-                '--security-opt','no-new-privileges','--user','postgres','--mount',mount,'--entrypoint','sh',
-                image,'-ec',check])
+        results[volume] = probe(volume_signature, image, volume)
     return results
 
 
@@ -204,6 +205,10 @@ def main():
     report['postgres_volumes'] = probe(pg_volumes, report['containers'])
     report['unstarted_storage'] = {r['name']: probe(unstarted_storage, r) for r in report['containers']
                                     if r['service'] == 'postgres' and r['status'] == 'created'}
+    image = run(['docker','inspect','-f','{{.Image}}',PRIMARY])
+    report['detached_storage'] = {name: probe(volume_signature, image, name)
+                                  for name, clients in report['postgres_volumes'].items()
+                                  if not clients and name.startswith(('ablaki', 'apiablakinru')) and name.endswith('_postgresdata')}
     report['routes'] = {}
     for row in report['containers']:
         if row['status'] != 'running':
