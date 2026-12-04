@@ -221,7 +221,8 @@ try {
             $membership = (int)(new Query())->select('id')->from('world_membership')->where($key)->scalar($db);
             $health = ['policy_id'=>$offer['policy_id'], 'membership_id'=>$membership, 'eligible_from'=>$night['started_at'],
                 'grace_until'=>$night['started_at'], 'next_sequence'=>$offer['sequence'], 'severity'=>1, 'recovery_progress'=>1];
-            $db->createCommand()->upsert('actor_night_health', ['actor_id'=>$actor] + $health, $health)->execute();
+            $db->createCommand()->delete('actor_night_health', ['actor_id'=>$actor])->execute();
+            $db->createCommand()->insert('actor_night_health', ['actor_id'=>$actor] + $health)->execute();
             Clock::$at = $night['ended_at'] + 10;
             $payload = ['policy_id'=>$offer['policy_id'], 'membership_id'=>$membership, 'cursor'=>$offer['sequence']];
             $nights->resolve($payload, ['owner_user_id'=>$freshUser]);
