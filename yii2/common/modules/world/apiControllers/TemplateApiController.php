@@ -23,14 +23,17 @@ class TemplateApiController extends CoreController
         $economy = \common\modules\world\models\domain\EconomyRuntime::current(Node::getDb());
         $owned = (int)$node->owner_user_id === (int)Yii::$app->user->id && $node->status === 'active';
         $availability = $owned ? \common\modules\world\models\BuildRequirements::catalogAvailability((int)Yii::$app->user->id, $parent, $templates) : [];
-        $items = []; $rate = \common\modules\world\models\WorldTime::rate();
+        $items = []; $rate = \common\modules\world\models\WorldTime::rate((int)$node->root_id);
+        $level = (int)$node->hierarchy_level + 1;
         foreach ($templates as $template) {
+            $boosted = $template->code === 'starter-site' && \common\modules\world\models\domain\BuilderElixir::available(Node::getDb(), (int)Yii::$app->user->id);
+            $worldSeconds = $template->worldWorkSeconds($level, $boosted);
             $defaults = $template->defaults(); $parts = [];
             foreach ($template->materials() + ($defaults['build_tools'] ?? []) + ($defaults['build_stations'] ?? []) as $code => $quantity) $parts[] = ($names[$code]['name'] ?? $code) . ': ' . $quantity;
             $item = $template->getAttributes() + ['economy' => \common\modules\world\models\domain\EconomyConstruction::catalogTerms($template, $economy),
                 'description' => $defaults['description'] ?? '',
-                'world_time_rate' => $rate, 'world_build_seconds' => $template->worldWorkSeconds(), 'material_summary' => implode(', ', $parts)];
-            $item['build_seconds'] = $template->realWorkSeconds($rate);
+                'world_time_rate' => $rate, 'world_build_seconds' => $worldSeconds, 'builder_elixir_used' => $boosted, 'material_summary' => implode(', ', $parts)];
+            $item['build_seconds'] = \common\modules\world\models\WorldTime::realSeconds($worldSeconds, $rate);
             $item['minimum_labor_budget'] = $template->minimumLaborBudget((int)$node->hierarchy_level + 1);
             $item += $owned ? $availability[(int)$template->id]
                 : ['available' => false, 'unavailable_reason' => $node->status !== 'active' ? 'Сначала завершите строительство.' : 'Требуются права владельца.'];

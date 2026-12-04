@@ -1,7 +1,7 @@
 <?php
 namespace common\modules\world\models;
 
-use common\modules\world\domain\WorldName;
+use common\modules\world\domain\{ConstructionTime, WorldName};
 use common\modules\world\modules\economy\models\domain\BudgetSpending;
 use common\modules\world\modules\economy\models\domain\BudgetFunding;
 use common\modules\world\modules\economy\models\domain\EconomyHierarchy;
@@ -60,8 +60,10 @@ class Build extends Record
             self::fund($user, $source, (int)$accounts['budget']['id'], $budget, (bool)($input['top_up'] ?? false), $operation);
             $hold = (new BudgetSpending(self::getDb()))->reserve((int)$accounts['budget']['id'], $budget, 'Строительство: ' . $template->name, $operation);
         }
+        $boosted = $template->code === 'starter-site' && domain\BuilderElixir::consume(self::getDb(), $user, $operation);
+        $seconds = ConstructionTime::seconds((int)$node->max_condition, $boosted);
         $build = new self(); $build->setAttributes(['node_id' => $node->id, 'parent_id' => $parent->id, 'owner_user_id' => $user,
-            'required_seconds' => $template->realWorkSeconds(WorldTime::rate((int)$parent->root_id)), 'worked_seconds' => 0, 'labor_budget' => $budget->decimal(), 'commitment_id' => $hold,
+            'required_seconds' => WorldTime::realSeconds($seconds, WorldTime::rate((int)$parent->root_id)), 'worked_seconds' => 0, 'labor_budget' => $budget->decimal(), 'commitment_id' => $hold,
             'materials_json' => Json::encode((object)$template->materials()), 'status' => 'building', 'revision' => 1, 'created_at' => time()], false);
         if ($build->hasAttribute('active_node_id')) $build->active_node_id = $node->id;
         if (!$build->save(false)) throw new \RuntimeException('Build write failed.');
@@ -94,7 +96,7 @@ class Build extends Record
         $missing = (int)$node->max_condition - (int)$node->condition;
         if ($missing <= 0) throw new GameError('REPAIR_NOT_NEEDED', 'Объект полностью исправен.', 422);
         $build = new self(); $build->setAttributes(['node_id'=>$nodeId,'active_node_id'=>$nodeId,'parent_id'=>$node->parent_id ?: $nodeId,'owner_user_id'=>$user,
-            'job_kind'=>'repair','initial_condition'=>(int)$node->condition,'required_seconds'=>max(1,WorldTime::realSeconds((int)ceil($missing * 60 / 100), WorldTime::rate((int)$node->root_id))),
+            'job_kind'=>'repair','initial_condition'=>(int)$node->condition,'required_seconds'=>WorldTime::realSeconds(ConstructionTime::seconds($missing), WorldTime::rate((int)$node->root_id)),
             'worked_seconds'=>0,'labor_budget'=>'0.0000','materials_json'=>'{}','status'=>'building','revision'=>1,'created_at'=>time()], false);
         if (!$build->save(false)) throw new \RuntimeException('Repair write failed.');
         $build->publishActivity($operation, 'world.repair.started');

@@ -46,7 +46,7 @@ class WorldConstruction
         if (!$this->db->getTransaction()) throw new \LogicException('Construction requires the purchase transaction.');
         $tree = new WorldTree($this->db); $config = $terms['config']; $code = 'construction-' . $operation; $now = time();
         $plotId = (int)($terms['site_node_id'] ?? $terms['node_id']);
-        $building = $tree->create(['code' => $code, 'slug' => $code, 'node_type' => 'BUILDING', 'name' => $config['name'], 'parent_id' => $plotId, 'owner_user_id' => $user, 'visibility' => 'private'], ['operational_status' => 'constructing', 'template_revision_id' => $terms['template_revision_id']]);
+        $building = $tree->create(['code' => $code, 'slug' => $code, 'node_type' => 'BUILDING', 'name' => $config['name'], 'parent_id' => $plotId, 'owner_user_id' => $user, 'visibility' => 'private'], ['condition' => $config['max_condition'], 'max_condition' => $config['max_condition'], 'operational_status' => 'constructing', 'template_revision_id' => $terms['template_revision_id']]);
         $storage = $this->inventory($operation)->reserveConstruction($user, $terms['material_plan'], $operation);
         $project = ['node_id' => (int)$building['id'], 'owner_user_id' => $user, 'template_revision_id' => $terms['template_revision_id'], 'status' => 'constructing',
             'started_at' => $now, 'finish_at' => $now + $config['duration_seconds'], 'operation_id' => $operation, 'terms_json' => CanonicalJson::encode($terms), 'revision' => 1];

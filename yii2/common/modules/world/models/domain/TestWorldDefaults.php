@@ -56,7 +56,7 @@ class TestWorldDefaults
         $definitions['forge'] = ['name' => 'Кузница', 'kind' => 'forge', 'area' => 2, 'slots' => 2, 'price' => '80.0000'];
         $definitions['workshop'] = ['name' => 'Столярная мастерская', 'kind' => 'workshop', 'area' => 2, 'slots' => 2, 'price' => '60.0000'];
         $definitions['warehouse'] = ['name' => 'Большой склад', 'kind' => 'warehouse', 'area' => 2, 'slots' => 1, 'price' => '120.0000'];
-        if ($raw) $definitions['house-construction'] = $definitions['house'] + ['delivery' => 'construction', 'duration_seconds' => 300, 'materials' => [['item_id' => (int)$raw['id'], 'quantity' => 2]]];
+        if ($raw) $definitions['house-construction'] = $definitions['house'] + ['delivery' => 'construction', 'max_condition' => 500, 'materials' => [['item_id' => (int)$raw['id'], 'quantity' => 2]]];
         foreach ($definitions as $code => $input) {
             $key = 'test-premises-' . $settlement . '-' . $code;
             if ($this->one('world_template', ['code' => $key])) continue;

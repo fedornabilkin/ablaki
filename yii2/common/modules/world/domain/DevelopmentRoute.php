@@ -81,7 +81,7 @@ final class DevelopmentRoute
             if (!$object) continue;
             $price = (string)$object['price_cr'];
             if (str_contains($price, '.')) $price = rtrim(rtrim($price, '0'), '.');
-            $seconds = (int)$object['work_seconds'];
+            $seconds = ConstructionTime::profileSeconds($object);
             $parts = [];
             if ($seconds >= 3600) $parts[] = intdiv($seconds, 3600) . ' ч';
             if (intdiv($seconds % 3600, 60)) $parts[] = intdiv($seconds % 3600, 60) . ' мин';

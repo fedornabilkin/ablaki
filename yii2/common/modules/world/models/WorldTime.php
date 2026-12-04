@@ -47,6 +47,9 @@ final class WorldTime
     public static function runtimeProfile(\yii\db\Connection $db, array $profile, ?array $settings = null): array
     {
         $rate = (int)(($settings ?? self::settings($db))['world_time_rate'] ?? 1);
+        foreach ($profile['objects'] ?? [] as $code => $object) {
+            if (isset($object['max_condition'])) $profile['objects'][$code]['work_seconds'] = \common\modules\world\domain\ConstructionTime::seconds($object['max_condition']);
+        }
         if ($rate === 1) return $profile;
         $scale = static function (array $values) use (&$scale, $rate): array {
             foreach ($values as $key => &$value) {

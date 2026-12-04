@@ -95,14 +95,14 @@ final class EconomyProfilePublisher
                 if ($code === 'garden') $defaults['plot_kind'] = 'garden';
                 if ($code === 'field-kitchen') $defaults['field_kitchen'] = true;
                 $defaults['map_width'] = 5; $defaults['map_height'] = 5;
-                $defaults['world_work_seconds'] = $object['work_seconds'];
-                $values = ['build_seconds' => $object['work_seconds'], 'materials_json' => CanonicalJson::encode($object['materials']), 'defaults_json' => CanonicalJson::encode($defaults)];
+                unset($defaults['world_work_seconds']);
+                $values = ['build_seconds' => $object['work_seconds'] ?? 1, 'materials_json' => CanonicalJson::encode($object['materials']), 'defaults_json' => CanonicalJson::encode($defaults)];
                 if ($old) $this->db->createCommand()->update('world_template', $values, ['id' => $old['id']])->execute();
                 else {
                     $kind = $code === 'garden-bed' ? 'BED' : (in_array($code, ['forest-plot', 'stone-plot', 'clay-plot', 'sand-plot', 'meadow-plot', 'water-source'], true) ? 'PLOT' : 'BUILDING');
                     $templates = require dirname(__DIR__, 2) . '/data/simple-templates.php';
                     $template = $templates[$code] ?? null;
-                    if ($template) { $kind = $template[1]; $defaults = array_replace($template[6], $defaults); $values['defaults_json'] = CanonicalJson::encode($defaults); }
+                    if ($template) { $kind = $template[1]; $defaults = array_replace($template[5], $defaults); $values['defaults_json'] = CanonicalJson::encode($defaults); }
                     if (str_starts_with($code, 'mini-storage-level-')) $kind = 'CHEST';
                     $level = str_starts_with($code, 'mini-storage-level-') ? (int)substr($code, -1) : ($template[2] ?? ($kind === 'BED' ? 6 : 5));
                     $this->db->createCommand()->insert('world_template', $values + ['code' => $code, 'kind' => $kind, 'name' => $object['name'],

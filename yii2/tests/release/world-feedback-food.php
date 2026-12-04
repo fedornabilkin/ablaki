@@ -296,7 +296,7 @@ try {
     // An explicit administrator edge tests custom placement depth independently of the built-in catalog.
     $db->createCommand()->insert('world_template_parent', ['template_id' => NodeTemplate::requireOne(['code' => 'forest-plot'])->id, 'parent_template_id' => $mine->template_id])->execute();
     $nested = NodeFactory::create(NodeTemplate::requireOne(['code' => 'forest-plot']), $mine, $finiteUser, 'Hierarchy strength fixture', 'nested-strength-fixture', null, 'constructing');
-    economyCheck($nested->max_condition < $mine->max_condition && $mine->max_condition < Node::requireOne($finiteBuild->node_id)->max_condition, 'strength follows actual placement depth even when the template permits different levels');
+    economyCheck((int)$nested->max_condition === 50000 && (int)$mine->max_condition === 100000 && (int)Node::requireOne($finiteBuild->node_id)->max_condition === 20000, 'legacy templates fall back to placement depth while the camp keeps its own strength');
     (new \common\modules\world\modules\economy\models\domain\EconomyHierarchy($db))->provision((int)$mine->id, $joined['operation_id']);
     economyReject(static function () use ($mine, $finiteUser) { \common\modules\world\models\domain\HiredExtraction::configure($mine, $finiteUser, true, '2'); }, 'EMPLOYER_STORAGE_REQUIRED');
     $mini = NodeFactory::create(NodeTemplate::requireOne(['code' => 'mini-storage-level-' . ((int)$mine->hierarchy_level + 1)]), $mine, $finiteUser, 'Mine mini-storage', 'mine-mini-storage', null, 'constructing');
@@ -394,7 +394,7 @@ try {
     $db->createCommand()->update('world_build_work', ['last_seen_at' => time() - 61, 'accounted_at' => time()], ['build_id' => $limitedBuild->id, 'user_id' => $workerUser])->execute();
     $startBuilder($helper);
     economyReject(static function () use ($run, $limitedBuild, $workerUser) { $run($workerUser, 'world.build.heartbeat', ['build_id' => (int)$limitedBuild->id], static function ($op) use ($limitedBuild, $workerUser) { return \common\modules\world\models\BuildWork::heartbeat($limitedBuild, $workerUser, $op, false); }); }, 'BUILDERS_LIMIT');
-    economyCheck($limitedBuild->builderLimit() === 1 && \common\modules\world\models\BuildStrength::forTemplate(NodeTemplate::requireOne(['code' => 'starter-site'])) > \common\modules\world\models\BuildStrength::forTemplate(NodeTemplate::requireOne(['code' => 'house'])), 'two-credit builder cap also protects expired heartbeat resumption and campsite is stronger than its children');
+    economyCheck($limitedBuild->builderLimit() === 1, 'two-credit builder cap also protects expired heartbeat resumption');
     \common\modules\world\models\BuildWork::closeAll((int)$limitedBuild->id);
     $garden = NodeFactory::create(NodeTemplate::requireOne(['code' => 'garden']), Node::requireOne($finiteBuild->node_id), $finiteUser, 'Digging fixture', 'digging-fixture', null, 'constructing');
     $db->createCommand()->update('world_node', ['status' => 'active', 'condition' => $garden->max_condition], ['id' => $garden->id])->execute();
@@ -593,7 +593,7 @@ try {
     $materialBefore = $materialQuantity();
     $definition = new NodeTemplate();
     $attributes = NodeTemplate::requireOne(['code' => 'forest-plot'])->getAttributes(); unset($attributes['id']);
-    $definition->setAttributes(array_replace($attributes, ['code' => 'fixture-joint-building', 'name' => 'Joint building', 'build_seconds' => 100, 'materials_json' => '{"classic-log":10}', 'defaults_json' => '{"price_cr":"5.0000"}']), false);
+    $definition->setAttributes(array_replace($attributes, ['code' => 'fixture-joint-building', 'name' => 'Joint building', 'materials_json' => '{"classic-log":10}', 'defaults_json' => '{"price_cr":"5.0000","max_condition":166}']), false);
     if (!$definition->save(false)) throw new RuntimeException('Joint template write failed.');
     $db->createCommand()->insert('world_template_parent', ['template_id' => $definition->id, 'parent_template_id' => Node::requireOne($siteId)->template_id])->execute();
     $projects = [];

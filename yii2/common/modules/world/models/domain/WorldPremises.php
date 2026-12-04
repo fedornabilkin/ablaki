@@ -58,12 +58,13 @@ class WorldPremises
             $accounts = (new EconomyHierarchy($this->db))->accounts((int)$c['site']['id']);
             if (isset($accounts['budget'])) $availableBudget = (new BudgetSpending($this->db))->available((int)$accounts['budget']['id'])->decimal();
         }
+        $rate = (int)(\common\modules\world\models\WorldTime::settings($this->db, (int)$c['settlement']['root_id'])['world_time_rate'] ?? 1);
         foreach ($query->orderBy(['o.id' => SORT_DESC])->offset(($page - 1) * 20)->limit(20)->all($this->db) as $row) {
             $config = json_decode($row['config_json'], true, 512, JSON_THROW_ON_ERROR);
             $items[] = ['id' => (int)$row['id'], 'name' => $row['name'], 'template_revision_id' => (int)$row['template_revision_id'], 'kind' => $config['kind'],
                 'price' => $config['price'], 'area' => $config['area'], 'slots' => $config['slots'], 'lodging_places' => $config['lodging_places'] ?? 0, 'exposure_class' => $config['exposure_class'],
                 'repair' => $config['repair'] ?? null, 'repair_for_existing' => $config['repair_for_existing'] ?? false, 'requirements' => $config['requirements'] ?? ['all' => []], 'requirements_status' => $requirements->evaluate($user, $config['requirements'] ?? []),
-                'budget_available' => $availableBudget, 'can_afford' => $availableBudget === null ? null : Money::parse((string)$config['price'])->compare(Money::parse($availableBudget)) <= 0] + WorldEquipmentExpansion::terms($config) + ConstructionSpec::presentation($config);
+                'budget_available' => $availableBudget, 'can_afford' => $availableBudget === null ? null : Money::parse((string)$config['price'])->compare(Money::parse($availableBudget)) <= 0] + WorldEquipmentExpansion::terms($config) + ConstructionSpec::presentation($config, $rate);
         }
         return ['node_id' => $id, 'settlement_id' => $c['settlement']['id'], 'settlement_name' => $c['settlement']['name'], 'items' => $items,
             '_meta' => ['totalCount' => $total, 'pageCount' => (int)ceil($total / 20), 'currentPage' => $page, 'perPage' => 20],
@@ -86,6 +87,11 @@ class WorldPremises
             'repair' => (new BuildingRepairSpec($this->db))->publication($body['repair'] ?? null), 'repair_for_existing' => $existingRepair,
             'requirements' => (new RequirementEvaluator($this->db))->validate($body['requirements'] ?? [])] + WorldEquipmentExpansion::terms($body) + (new ConstructionSpec($this->db))->publication($body);
     }
+    private function constructionTerms(array $config, array $settlement): array
+    {
+        $settings = \common\modules\world\models\WorldTime::settings($this->db, (int)$settlement['root_id']);
+        return ConstructionSpec::presentation($config, (int)($settings['world_time_rate'] ?? 1)) + $config;
+    }
     private function offer(int $settlement, int $id): array
     {
         $row = (new Query())->select(['o.*', 'r.config_json'])->from(['o' => 'world_premises_offer'])->innerJoin(['r' => 'world_template_revision'], '[[r.id]]=[[o.template_revision_id]]')
@@ -104,7 +110,7 @@ class WorldPremises
             $config = $this->publication($input) + ['exposure_class' => $input['kind'] === 'canopy' ? 'covered' : 'indoor', 'delivery' => 'ready'];
             $config['materials'] = (new ConstructionSpec($this->db))->resolvedMaterials($config['materials']);
             if ($config['repair'] !== null) $config['repair'] = (new BuildingRepairSpec($this->db))->resolve($config['repair']);
-            $terms['config'] = $config;
+            $terms['config'] = $this->constructionTerms($config, $place);
         } elseif ($action === 'withdraw') {
             if ($c['site'] || !$c['manager']) throw new GameError('PREMISES_MANAGEMENT_FORBIDDEN', 'Нет прав на снятие предложения.', 403);
             $offer = $this->offer($place['id'], $input['offer_id']);
@@ -116,6 +122,7 @@ class WorldPremises
             // Bind delivery to its direct plot explicitly; finance still uses settlement scope.
             $terms['site_node_id'] = (int)$site['id'];
             $offer = $this->offer($place['id'], $input['offer_id']); $config = json_decode($offer['config_json'], true, 512, JSON_THROW_ON_ERROR);
+            $config = $this->constructionTerms($config, $place);
             (new RequirementEvaluator($this->db))->requireSatisfied($user, $config['requirements'] ?? []);
             if ($config['kind'] === 'house' && !(new Query())->from('world_membership')->where(['user_id' => $user, 'starter_site_id' => $site['id'], 'world_id' => $site['root_id']])->exists($this->db)) throw new GameError('HOUSING_SITE_REQUIRED', 'Дом с ночлегом можно купить на своей стартовой стоянке.');
             $area = $this->area($site);
@@ -162,7 +169,9 @@ class WorldPremises
                     if ($this->db->createCommand()->update('world_premises_offer', ['status' => 'withdrawn'], ['id' => $p['replaced_offer']['id'], 'status' => 'published'])->execute() !== 1) throw new GameError('PREMISES_CHANGED', 'Предложение уже изменено.');
                 }
                 $this->db->createCommand()->insert('world_template', ['code' => 'premises-' . $operation, 'kind' => 'BUILDING'])->execute(); $template = (int)$this->db->getLastInsertID();
-                $this->db->createCommand()->insert('world_template_revision', ['template_id' => $template, 'version' => 1, 'status' => 'published', 'config_json' => CanonicalJson::encode($terms['config']), 'author_user_id' => $user, 'published_at' => time()])->execute();
+                $definition = $terms['config'];
+                unset($definition['duration_seconds']);
+                $this->db->createCommand()->insert('world_template_revision', ['template_id' => $template, 'version' => 1, 'status' => 'published', 'config_json' => CanonicalJson::encode($definition), 'author_user_id' => $user, 'published_at' => time()])->execute();
                 $this->db->createCommand()->insert('world_premises_offer', ['settlement_id' => $payload['node_id'], 'template_revision_id' => (int)$this->db->getLastInsertID(), 'name' => $payload['name'], 'operation_id' => $operation, 'created_at' => time()])->execute();
                 $published = $this->offer($payload['node_id'], (int)$this->db->getLastInsertID());
                 $created['offer_id'] = (int)$published['id'];
