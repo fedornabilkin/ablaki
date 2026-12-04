@@ -30,7 +30,7 @@ $kinds = ['canopy' => 'Навес', 'workroom' => 'Мастерская', 'house
                 'Оборудование: ' . $c['slots'] . ' / ' . ($c['expansion_limit'] ?? $c['slots']),
                 'Мест ночлега: ' . ($c['lodging_places'] ?? 0)];
             if (!empty($c['expansion_base_price'])) $parts[] = 'Расширение: ' . \backend\support\EntityDisplay::credits($c['expansion_base_price']) . ' Cr × номер покупки';
-            $parts[] = ($c['delivery'] ?? 'ready') === 'construction' ? 'Строительство: ' . $c['duration_seconds'] . ' сек.' : 'Готовая постройка';
+            $parts[] = ($c['delivery'] ?? 'ready') === 'construction' ? 'Строительство: ' . \common\modules\world\models\domain\ConstructionSpec::presentation($c)['duration_seconds'] . ' сек. мира' : 'Готовая постройка';
             foreach ($c['materials'] ?? [] as $material) $parts[] = $material['name'] . ': ' . $material['quantity'];
             if (!empty($c['repair'])) {
                 $parts[] = 'Полный ремонт: ' . \backend\support\EntityDisplay::credits($c['repair']['full_price']) . ' Cr';
@@ -62,7 +62,7 @@ $kinds = ['canopy' => 'Навес', 'workroom' => 'Мастерская', 'house
         <?= $form->field($model, 'name')->textInput(['maxlength' => 120]) ?>
         <?= $form->field($model, 'kind')->dropDownList($kinds) ?>
         <?= $form->field($model, 'delivery')->dropDownList(['ready' => 'Купить готовую', 'construction' => 'Построить по времени']) ?>
-        <?= $form->field($model, 'duration_seconds')->input('number', ['min' => 0, 'max' => 604800])->hint('Для стройки 60–604800 секунд; для готовой постройки — 0.') ?>
+        <?= $form->field($model, 'max_condition')->input('number', ['min' => 1, 'max' => 1000000])->hint('100 единиц за минуту мира.') ?>
         <?= $form->field($model, 'materials_json')->textarea(['rows' => 3])->hint('До 8 видов обычного добываемого сырья. Формат: [{"item_id": 1, "quantity": 10}]. ID берите из каталога крафта. Для готовой постройки: [].') ?>
         <?= $form->field($model, 'repair_full_price')->textInput()->hint('Необязательно. Положительная цена ремонта при полном повреждении; фактическая цена пропорциональна повреждению с округлением вверх до 0,0001 Cr. Оплачивается из бюджета здания в казну поселения. Пусто — договор ремонта не включён.') ?>
         <?= $form->field($model, 'repair_materials_json')->textarea(['rows' => 3])->hint('Нормы при полном повреждении: до 8 видов добываемого сырья, формат [{"item_id": 1, "quantity": 10}]. Фактический расход округляется вверх до целых единиц. Материалы берутся из рюкзака владельца.') ?>

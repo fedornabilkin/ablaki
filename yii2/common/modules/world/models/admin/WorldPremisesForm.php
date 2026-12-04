@@ -15,7 +15,7 @@ class WorldPremisesForm extends Model
     public $expansion_base_price = '';
     public $reason = '';
     public $delivery = 'ready';
-    public $duration_seconds = 0;
+    public $max_condition = 100;
     public $materials_json = '[]';
     public $requirements_json = '{"all":[]}';
     public $repair_full_price = '';
@@ -26,7 +26,7 @@ class WorldPremisesForm extends Model
     {
         return [
             ['delivery', 'in', 'range' => ['ready', 'construction']],
-            ['duration_seconds', 'integer', 'min' => 0, 'max' => 604800],
+            ['max_condition', 'integer', 'min' => 1, 'max' => 1000000],
             ['materials_json', 'string', 'max' => 4000],
             ['requirements_json', 'string', 'max' => 8000],
             ['repair_full_price', 'string', 'max' => 40],
@@ -48,7 +48,7 @@ class WorldPremisesForm extends Model
             'slots' => 'Мест оборудования при покупке', 'price' => 'Цена покупки, Cr',
             'expansion_limit' => 'Предельное число мест оборудования',
             'expansion_base_price' => 'Базовая цена расширения, Cr', 'reason' => 'Причина публикации',
-            'delivery' => 'Способ получения', 'duration_seconds' => 'Срок строительства, секунд', 'materials_json' => 'Материалы строительства',
+            'delivery' => 'Способ получения', 'max_condition' => 'Максимальная прочность', 'materials_json' => 'Материалы строительства',
             'requirements_json' => 'Требования к покупателю', 'repair_full_price' => 'Цена полного ремонта, Cr', 'repair_materials_json' => 'Материалы полного ремонта', 'repair_for_existing' => 'Предлагать договор владельцам ранее купленных зданий'];
     }
 
@@ -63,7 +63,7 @@ class WorldPremisesForm extends Model
         try { $requirements = json_decode($this->requirements_json, true, 16, JSON_THROW_ON_ERROR); }
         catch (\Exception $e) { throw new \common\modules\world\support\GameError('INVALID_REQUIREMENTS', 'Укажите требования в формате JSON.', 422); }
         return ['node_id' => $node, 'admin_reason' => trim($this->reason)] + $service->publication([
-            'delivery' => $this->delivery, 'duration_seconds' => (int)$this->duration_seconds, 'materials' => $materials,
+            'delivery' => $this->delivery, 'max_condition' => (int)$this->max_condition, 'materials' => $materials,
             'requirements' => $requirements,
             'repair' => $repairPrice === '' ? null : ['full_price' => $repairPrice, 'materials' => $repairMaterials],
             'repair_for_existing' => (bool)$this->repair_for_existing,

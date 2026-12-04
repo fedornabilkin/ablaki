@@ -46,6 +46,14 @@ class WorldOnboarding
             if ($this->state($user)['joined']) throw new GameError('ALREADY_JOINED', 'Вы уже вступили в этот мир.');
             $tree = new WorldTree($this->db); $parent = $tree->get($payload['settlement_id']);
             if ($parent['node_type'] !== 'SETTLEMENT' || $parent['status'] !== 'active' || (int)$parent['root_id'] !== (int)$terms['world_id'] || $parent['visibility'] !== 'public') throw new GameError('INVALID_SETTLEMENT', 'Поселение больше недоступно.');
+            if ($this->db->getTableSchema('world_build')) {
+                $start = \common\modules\world\models\StarterPack::enter($user, (int)$parent['id'], $operation);
+                $siteId = (int)$start['node']['id'];
+                $tree->audit($user, 'world.join', 'Выделена площадка для стоянки', [], $tree->get($siteId), $operation);
+                $bus->emit($operation, $user, 'world.joined', ['world_id' => (int)$terms['world_id'], 'starter_site_id' => $siteId]);
+                return ['onboarding' => $this->state($user), 'node' => (new WorldQuery($this->db, new WorldAccessPolicy($user)))->node($siteId),
+                    'changed_node_ids' => $start['changed_node_ids']];
+            }
             (new ActorResolver($this->db))->player($user);
             $code = 'camp-' . $user . '-' . $terms['world_id'];
             $site = $tree->create(['code' => $code, 'slug' => $code, 'node_type' => 'PLOT', 'name' => 'Стоянка', 'parent_id' => $payload['settlement_id'], 'owner_user_id' => $user, 'visibility' => 'private'], ['plot_kind' => 'campsite', 'area' => 4, 'allow_building' => 1]);

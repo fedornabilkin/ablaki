@@ -167,7 +167,13 @@ final class EconomyScenario
                 $this->spend($parent, self::money($row['price_cr']));
                 $this->state['placements'][$parent] = ($this->state['placements'][$parent] ?? 0) + 1;
             } else self::need($code === 'starter-site' && self::money($row['price_cr'])->isZero(), 'INVALID_STARTER_SITE');
-            $this->stock($row['materials'], -1); $this->state['now'] += $row['work_seconds'];
+            $this->stock($row['materials'], -1);
+            $seconds = \common\modules\world\domain\ConstructionTime::profileSeconds($row);
+            if ($code === 'starter-site' && ($this->state['stock'][\common\modules\world\domain\ConstructionTime::ELIXIR] ?? 0) > 0) {
+                $this->stock([\common\modules\world\domain\ConstructionTime::ELIXIR => 1], -1);
+                $seconds = \common\modules\world\domain\ConstructionTime::seconds($row['max_condition'] ?? 20000, true);
+            }
+            $this->state['now'] += $seconds;
             $this->state['objects'][$code] = $parent;
             $this->state['budgets'][$code] = self::money('0'); $this->state['tax_reserved'][$code] = self::money('0'); $this->state['tax_carry'][$code] = 0;
             if ($code === 'starter-site' && ($this->profile['starter']['funding'] ?? '') === 'parent_budget') {

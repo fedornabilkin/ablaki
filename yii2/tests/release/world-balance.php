@@ -11,8 +11,21 @@ use yii\db\Query;
 
 $candidate = EconomyProfile::load();
 EconomyProfile::validate($candidate);
-economyCheck($candidate['objects']['drilling-rig']['price_cr'] === '1500.0000' && $candidate['objects']['drilling-rig']['work_seconds'] === 21600, 'rig remains a funded premium goal with six hours of active construction');
-economyCheck($candidate['objects']['house']['price_cr'] === '550.0000' && $candidate['objects']['house']['work_seconds'] === 5400, 'house is a reachable premium upgrade above the twenty-credit shelter');
+require_once $yiiRoot . '/console/world-migrations/m261204_140000_builder_elixir.php';
+$migration = new m261204_140000_builder_elixir(['db' => $db]);
+$migration->up(); $migration->up();
+$doseRecipe = (new Query())->from('craft_recipe')->where(['code' => \common\modules\world\domain\ConstructionTime::ELIXIR])->one($db);
+economyCheck((int)$doseRecipe['cost_credits'] === 1000 && (int)(new Query())->from('craft_recipe_item')->where(['recipe_id' => $doseRecipe['id']])->count('*', $db) === 2,
+    'rerunning the elixir migration keeps one paid recipe with two ingredients');
+$contract = new \common\modules\world\models\domain\ConstructionSpec($db);
+$offer = $contract->publication(['delivery' => 'construction', 'max_condition' => 8000, 'duration_seconds' => 777, 'materials' => [['item_id' => 1, 'quantity' => 1]]]);
+economyCheck(!isset($offer['duration_seconds']) && $contract::presentation($offer)['duration_seconds'] === 4800
+    && $contract::presentation($offer, 10)['duration_seconds'] === 480, 'contractors derive a new offer from strength and apply world speed once');
+economyCheck($contract::presentation(['delivery' => 'construction', 'duration_seconds' => 777])['duration_seconds'] === 60
+    && $contract::presentation(['delivery' => 'ready'])['duration_seconds'] === 0, 'historical offers use their default building strength and ready purchases have no construction');
+
+economyCheck($candidate['objects']['drilling-rig']['price_cr'] === '1500.0000' && \common\modules\world\domain\ConstructionTime::profileSeconds($candidate['objects']['drilling-rig']) === 9600, 'rig remains a funded premium goal with 160 minutes of active construction');
+economyCheck($candidate['objects']['house']['price_cr'] === '550.0000' && \common\modules\world\domain\ConstructionTime::profileSeconds($candidate['objects']['house']) === 4800, 'house is a reachable premium upgrade above the twenty-credit shelter');
 foreach ([0, 21, 2.5, '5'] as $bonus) {
     $invalid = $candidate; $invalid['housing_benefits']['house']['extraction_daily_bonus'] = $bonus;
     try { EconomyProfile::validate($invalid); throw new RuntimeException('Invalid bonus accepted'); }
@@ -40,8 +53,8 @@ $publisher->publish($candidate, $quote['digest'], 9001, 'New balance acceptance'
 economyCheck($npcTotal() === $beforePublication, 'publishing the new prices and benefits does not create money');
 economyCheck($acceptedState() === $beforeState, 'publication preserves existing construction prices, time, progress, durability, crops, inventories and every wallet');
 $newTemplate = NodeTemplate::requireOne(['code' => 'mine']);
-economyCheck($newTemplate->worldWorkSeconds() === 5400
-    && \common\modules\world\models\domain\EconomyConstruction::terms($newTemplate)['price_cr'] === '90.0000', 'new mine quotes receive the published ninety-minute and ninety-credit terms');
+economyCheck($newTemplate->worldWorkSeconds() === 2400
+    && \common\modules\world\models\domain\EconomyConstruction::terms($newTemplate)['price_cr'] === '90.0000', 'new mine quotes receive the published forty-minute and ninety-credit terms');
 economyReject(static fn() => \common\modules\world\models\domain\EconomyConstruction::check($newTemplate, $freshUser, ['terms_digest' => $oldTerms['terms_digest']], false), 'BUILD_TERMS_CHANGED');
 $repeatQuote = $publisher->preview($candidate);
 economyCheck(!$publisher->publish($candidate, $repeatQuote['digest'], 9001, 'Repeat pacing publication')['changed'] && $acceptedState() === $beforeState, 'repeating publication neither charges players nor rewrites accepted terms');

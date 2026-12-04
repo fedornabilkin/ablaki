@@ -1,4 +1,5 @@
 <?php
+require dirname(__DIR__, 2) . '/common/modules/world/domain/ConstructionTime.php';
 require dirname(__DIR__, 2) . '/common/modules/world/domain/DevelopmentRoute.php';
 use common\modules\world\domain\DevelopmentRoute;
 
@@ -32,10 +33,10 @@ checkRoute(DevelopmentRoute::progress($facts, [])['next_stage'] === 'mining', 'P
 checkRoute(!isset($codes['built:estate']) && !isset($codes['built:mini-storage-level-2']), 'No objectives require ownership of the public city or world.');
 $revised = $profile;
 $revised['objects']['house']['price_cr'] = '987.1234';
-$revised['objects']['house']['work_seconds'] = 90;
+$revised['objects']['house']['max_condition'] = 150;
 $stage = array_column(DevelopmentRoute::stages($revised), null, 'code')['rooms'];
 checkRoute(str_contains($stage['description'], '987.1234 Cr') && str_contains($stage['description'], '1 мин 30 с'), 'Guide uses exact published prices and runtime work durations instead of stale literals.');
-$revised['objects']['house']['work_seconds'] = 5431;
+$revised['objects']['house']['max_condition'] = 9051;
 $stage = array_column(DevelopmentRoute::stages($revised), null, 'code')['rooms'];
 checkRoute(str_contains($stage['description'], '1 ч 30 мин 31 с'), 'Long construction hints retain hours, minutes and seconds without rounding away work.');
 checkRoute(DevelopmentRoute::progress($facts, [], $revised)['total'] === $complete['total'], 'Changing balance does not rewrite completed objectives.');

@@ -20,6 +20,7 @@ class WorldSeeder
             StarterGrantCatalog::seed($this->db);
             CultivationCatalog::seed($this->db);
             ExplorationCatalog::seed($this->db);
+            BuilderElixir::seed($this->db);
             $tree = new WorldTree($this->db); $ids = [];
             $nodes = [
                 ['ablaki', null, 'WORLD', 'Мир Аблаки', 0, 0, []],

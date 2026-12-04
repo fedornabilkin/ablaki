@@ -20,6 +20,7 @@ class StarterPack extends Record
             'classic-axe' => 1, 'classic-hammer' => 1, 'classic-space-elixir' => 1];
         $profile = domain\EconomyRuntime::current(self::getDb());
         if ($profile) $items = $profile['profile']['starter']['items'];
+        $items[\common\modules\world\domain\ConstructionTime::ELIXIR] = 1;
         foreach ($items as $code => $quantity) {
             $item = CraftItem::find()->where(['code' => $code, 'active' => 1])->asArray()->one();
             if (!$item) throw new GameError('STARTER_NOT_READY', 'Стартовый каталог ещё не установлен: ' . $code, 503);

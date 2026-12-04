@@ -1,6 +1,8 @@
 <?php
 namespace common\modules\world\models\domain;
 
+use common\modules\world\domain\ConstructionTime;
+use common\modules\world\models\WorldTime;
 use common\modules\world\modules\craft\models\domain\CanonicalInventory;
 use common\modules\world\modules\craft\models\domain\CraftStorage;
 use common\modules\world\modules\craft\models\domain\EquipmentInstances;
@@ -13,21 +15,23 @@ class ConstructionSpec
 {
     private $db;
     public function __construct(Connection $db) { $this->db = $db; }
-    public static function presentation(array $config): array
+    public static function presentation(array $config, int $rate = 1): array
     {
-        return ['delivery' => $config['delivery'] ?? 'ready', 'duration_seconds' => $config['duration_seconds'] ?? 0,
+        $delivery = $config['delivery'] ?? 'ready';
+        $strength = $config['max_condition'] ?? 100;
+        return ['delivery' => $delivery, 'max_condition' => $strength,
+            'duration_seconds' => $delivery === 'construction' ? WorldTime::realSeconds(ConstructionTime::seconds($strength), $rate) : 0,
             'materials' => $config['materials'] ?? [], 'cancellation' => 'full_refund_before_completion'];
     }
     public function publication(array $input): array
     {
-        $delivery = $input['delivery'] ?? 'ready'; $duration = $input['duration_seconds'] ?? 0; $materials = $input['materials'] ?? [];
-        if (!in_array($delivery, ['ready', 'construction'], true) || !is_array($materials) || count($materials) > 8 || !is_int($duration)) throw new GameError('INVALID_CONSTRUCTION', 'Некорректные условия строительства.', 422);
-        if ($delivery === 'ready') {
-            if ($duration !== 0 || $materials !== []) throw new GameError('INVALID_CONSTRUCTION', 'У готовой постройки нет срока и материалов строительства.', 422);
-            return self::presentation([]);
-        }
-        if ($duration < 60 || $duration > 604800 || !$materials) throw new GameError('INVALID_CONSTRUCTION', 'Срок стройки — от минуты до семи суток, нужен хотя бы один материал.', 422);
-        return ['delivery' => $delivery, 'duration_seconds' => $duration, 'materials' => $this->materialInput($materials), 'cancellation' => 'full_refund_before_completion'];
+        $delivery = $input['delivery'] ?? 'ready';
+        $strength = $input['max_condition'] ?? 100;
+        $materials = $input['materials'] ?? [];
+        if (!in_array($delivery, ['ready', 'construction'], true) || !is_int($strength) || $strength < 1 || $strength > 1000000
+            || !is_array($materials) || ($delivery === 'ready' && $materials)) throw new GameError('INVALID_CONSTRUCTION', 'Проверьте прочность и материалы постройки.', 422);
+        return ['delivery' => $delivery, 'max_condition' => $strength, 'materials' => $delivery === 'ready' ? [] : $this->materialInput($materials),
+            'cancellation' => 'full_refund_before_completion'];
     }
     /** Shared raw-material norms for construction and contracted maintenance. */
     public function materialInput(array $materials): array

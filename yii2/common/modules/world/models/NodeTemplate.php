@@ -6,7 +6,6 @@ use yii\helpers\Json;
 class NodeTemplate extends LockedRecord
 {
     public $parentIds;
-    public $worldBuildSeconds;
     public $minimumBuildBudget;
     public static function tableName() { return 'world_template'; }
     public function beforeValidate()
@@ -19,13 +18,6 @@ class NodeTemplate extends LockedRecord
                 $defaults = json_decode($this->defaults_json ?: '{}', true);
                 if (is_array($defaults)) { $defaults['minimum_build_budget_cr'] = $minimum->decimal(); $this->defaults_json = Json::encode((object)$defaults); }
             } catch (\Throwable $error) { $this->addError('minimumBuildBudget', 'Укажите неотрицательный бюджет.'); }
-        }
-        if ((is_int($this->worldBuildSeconds) || is_string($this->worldBuildSeconds)) && ctype_digit((string)$this->worldBuildSeconds)
-            && (float)$this->worldBuildSeconds >= 1 && (float)$this->worldBuildSeconds <= 52254720000)
-        {
-            $this->build_seconds = WorldTime::realSeconds((int)$this->worldBuildSeconds, WorldTime::rate());
-            $defaults = json_decode($this->defaults_json ?: '{}', true);
-            if (is_array($defaults)) { $defaults['world_work_seconds'] = (int)$this->worldBuildSeconds; $this->defaults_json = Json::encode((object)$defaults); }
         }
         if ($this->parentIds === '') $this->parentIds = [];
         if ($this->parentIds !== null) {
@@ -50,7 +42,6 @@ class NodeTemplate extends LockedRecord
             ['kind', 'in', 'range' => ['WORLD', 'REGION', 'SETTLEMENT', 'PLOT', 'BUILDING', 'ROOM', 'BED', 'CHEST', 'PLACE']],
             ['hierarchy_level', 'integer', 'min' => 1, 'max' => 7],
             ['build_seconds', 'integer', 'min' => 1, 'max' => 604800],
-            ['worldBuildSeconds', 'integer', 'min' => 1, 'max' => 52254720000],
             ['minimumBuildBudget', 'safe'],
             [['enabled', 'player_buildable'], 'boolean'],
             [['materials_json', 'defaults_json'], 'default', 'value' => '{}'],
@@ -62,7 +53,7 @@ class NodeTemplate extends LockedRecord
     public function attributeLabels(): array
     {
         return ['code' => 'Код', 'name' => 'Название', 'kind' => 'Тип', 'hierarchy_level' => 'Уровень (1–7)',
-            'build_seconds' => 'Трудоёмкость, реальных секунд', 'worldBuildSeconds' => 'Трудоёмкость, секунд мира', 'materials_json' => 'Материалы (код: количество)',
+            'build_seconds' => 'Трудоёмкость, реальных секунд', 'materials_json' => 'Материалы (код: количество)',
             'defaults_json' => 'Настройки', 'enabled' => 'Доступен', 'player_buildable' => 'Строится игроками', 'parentIds' => 'Разрешённые родители'];
     }
     public function validateJson($attribute): void
@@ -138,8 +129,11 @@ class NodeTemplate extends LockedRecord
     public function beforeDelete() { $this->addError('id', 'Отключите шаблон вместо удаления.'); return false; }
     public function materials(): array { return Json::decode($this->materials_json); }
     public function defaults(): array { return Json::decode($this->defaults_json ?: '{}') ?: []; }
-    public function worldWorkSeconds(): int { return (int)($this->defaults()['world_work_seconds'] ?? $this->build_seconds); }
-    public function realWorkSeconds(?int $rate = null): int { return WorldTime::realSeconds($this->worldWorkSeconds(), $rate ?? WorldTime::rate()); }
+    public function worldWorkSeconds(?int $level = null, bool $campDose = false): int
+    {
+        return \common\modules\world\domain\ConstructionTime::seconds(BuildStrength::forTemplate($this, $level), $campDose);
+    }
+    public function realWorkSeconds(?int $rate = null, ?int $level = null): int { return WorldTime::realSeconds($this->worldWorkSeconds($level), $rate ?? WorldTime::rate()); }
     public function minimumLaborBudget(?int $hierarchyLevel = null): string
     {
         return (string)($this->defaults()['minimum_build_budget_cr'] ?? ((int)ceil(BuildStrength::forTemplate($this, $hierarchyLevel) / 100000) * 2 . '.0000'));
