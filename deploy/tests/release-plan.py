@@ -44,6 +44,17 @@ class ReleasePlanTests(unittest.TestCase):
                 self.assertTrue(all(plan.classify([path], known=False).values()))
                 self.assertTrue(all(plan.classify([path], force=True).values()))
 
+    def test_ci_tools_select_the_suites_they_run(self):
+        for path in ('deploy/release-plan.py', 'deploy/tests/release-plan.py'):
+            self.assertFalse(any(plan.classify([path]).values()))
+            for other in ('yii2/composer.lock', 'docker/php/entrypoint.sh', 'yii2/common/models/Account.php'):
+                self.assertEqual(plan.classify([path, other]), plan.classify([other]))
+        runner = 'deploy/backend-checks.sh'
+        self.assertEqual({key for key, enabled in plan.classify([runner]).items() if enabled},
+                         {'checks', 'database', 'portable'})
+        mixed = plan.classify([runner, 'docker/nginx/add/php.conf'])
+        self.assertTrue(mixed['publish'] and mixed['runtime'] and mixed['database'] and mixed['portable'])
+
     def test_unrecognized_unit_helpers_keep_full_checks(self):
         for path in ('yii2/tests/unit/custom.php', 'yii2/tests/unit/nested/new-test.php'):
             self.assertTrue(plan.classify([path])['portable'])
