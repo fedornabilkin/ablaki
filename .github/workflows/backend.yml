@@ -96,13 +96,7 @@ jobs:
         env:
           TARGET: ${{ (github.ref == 'refs/heads/test' && 'test') || inputs.target || 'production' }}
         run: |
-          case "$TARGET" in
-            test) route='http://94.250.251.94:3180/world-socket' ;;
-            production) route='https://ablakin.ru/world-socket' ;;
-            *) exit 1 ;;
-          esac
-          status=$(curl --http1.1 --silent --show-error --max-time 8 -o /dev/null -w '%{http_code}' "$route")
-          [[ "$status" == 426 ]] || { echo "::error::World socket preflight returned HTTP $status"; exit 1; }
+          python3 deploy/socket-preflight.py "$TARGET"
   minimum:
     name: Minimum release checks
     needs: plan
