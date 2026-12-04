@@ -146,6 +146,41 @@ def legacy():
     return json.loads(run(['php','-d','display_errors=0','-r',php], cwd='/var/www/ablaki.ru'))
 
 
+def pg_volumes(rows):
+    names = {v for v in run(['docker', 'volume', 'ls', '-q']).splitlines()
+             if v.startswith(('ablaki', 'apiablakinru')) and ('postgres' in v or '-pg-' in v)}
+    for row in rows:
+        if row['service'] == 'postgres' or row['name'] == PRIMARY:
+            names.update(v.split('=', 1)[0] for v in row['volumes'])
+    result = {}
+    for name in sorted(names):
+        result[name] = run(['docker','ps','-a','--filter','volume='+name,'--format','{{.Names}}']).splitlines()
+    return result
+
+
+def unstarted_storage(row):
+    # Read signatures on the two PG mounts without starting the original server.
+    # An empty directory and an inaccessible directory are different findings.
+    image = run(['docker','inspect','-f','{{.Image}}',row['name']])
+    check = """cd /var/lib/postgresql/data && test -r . && test -x . || exit 1
+for f in PG_VERSION pgdata/PG_VERSION; do
+  if [ -f "$f" ]; then printf 'initialized PostgreSQL '; cat "$f"; exit; fi
+done
+if [ -z "$(ls -A .)" ]; then echo empty; else echo 'nonempty; no PG_VERSION at expected paths'; fi"""
+    results = {}
+    for item in row['volumes']:
+        volume, dest = item.split('=',1)
+        if dest not in ('/data/postgres','/var/lib/postgresql/data'):
+            continue
+        # Use the image's declared VOLUME as the probe mount, avoiding any anonymous writable data volume.
+        mount = 'type=volume,source={},target=/var/lib/postgresql/data,readonly,volume-nocopy'.format(volume)
+        run(['docker','volume','inspect','-f','{{.Name}}',volume])
+        results[volume] = probe(run, ['docker','run','--rm','--read-only','--network','none','--cap-drop=ALL',
+                '--security-opt','no-new-privileges','--user','postgres','--mount',mount,'--entrypoint','sh',
+                image,'-ec',check])
+    return results
+
+
 def compose_postgres():
     # Inspect the resolved operator-owned Compose override. Never log the full configuration.
     config = run(['docker-compose','config'], cwd=str(ROOT))
@@ -166,6 +201,9 @@ def main():
     report = {'containers': containers(), 'dotenv': probe(dotenv), 'legacy': probe(legacy),
               'production_compose_postgres': probe(compose_postgres)}
     report['postgres'] = {name: probe(database_inventory, name) for name in [PRIMARY, OLD, TEST]}
+    report['postgres_volumes'] = probe(pg_volumes, report['containers'])
+    report['unstarted_storage'] = {r['name']: probe(unstarted_storage, r) for r in report['containers']
+                                    if r['service'] == 'postgres' and r['status'] == 'created'}
     report['routes'] = {}
     for row in report['containers']:
         if row['status'] != 'running':
@@ -176,7 +214,8 @@ def main():
             apps = ['console']
         if apps:
             report['routes'][name] = {app: probe(yii, name, app) for app in apps}
-    report['host_services'] = {s: probe(run, ['systemctl','is-active',s]) for s in ['mariadb','mysql','postgresql']}
+    report['host_services'] = {s: probe(run, ['systemctl','show','-p','Id','-p','LoadState','-p','ActiveState',s+'.service'])
+                               for s in ['mariadb','mysql','postgresql']}
     if shutil.which('pg_lsclusters'):
         report['host_pg_clusters'] = probe(run, ['pg_lsclusters','-h'])
     print(json.dumps(report, ensure_ascii=False, indent=2))
