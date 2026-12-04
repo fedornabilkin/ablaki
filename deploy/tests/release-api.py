@@ -63,7 +63,10 @@ class ReleaseApi(unittest.TestCase):
         state = json.loads(self.cli('status', extra))
         packages = json.loads((root / 'yii2/composer.lock').read_text())['packages']
         expected_yii = next(p['version'] for p in packages if p['name'] == 'yiisoft/yii2').lstrip('v')
-        self.assertEqual(state, {'pending_migrations': [], 'php': '8.3.36', 'yii': expected_yii})
+        # The API reports the actual CLI interpreter. The image and deployed host verify the pinned patch.
+        cli_version = subprocess.check_output([php, '-r', 'echo PHP_VERSION;'], text=True).strip()
+        self.assertRegex(cli_version, r'^8\.3\.\d+$')
+        self.assertEqual(state, {'pending_migrations': [], 'php': cli_version, 'yii': expected_yii})
 
     def test_m261106_120000_telegram_settings(self):
         def config():
@@ -114,7 +117,8 @@ class DeployedRelease(unittest.TestCase):
     def test_pending_migration_and_wrong_runtime_fail_readiness(self):
         for state, code, error in [
                 ({'pending_migrations': ['m270101_100000_release_fixture']}, 2, 'm270101'),
-                ({'pending_migrations': [], 'php': '8.1.0', 'yii': '2.0.55'}, 0, 'version')]:
+                ({'pending_migrations': [], 'php': '8.1.0', 'yii': '2.0.55'}, 0, 'version'),
+                ({'pending_migrations': [], 'php': '8.3.37', 'yii': '2.0.55'}, 0, 'version')]:
             result = subprocess.CompletedProcess([], code, json.dumps(state).encode())
             with self.subTest(state=state), patch.object(sys, 'argv', ['probe', 'test', 'a' * 40]), \
                     patch('subprocess.check_output', return_value=b'a' * 40), \
