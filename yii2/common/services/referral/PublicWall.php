@@ -53,6 +53,6 @@ final class PublicWall
         $earned = (new Query())->select('d.name')->from(['e'=>'actor_achievement'])->innerJoin(['a'=>'game_actor'],'a.id=e.actor_id')
             ->innerJoin(['d'=>'achievement'],'d.id=e.achievement_id')->where(['a.user_id'=>$id,'a.kind'=>'player'])->orderBy(['e.earned_at'=>SORT_DESC,'d.id'=>SORT_ASC])->limit(12)->column($this->db);
         return $user + ['handle'=>$this->name($id,$user['username']),'person'=>$public,'achievements'=>$earned,
-            'qualified_count'=>(int)(new Query())->from('referral_link')->where(['owner_id'=>$id,'review'=>'active'])->andWhere(['not',['qualified_at'=>null]])->count('*',$this->db)];
+            'qualified_count'=>(int)(new Query())->from('referral_link')->where(['owner_id'=>$id,'review'=>'active'])->andWhere(['in','user_id',\common\services\auth\TelegramBindings::verifiedUsers()])->andWhere(['not',['qualified_at'=>null]])->count('*',$this->db)];
     }
 }

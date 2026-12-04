@@ -1,6 +1,7 @@
 <?php
 namespace common\services\referral;
 
+use common\services\auth\TelegramBindings;
 use yii\db\{Connection, Query};
 use yii\web\BadRequestHttpException;
 
@@ -19,9 +20,9 @@ final class ReferralDashboard
             if (isset($totals[$row['status']])) $totals[$row['status']] = (int)$row['amount'];
         }
         if ($view === 'people') {
-            $query = (new Query())->select(['p.user_id','u.username','p.refovod','l.registered_at','l.qualified_at','l.review','mail_ok'=>new \yii\db\Expression('CASE WHEN m.email_hash IS NOT NULL AND (u.email IS NULL OR LOWER(TRIM(u.email))=m.verified_email) THEN 1 ELSE 0 END'),'actor_id'=>'a.id','award_status'=>'w.status'])
+            $query = (new Query())->select(['p.user_id','u.username','p.refovod','l.registered_at','l.qualified_at','l.review','telegram_ok'=>'tg.user_id','actor_id'=>'a.id','award_status'=>'w.status'])
                 ->from(['p'=>'persone'])->innerJoin(['u'=>'user'],'u.id=p.user_id')->leftJoin(['l'=>'referral_link'],'l.user_id=p.user_id')
-                ->leftJoin(['m'=>'referral_member'],'m.user_id=p.user_id')->leftJoin(['a'=>'game_actor'],'a.user_id=p.user_id')
+                ->leftJoin(['tg'=>TelegramBindings::verifiedUsers()],'tg.user_id=p.user_id')->leftJoin(['a'=>'game_actor'],'a.user_id=p.user_id')
                 ->leftJoin(['w'=>'referral_reward'],"w.invitee_id=p.user_id AND w.event='qualified' AND w.role='newcomer'")
                 ->leftJoin(['parent'=>'persone'],'parent.user_id=p.refovod');
             $direct = ['p.refovod'=>$user];
@@ -33,7 +34,7 @@ final class ReferralDashboard
                 ->from(['r'=>'referral_reward'])->innerJoin(['u'=>'user'],'u.id=r.invitee_id')
                 ->where(['r.recipient_id'=>$user])->andFilterWhere(['like','u.username',$search])->orderBy(['r.id'=>SORT_DESC]);
         } elseif ($view === 'prizes') {
-            $query = (new Query())->select(['p.id','c.week','p.place','p.score','p.awarded_at','p.claimed_at','p.operation_id','p.contents'])
+            $query = (new Query())->select(['p.id','c.week','c.title','c.starts_at','c.ends_at','c.fund_json','p.place','p.score','p.awarded_at','p.claimed_at','p.operation_id','p.contents'])
                 ->from(['p'=>'referral_prize'])->innerJoin(['c'=>'referral_contest'],'c.id=p.contest_id')->where(['p.user_id'=>$user])->orderBy(['p.id'=>SORT_DESC]);
         } else throw new BadRequestHttpException('Неизвестный раздел.');
         $total = (int)(clone $query)->count('*',$this->db);
@@ -45,23 +46,27 @@ final class ReferralDashboard
                     !$row['registered_at'] => 'legacy',
                     $row['review']==='hold' => 'hold',
                     $row['review']==='rejected' => $row['award_status'] === 'revoked' ? 'revoked' : 'rejected',
+                    !$row['telegram_ok'] && $row['award_status'] !== 'released' => 'telegram_pending',
                     $row['award_status'] !== null => $row['award_status'],
-                    !$row['mail_ok'] => 'email_pending',
                     !$row['actor_id'] => 'verified',
                     default => 'character_created'
                 };
-                unset($row['refovod'],$row['review'],$row['award_status'],$row['mail_ok'],$row['actor_id']);
+                unset($row['refovod'],$row['review'],$row['award_status'],$row['telegram_ok'],$row['actor_id']);
             }
             if ($view==='prizes') {
                 $row['items'] = $row['claimed_at'] ? json_decode($row['contents'],true,16,JSON_THROW_ON_ERROR) : null;
-                unset($row['contents']);
+                $fund = json_decode($row['fund_json'] ?? 'null',true,16,JSON_THROW_ON_ERROR);
+                $row['item_names'] = $row['items'] ? array_intersect_key($fund['names'] ?? [],$row['items']) : null;
+                unset($row['contents'],$row['fund_json']);
             }
         }
         $via = (new Query())->from(['l'=>'referral_link'])->innerJoin(['u'=>'user'],'u.id=l.owner_id')
             ->select('u.username')->where(['l.user_id'=>$user])->scalar($this->db);
+        $confirmed = (new TelegramBindings($this->db))->verified($user);
+        $connected = $confirmed || (new Query())->from('{{%auth_identity}}')->where(['provider'=>'telegram','user_id'=>$user])->exists($this->db);
         return ['items'=>$items,'page'=>$page,'pages'=>(int)ceil($total/$size),'total'=>$total,'totals'=>$totals,
             'username'=>$account['username'],'wall_path'=>(new PublicWall($this->db))->path($user,$account['username']),'inviter'=>$via ?: null,'enabled'=>(bool)($member['enabled'] ?? true),
-            'verified'=>!empty($member['email_hash']) && (!$account['email'] || strtolower(trim($account['email']))===$member['verified_email']),
+            'verified'=>$confirmed, 'telegram_status'=>$confirmed ? 'confirmed' : ($connected ? 'unverified_history' : 'unlinked'),
             'has_email'=>!empty($account['email']), 'can_invite'=>(new Invitations($this->db))->eligible($user,true,time())];
     }
 }

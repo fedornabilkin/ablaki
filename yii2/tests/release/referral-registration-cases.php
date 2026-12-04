@@ -3,7 +3,8 @@
 use common\services\referral\Invitations;
 use yii\db\Query;
 
-$db->createCommand()->createTable('game_operation',['id'=>'varchar(32) PRIMARY KEY','user_id'=>'integer','type'=>'varchar(80)','created_at'=>'integer'])->execute();
+$db->createCommand()->createTable('game_operation',['id'=>'varchar(32) PRIMARY KEY','user_id'=>'integer','type'=>'varchar(80)','created_at'=>'integer'],
+    $db->driverName === 'mysql' ? 'ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci' : null)->execute();
 $db->createCommand()->createTable('world_membership',['user_id'=>'integer'])->execute();
 $db->createCommand()->createTable('game_actor',['user_id'=>'integer','kind'=>'varchar(16)'])->execute();
 require_once dirname(__DIR__,2).'/console/world-migrations/m261204_090000_referral_program.php';
@@ -11,7 +12,11 @@ ob_start(); try { (new m261204_090000_referral_program(['db'=>$db]))->up(); } fi
 $db->schema->refresh();
 $host = (int)$first['user']->id;
 $db->createCommand()->update('user',['created_at'=>time()-4*86400,'blocked_at'=>null,'email'=>'inviter@example.org'],['id'=>$host])->execute();
-$db->createCommand()->insert('referral_member',['user_id'=>$host,'verified_email'=>'inviter@example.org','email_hash'=>hash('sha256','inviter@example.org')])->execute();
+if (!$service->identity($host)) {
+    $hostUser = \api\modules\v1\models\User::findOne($host);
+    $bind = $service->start('link',false,$host,$hostUser->auth_key)['request']; $approve($bind,'1234567890123');
+    $service->complete($bind['id'],$bind['browser_secret'],$host,$hostUser->auth_key);
+}
 $db->createCommand()->insert('world_membership',['user_id'=>$host])->execute();
 $db->createCommand()->insert('game_actor',['user_id'=>$host,'kind'=>'player'])->execute();
 $db->createCommand()->insert('game_operation',['id'=>bin2hex(random_bytes(16)),'user_id'=>$host,'type'=>'world.join','created_at'=>time()])->execute();
@@ -26,18 +31,12 @@ tgCheck($app->runAction('site/registration')['result']===true,'password signup v
 $gardener=(new Query())->select('id')->from('user')->where(['username'=>'NewGardener'])->scalar($db);
 tgCheck($parent($gardener)===$host,'password signup and old referral list agree');
 tgCheck(!$app->runAction('site/registration')['result'],'duplicate registration cannot create a second link');
-$app->params['adminEmail']='noreply@example.org';
-$app->set('mailer',['class'=>\yii\swiftmailer\Mailer::class,'useFileTransport'=>true,'fileTransportPath'=>$app->runtimePath.'/referral-mail']);
-$deliveredCode = null;
-$app->mailer->on(\yii\mail\BaseMailer::EVENT_AFTER_SEND,static function($event) use (&$deliveredCode) {
-    $text=$event->message->getSwiftMessage()->getBody();
-    if (preg_match('/[0-9a-f]{24}/',$text,$match)) $deliveredCode=$match[0];
-});
-$invites->sendCode((int)$gardener,'ignored@example.org');
-tgCheck(is_string($deliveredCode),'mailer delivers a challenge through the configured test transport');
-tgReject(fn()=>$invites->verify((int)$gardener,'expired-or-invalid'),422,'invalid confirmation code rejected');
-$invites->verify((int)$gardener,$deliveredCode);
-tgReject(fn()=>$invites->verify((int)$gardener,$deliveredCode),422,'email proof is consumed once');
+$bindings = new \common\services\auth\TelegramBindings($db);
+tgCheck(!$bindings->verified((int)$gardener),'password signup alone does not confirm referral');
+$gardenerKey = \api\modules\v1\models\User::findOne($gardener)->auth_key;
+$link = $service->start('link',false,(int)$gardener,$gardenerKey)['request']; $approve($link,'678766');
+$service->complete($link['id'],$link['browser_secret'],(int)$gardener,$gardenerKey);
+tgCheck($bindings->verified((int)$gardener),'unique Telegram confirms password signup without mail');
 $r=$start(); $approve($r,'678765');
 $registered=$service->complete($r['id'],$r['browser_secret'],null,null,$offer());
 tgCheck($parent($registered['user']->id)===$host,'new Telegram account receives its invitation');

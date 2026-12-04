@@ -22,7 +22,9 @@ final class ReferralController extends Controller
     public function beforeAction($action)
     {
         if (!parent::beforeAction($action)) return false;
-        if (!Yii::$app->db->getTableSchema('referral_prize')) {
+        $db = Yii::$app->db;
+        if (!$db->getTableSchema('referral_prize') || !$db->getTableSchema('referral_contest')?->getColumn('fund_json')
+            || !$db->getTableSchema(\common\services\auth\TelegramBindings::OWNERS)) {
             throw new \yii\web\ServiceUnavailableHttpException('Реферальная программа ещё не подготовлена.');
         }
         return true;
@@ -61,17 +63,11 @@ final class ReferralController extends Controller
     }
     public function actionEmail(): array
     {
-        $user = $this->actor();
-        $this->limit('mail',(string)$user,1);
-        $this->program()->sendCode($user,$this->input('email'));
-        return ['sent'=>true];
+        throw new \yii\web\GoneHttpException('Подтвердите Telegram в профиле для участия в реферальной программе.');
     }
     public function actionVerify(): array
     {
-        $user = $this->actor();
-        $this->limit('verify',(string)$user,8);
-        $this->program()->verify($user,$this->input('code'));
-        return ['verified'=>true];
+        return $this->actionEmail();
     }
     public function actionClaim(): array
     {

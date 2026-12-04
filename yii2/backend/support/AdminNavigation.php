@@ -42,6 +42,7 @@ final class AdminNavigation
         // This existing page is guarded by p-admin in its controller, not route assignments.
         if (!\Yii::$app->user->isGuest && \Yii::$app->user->can('p-admin')) {
             $items['settings'] ??= self::section('Настройки', 'cog', []);
+            array_unshift($items['settings']['items'], ['label'=>'Реферальные конкурсы', 'icon'=>'trophy', 'url'=>['/referral-contest/index']]);
             array_unshift($items['settings']['items'], ['label'=>'Авторизация', 'icon'=>'sign-in', 'url'=>['/auth-settings/index']]);
         }
         return $items;

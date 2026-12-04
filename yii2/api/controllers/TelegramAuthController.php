@@ -55,6 +55,7 @@ final class TelegramAuthController extends Controller
     {
         $user = $this->actor(true);
         return ['telegram' => $this->service()->identity((int)$user->id),
+            'binding_history' => (new \common\services\auth\TelegramBindings(Yii::$app->db))->recentHistory((int)$user->id),
             'world_reward' => (new \common\modules\world\models\domain\TelegramReward(Yii::$app->db))->state((int)$user->id)];
     }
 

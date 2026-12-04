@@ -28,6 +28,7 @@ final class ReferralController extends Controller
     /** Set the first participating Monday to opt in. Missed weeks are closed in order. */
     public function actionWeekly(): int
     {
+        (new ContestPrizes(Yii::$app->db))->closeDue(time());
         $configured = getenv('REFERRAL_CONTEST_START');
         if (!$configured) return ExitCode::OK;
         $zone = new \DateTimeZone('Europe/Moscow');
