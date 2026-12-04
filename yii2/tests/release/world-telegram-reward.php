@@ -15,6 +15,11 @@ if (($argv[1] ?? '') === 'reward-worker') {
     $app->params['remote_db'] = $app->db;
     $app->setModule('user', ['class' => dektrium\user\Module::class]);
     $app->db->open(); workerReady();
+    if (($argv[4] ?? '') === 'contest') {
+        $receipt = (new common\services\referral\ContestPrizes($app->db))->claim((int)$argv[2],(int)$argv[3]);
+        echo $receipt['operation_id'];
+        exit;
+    }
     try {
         common\modules\world\models\Command::run((int)$argv[2], $argv[3], 'world.goal.claim', ['code' => 'telegram-link'],
             static fn($op) => (new common\modules\world\models\domain\WorldGoals($app->db))->claim((int)$argv[2], 'telegram-link', $op));
@@ -152,3 +157,4 @@ if ($db->driverName !== 'sqlite') {
     }
 }
 echo "Telegram reward and daily carrot checks passed.\n";
+require __DIR__.'/referral-program-cases.php';

@@ -101,6 +101,11 @@ final class TelegramAuthController extends Controller
     private function browserCommand(string $method): array
     {
         $user = $this->actor(false);
+        if ($method === 'complete') {
+            $token = Yii::$app->request->post('wall_visit_token');
+            return $this->service()->complete($this->token('request_id'),$this->token('browser_secret'),
+                $user ? (int)$user->id : null,$user?->auth_key,is_string($token) && strlen($token)===64 ? $token : null);
+        }
         return $this->service()->$method($this->token('request_id'), $this->token('browser_secret'),
             $user ? (int)$user->id : null, $user?->auth_key);
     }

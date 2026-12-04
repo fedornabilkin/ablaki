@@ -95,9 +95,9 @@ final class TelegramAuthService
         });
     }
 
-    public function complete(string $id, string $proof, ?int $userId, ?string $authKey): array
+    public function complete(string $id, string $proof, ?int $userId, ?string $authKey, ?string $wallToken = null): array
     {
-        return $this->db->transaction(function () use ($id, $proof, $userId, $authKey) {
+        return $this->db->transaction(function () use ($id, $proof, $userId, $authKey, $wallToken) {
             $row = $this->browserRequest($id, $proof, $userId, $authKey, true);
             if ($row['status'] === 'completed') {
                 // A lost HTTP response can be retried briefly, but a logout/key rotation revokes it.
@@ -133,6 +133,7 @@ final class TelegramAuthService
                 if ($resolvedUser === null) {
                     if (!(bool)$row['allow_signup']) throw new ConflictHttpException('Telegram ещё не привязан. Войдите паролем и привяжите его в профиле либо разрешите создание нового аккаунта.');
                     $resolvedUser = $this->accounts->create();
+                    (new \common\services\referral\Invitations($this->db))->attach($resolvedUser,$wallToken);
                 }
                 $this->lock('{{%user}}', ['id' => $resolvedUser]);
                 $response = $this->accounts->session($resolvedUser);

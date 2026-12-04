@@ -75,6 +75,9 @@ with tempfile.TemporaryDirectory(prefix="ablakin-http-") as directory:
             request(port, "PATCH", "/missing", 404)
             request(port, "DELETE", "/missing", 404)
             request(port, "POST", "/login", 400, body=b"{")
+            request(port, "GET", "/referral/dashboard", 401)
+            request(port, "POST", "/referral/claim", 401)
+            request(port, "GET", "/referral/claim", 405)
             request(port, "POST", "/logout", 401, token="invalid-fixture")
             if request(port, "POST", "/logout", 200, token="http-fixture-member") is not True:
                 raise RuntimeError("Valid member logout did not return true")
@@ -86,4 +89,4 @@ with tempfile.TemporaryDirectory(prefix="ablakin-http-") as directory:
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait()
-print("12 loopback API HTTP cases passed.")
+print("15 loopback API HTTP cases passed.")

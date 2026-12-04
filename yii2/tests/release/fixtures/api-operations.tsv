@@ -12,6 +12,14 @@
 *	login	site/login	*	public
 *	login-key/<key:[\w\-]+>	site/login-key	*	login-key
 *	logout	site/logout	*	bearer
+*	referral/claim	referral/claim	POST	bearer
+*	referral/dashboard	referral/dashboard	GET	bearer
+*	referral/email	referral/email	POST	bearer
+*	referral/handle	referral/handle	POST	bearer
+*	referral/preference	referral/preference	POST	bearer
+*	referral/verify	referral/verify	POST	bearer
+*	referral/visit	referral/visit	POST	public
+*	referral/wall	referral/wall	GET	optional
 *	registration	site/registration	*	public
 GET	v1/bonus/available	v1/bonus/available	*	bearer
 GET	v1/bonus/everyday	v1/bonus/everyday	*	bearer

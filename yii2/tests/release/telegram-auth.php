@@ -306,3 +306,4 @@ try {
     tgCheck((new Query())->from('user')->count() === $accountsBeforeInstall && !$settings->read()['enabled'], 'deployment preserves accounts and the disabled provider');
 } finally { putenv('TELEGRAM_AUTH_INSTALL'); }
 echo "Telegram authentication lifecycle passed.\n";
+require __DIR__.'/referral-registration-cases.php';

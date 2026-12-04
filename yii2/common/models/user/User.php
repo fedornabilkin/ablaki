@@ -54,11 +54,14 @@ class User extends \dektrium\user\models\User
 
             if (Yii::$app->id === 'app-frontend') {
                 $this->cookieParams = Yii::$app->params['cookies'];
-                $this->setRefovod();
+                if (!static::getDb()->getTableSchema('referral_visit')) $this->setRefovod();
                 $this->setReferrer();
             }
 
             $this->person->link('user', $this);
+            if (Yii::$app->id === 'app-frontend' && static::getDb()->getTransaction()) {
+                (new \common\services\referral\Invitations(static::getDb()))->attach((int)$this->id,Yii::$app->request->cookies->getValue('wall_visit_token'));
+            }
         }
     }
 
