@@ -16,9 +16,9 @@ router = root / "yii2/tests/release/fixtures/http-entry.php"
 php = shutil.which(os.environ.get("PHP_BINARY", "php"))
 
 
-def request(port, method, path, status, *, body=None, token=None, error_code=None):
+def request(port, method, path, status, *, body=None, token=None, error_code=None, html=False):
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-    headers = {"Accept": "application/json", "Content-Type": "application/json"}
+    headers = {"Accept": "text/html" if html else "application/json", "Content-Type": "application/json"}
     if token:
         headers["Authorization"] = "Bearer " + token
     try:
@@ -31,8 +31,11 @@ def request(port, method, path, status, *, body=None, token=None, error_code=Non
             if data:
                 raise RuntimeError(f"{method} {path} returned an unexpected body")
             return
-        if response.getheader("Content-Type", "").split(";")[0] != "application/json":
-            raise RuntimeError(f"{method} {path}: response was not JSON")
+        content_type = response.getheader("Content-Type", "").split(";")[0]
+        if html and content_type == "text/html":
+            return data.decode("utf-8")
+        if content_type != "application/json" or html:
+            raise RuntimeError(f"{method} {path}: unexpected content type {content_type}")
         result = json.loads(data)
         if error_code is not None:
             if result.get("code") != error_code or not isinstance(result.get("message"), str):

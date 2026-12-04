@@ -10,6 +10,10 @@ $root = dirname(__DIR__, 3);
 require $root . '/vendor/autoload.php';
 require $root . '/vendor/yiisoft/yii2/Yii.php';
 require $root . '/common/config/bootstrap.php';
+if (parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH) === '/referral-contest/index') {
+    require __DIR__ . '/http-contest-admin.php';
+    return;
+}
 $config = require $root . '/api/config/main.php';
 $config['runtimePath'] = $fixture;
 $config['extensions'] = [];

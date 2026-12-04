@@ -1,6 +1,6 @@
 <?php
 // Shares only the disposable full-world fixture bootstrapped by world-telegram-reward.php.
-use common\services\referral\{ContestPrizes, Invitations, ReferralDashboard, ReferralRewards};
+use common\services\referral\{ContestPrizes, Invitations, ReferralDashboard, ReferralRewards, WeeklyContestSchedule};
 use yii\db\Query;
 
 require_once $yiiRoot.'/console/world-migrations/m261204_090000_referral_program.php';
@@ -13,11 +13,13 @@ foreach ([['persone','refovod'],['user','created_at'],['user','blocked_at']] as 
 require_once $yiiRoot.'/console/migrations/m261106_140000_telegram_unlink.php';
 require_once $yiiRoot.'/console/migrations/m261204_110000_telegram_binding_history.php';
 require_once $yiiRoot.'/console/world-migrations/m261204_120000_referral_contest_period.php';
+require_once $yiiRoot.'/console/world-migrations/m261204_180000_referral_weekly_schedule.php';
 ob_start();
 try {
     (new m261106_140000_telegram_unlink(['db'=>$db]))->up();
     (new m261204_110000_telegram_binding_history(['db'=>$db]))->up();
     (new m261204_120000_referral_contest_period(['db'=>$db]))->up();
+    (new m261204_180000_referral_weekly_schedule(['db'=>$db]))->up();
 } finally { ob_end_clean(); }
 $db->schema->refresh();
 $invites = new Invitations($db);
@@ -115,7 +117,19 @@ try {
 $contestRoute = 'referral-contest/index';
 $app->getBehavior('access')->allowActions[] = $contestRoute;
 adminReject(403,fn()=>adminPage($contestRoute),'contest builder requires p-admin');
+adminReject(403,fn()=>adminPage($contestRoute, [], [], ['action'=>'weekly-schedule','enabled'=>'1']), 'only an administrator can enable the weekly schedule');
 $app->authManager->assign($adminPermission,9001); $app->user->switchIdentity(new CraftIdentity());
+$schedule = new WeeklyContestSchedule($db);
+$switch = ['action'=>'weekly-schedule','enabled'=>'1'];
+adminReject(400, fn()=>adminPage($contestRoute, [], [], $switch, false), 'weekly switch requires CSRF');
+adminReject(400, fn()=>adminPage($contestRoute, [], [], ['action'=>'weekly-schedule','enabled'=>'yes']), 'weekly switch rejects invalid input');
+$settingsTest = $db->beginTransaction();
+try {
+    adminPage($contestRoute, [], [], $switch);
+    economyCheck($schedule->isEnabled(), 'admin can enable the weekly schedule through the contest builder');
+    adminPage($contestRoute, [], [], ['action'=>'weekly-schedule','enabled'=>'0']);
+    economyCheck(!$schedule->isEnabled(), 'clearing the switch persists across reads');
+} finally { $settingsTest->rollBack(); }
 $next = new DateTimeImmutable('+10 days',new DateTimeZone('Europe/Moscow'));
 $draft = ['title'=>'Пробный конкурс','start'=>$next->format('Y-m-d').'T12:15','end'=>$next->modify('+3 days')->format('Y-m-d').'T13:45',
     'item'=>[1=>['classic-bed'],2=>['classic-water','classic-stick'],3=>['classic-herb']],
@@ -147,7 +161,7 @@ try {
     $boxes->schedule('Полный пьедестал',$paid,$paid+601,$fund,$paid);
     $boxes->closeDue($paid+599);
     economyCheck(!$personal(48103,'prizes')['items'],'contest stays open until exact end');
-    $boxes->closeDue($paid+600); $boxes->closeDue($paid+600);
+    $schedule->settle($paid+600); $schedule->settle($paid+600);
     $rows=(new Query())->from('referral_prize')->orderBy('place')->all($db);
     economyCheck(count($rows)===2 && (int)$rows[0]['user_id']===48103 && (int)$rows[1]['user_id']===48101
         && json_decode($rows[0]['contents'],true)===$fund['contents'][1] && json_decode($rows[1]['contents'],true)===$fund['contents'][2],
@@ -159,6 +173,41 @@ try {
         && array_map(static fn($row)=>json_decode($row['contents'],true),$all)===array_values($fund['contents']),
         'all three winners get their configured 80/15/5 baskets');
 } finally { $custom->rollBack(); }
+$calendarTest = $db->beginTransaction();
+$oldStart = getenv('REFERRAL_CONTEST_START');
+try {
+    $db->createCommand()->delete('referral_weekly_schedule')->execute();
+    putenv('REFERRAL_CONTEST_START');
+    $at = static fn(string $date) => (new DateTimeImmutable($date, new DateTimeZone('Europe/Moscow')))->getTimestamp();
+    $weeks = static fn() => (new Query())->select('week')->from('referral_contest')
+        ->where(['>', 'closed_at', 0])->orderBy('week')->column($db);
+    $schedule->settle($at('2026-03-06'));
+    economyCheck($weeks() === [], 'auto contests are initially off');
+    $schedule->setEnabled(true, $at('2026-03-08 23:59:59'));
+    $schedule->setEnabled(true, $at('2026-03-08 23:59:59'));
+    $schedule->setEnabled(false, $at('2026-03-09 00:00:01'));
+    $schedule->settle($at('2026-03-15 23:59:59'));
+    economyCheck($weeks() === [], 'a started Moscow week stays open until Monday');
+    $schedule->settle($at('2026-03-16 00:00:00'));
+    economyCheck($weeks() === ['2026-03-09'], 'switching off preserves the started week');
+    $schedule->setEnabled(true, $at('2026-03-29 12:00'));
+    $schedule->setEnabled(false, $at('2026-04-02'));
+    $schedule->settle($at('2026-04-20'));
+    $schedule->settle($at('2026-04-20'));
+    economyCheck($weeks() === ['2026-03-09','2026-03-30'], 'catch-up after a pause skips disabled weeks and repeats safely');
+    putenv('REFERRAL_CONTEST_START=2025-11-03');
+    $schedule->settle($at('2026-04-20'));
+    economyCheck(count($weeks()) === 2, 'changing the environment after import cannot alter the saved calendar');
+    // Simulate a deployment and admin changes before a first cron tick with the old date.
+    $db->createCommand()->delete('referral_weekly_schedule', ['effective_from'=>0])->execute();
+    $schedule->settle($at('2026-04-20'));
+    economyCheck(count($weeks()) === 14 && !$schedule->isEnabled(), 'late legacy import respects the switch and twelve-round limit');
+    $schedule->settle($at('2026-04-20'));
+    economyCheck(count($weeks()) === 20 && !in_array('2026-03-16', $weeks(), true), 'the next tick finishes the older eligible weeks');
+} finally {
+    $calendarTest->rollBack();
+    putenv($oldStart === false ? 'REFERRAL_CONTEST_START' : 'REFERRAL_CONTEST_START='.$oldStart);
+}
 $week = (new DateTimeImmutable('@'.$paid))->setTimezone(new DateTimeZone('Europe/Moscow'))->modify('monday this week')->format('Y-m-d');
 $round = $boxes->close($week,$paid+8*86400);
 economyCheck($boxes->close($week,$paid+8*86400)===$round && count($personal(48103,'prizes')['items'])===1,'repeated contest settlement creates a single prize');

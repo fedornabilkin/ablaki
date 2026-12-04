@@ -11,6 +11,23 @@ foreach ($catalog as $code=>$item) {
 $format = static fn($at) => (new DateTimeImmutable('@'.$at))->setTimezone(new DateTimeZone('Europe/Moscow'))->format('d.m.Y H:i');
 ?>
 <div class="box box-primary"><div class="box-body">
+<h2>Еженедельные конкурсы</h2>
+<?php if ($weeklyEnabled === null): ?>
+<p>Расписание станет доступно после обновления базы данных.</p>
+<?php else: ?>
+<?= Html::beginForm(['index'], 'post') ?>
+<?= Html::hiddenInput('action', 'weekly-schedule') ?>
+<label class="weekly-contest-switch">
+    <?= Html::checkbox('enabled', $weeklyEnabled, ['value' => '1', 'uncheck' => '0', 'role' => 'switch',
+        'aria-describedby' => 'weekly-period', 'onchange' => 'this.form.submit()']) ?>
+    Запускать конкурс каждую неделю
+</label>
+<p id="weekly-period">Изменения действуют с ближайшего понедельника, 00:00 по Москве. Текущий конкурс завершится по расписанию.</p>
+<noscript><?= Html::submitButton('Сохранить расписание', ['class' => 'btn btn-primary']) ?></noscript>
+<?= Html::endForm() ?>
+<?php endif ?>
+</div></div>
+<div class="box box-primary"><div class="box-body">
 <h2>Новый конкурс</h2>
 <?= Html::beginForm(['index'],'post') ?>
 <?php if ($error): ?><p class="alert alert-danger" role="alert"><?= Html::encode($error) ?></p><?php endif ?>

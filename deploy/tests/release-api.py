@@ -6,6 +6,8 @@ import subprocess
 import sys
 import unittest
 from unittest.mock import patch
+from urllib.parse import urlencode
+from urllib.request import build_opener, HTTPCookieProcessor
 
 from http_fixture import php, request, root, server
 from deployed_release_api import check_worker, main as verify_deployed, validate_chronicle
@@ -75,6 +77,43 @@ class ReleaseApi(unittest.TestCase):
         self.assertEqual(config(), {'telegram': {'enabled': True}})
         self.cli('migrate', 'm261106_120000_telegram_settings')
         self.assertEqual(config(), {'telegram': {'enabled': True}})
+
+    def test_m261204_180000_referral_weekly_schedule(self):
+        migration = 'm261204_180000_referral_weekly_schedule'
+        self.cli('contest-admin')
+
+        def page():
+            return self.http('GET', '/referral-contest/index', 200, html=True)
+
+        def switch():
+            field = re.search(r'<input[^>]*role="switch"[^>]*>', page())
+            self.assertIsNotNone(field)
+            return 'checked' in field.group()
+
+        browser = build_opener(HTTPCookieProcessor())
+        url = f'http://127.0.0.1:{self.port}/referral-contest/index'
+
+        def save(value):
+            with browser.open(url, timeout=5) as response:
+                csrf = re.search(r'name="_csrf" value="([^"]+)"', response.read().decode())
+            self.assertIsNotNone(csrf)
+            form = urlencode({'_csrf': csrf[1], 'action': 'weekly-schedule', 'enabled': value}).encode()
+            with browser.open(url, data=form, timeout=5) as response:
+                self.assertEqual(response.geturl(), url)
+                self.assertEqual(response.status, 200)
+
+        self.assertIn('Расписание станет доступно', page())
+        with patch.dict(environment, REFERRAL_CONTEST_START=''):
+            self.cli('migrate', migration)
+            self.assertFalse(switch())
+        with patch.dict(environment, REFERRAL_CONTEST_START='2026-11-23'):
+            self.cli('migrate', migration)
+            self.assertTrue(switch())
+            save('0')
+            self.cli('migrate', migration)
+            self.assertFalse(switch())
+        save('1')
+        self.assertTrue(switch())
 
     def test_m261202_020000_activity_display_mode(self):
         self.http('GET', chronicle, 503, error_code='SCHEMA_NOT_READY')

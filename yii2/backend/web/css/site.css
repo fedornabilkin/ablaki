@@ -140,3 +140,16 @@ a.desc:after {
 .admin-list-row small { display:block; margin-top:4px; }
 .admin-work-grid .wc-panel .btn, .admin-home .wc-grid .btn { margin-top:14px; }
 @media(max-width:640px) { .admin-welcome { align-items:flex-start; flex-direction:column; } .admin-home .admin-welcome h2 { font-size:20px; } .admin-work-grid { grid-template-columns:minmax(0,1fr); } .admin-shortcuts { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; } .admin-shortcuts>a { padding:11px 8px; gap:7px; font-size:12px; } .admin-shortcuts>a>i:last-child { display:none; } }
+
+.weekly-contest-switch { display: inline-flex; align-items: center; gap: .6em; cursor: pointer; }
+.weekly-contest-switch input[type=checkbox] {
+    appearance: none; position: relative; width: 2.6em; height: 1.5em; margin: 0;
+    border: 2px solid currentColor; border-radius: 1em; background: white; color: #555; cursor: pointer;
+}
+.weekly-contest-switch input::before {
+    content: ''; position: absolute; top: .125em; left: .125em; width: 1em; height: 1em;
+    border-radius: 50%; background: currentColor;
+}
+.weekly-contest-switch input:checked { color: #286090; }
+.weekly-contest-switch input:checked::before { left: auto; right: .125em; }
+.weekly-contest-switch input:focus-visible { outline: 2px solid #286090; outline-offset: 3px; }

@@ -1,10 +1,10 @@
 <?php
 namespace backend\controllers;
 
-use common\services\referral\{ContestFund, ContestPrizes};
+use common\services\referral\{ContestFund, ContestPrizes, WeeklyContestSchedule};
 use Yii;
 use yii\db\Query;
-use yii\web\{Controller, ForbiddenHttpException};
+use yii\web\{BadRequestHttpException, Controller, ForbiddenHttpException, ServiceUnavailableHttpException};
 
 final class ReferralContestController extends Controller
 {
@@ -22,6 +22,16 @@ final class ReferralContestController extends Controller
     public function actionIndex()
     {
         $db = Yii::$app->db;
+        $schedule = new WeeklyContestSchedule($db);
+        if (Yii::$app->request->isPost && Yii::$app->request->post('action') === 'weekly-schedule') {
+            if (!$schedule->isInstalled()) throw new ServiceUnavailableHttpException('Расписание ещё не установлено.');
+            $enabled = Yii::$app->request->post('enabled');
+            if (!in_array($enabled, ['0', '1'], true)) throw new BadRequestHttpException('Выберите состояние расписания.');
+            $schedule->setEnabled($enabled === '1', time());
+            Yii::$app->session->setFlash('success', 'Расписание еженедельных конкурсов сохранено.');
+            return $this->redirect(['index']);
+        }
+        $weeklyEnabled = $schedule->isInstalled() ? $schedule->isEnabled() : null;
         $catalog = ContestFund::catalog($db);
         $form = Yii::$app->request->post();
         $fund = $error = $digest = null;
@@ -62,7 +72,7 @@ final class ReferralContestController extends Controller
             }
         }
         $rounds = (new Query())->select(['title','week','starts_at','ends_at','closed_at','fund_json'])->from('referral_contest')->orderBy(['id'=>SORT_DESC])->limit(50)->all($db);
-        return $this->render('index',compact('catalog','form','fund','digest','error','rounds'));
+        return $this->render('index',compact('catalog','form','fund','digest','error','rounds','weeklyEnabled'));
     }
 
     private function date(mixed $raw): int

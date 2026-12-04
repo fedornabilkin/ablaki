@@ -21,6 +21,14 @@ switch ($argv[1] ?? '') {
             $db->createCommand()->createTable('user', ['id' => 'integer NOT NULL PRIMARY KEY'])->execute();
         }
         break;
+    case 'contest-admin':
+        // Minimal pre-upgrade catalog and contest columns read by the admin page.
+        $db->createCommand()->createTable('craft_item', ['code' => 'varchar(80)', 'name' => 'varchar(80)',
+            'active' => 'integer', 'stack_size' => 'integer', 'storage_kind' => 'varchar(20)'])->execute();
+        $db->createCommand()->createTable('referral_contest', ['id' => 'integer PRIMARY KEY', 'week' => 'varchar(10)',
+            'title' => 'varchar(120)', 'starts_at' => 'integer', 'ends_at' => 'integer', 'closed_at' => 'integer',
+            'fund_json' => 'text'])->execute();
+        break;
     case 'register-bot':
         (new common\services\auth\TelegramSettings($db))->registerBot('1234', 'release_test_bot');
         break;
