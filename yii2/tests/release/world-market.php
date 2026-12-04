@@ -149,8 +149,21 @@ $view = new WorldQuery($db, new WorldAccessPolicy(35001));
 $onMap = array_column($view->map($city)['items'], null, 'id');
 economyCheck(isset($onMap[$building]) && in_array('market', $onMap[$building]['extensions'], true)
     && !in_array('market', $view->node($city)['extensions'], true), 'the market is a public child of the city with its own trade panel');
-economyCheck($service->listing($building, 35001) === $service->listing($city, 35001), 'both market addresses show the same stock from a distance');
-$state = $service->listing($city, 35001); $offer = array_values(array_filter($state['buy']['items'], static fn($r) => $r['item_id'] === (int)$stone['id']))[0];
+$marketSnapshot = static function (int $address) use ($service, $db): array {
+    $before = time();
+    $state = $service->listing($address, 35001);
+    $after = time();
+    $serverTime = $state['sell']['limits']['server_time'];
+    economyCheck($before <= $serverTime && $serverTime <= $after, 'market quota reports the time of this read');
+    $ends = array_map(static fn($now) => \common\modules\world\models\WorldTime::dayWindow($db, $now)['end'], [$before, $after]);
+    economyCheck(in_array($state['buy']['limits']['resets_at'], $ends, true)
+        && in_array($state['sell']['limits']['restores_at'], $ends, true), 'market limits use the current game day');
+    unset($state['sell']['limits']['server_time'], $state['sell']['limits']['restores_at'], $state['buy']['limits']['resets_at']);
+    return $state;
+};
+$state = $marketSnapshot($city);
+economyCheck($marketSnapshot($building) === $state, 'both market addresses show the same stock from a distance');
+$offer = array_values(array_filter($state['buy']['items'], static fn($r) => $r['item_id'] === (int)$stone['id']))[0];
 economyCheck($offer['quantity'] >= 10, 'periodic delivery moves warehouse goods to real market slots');
 $beforeStock = (int)(new Query())->from('craft_inventory')->where(['item_id' => $stone['id']])->sum('item_quantity', $db);
 $market = (new Query())->from('world_npc_market')->where(['city_id' => $city])->one($db);
