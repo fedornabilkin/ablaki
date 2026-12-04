@@ -39,6 +39,10 @@ class ReleasePlanTests(unittest.TestCase):
         self.assertFalse(result['database'] or result['portable'])
 
     def test_gameplay_and_migrations_are_checked(self):
+        light = plan.classify(['yii2/api/components/ListSerializer.php'])
+        self.assertTrue(light['publish'] and light['checks'])
+        self.assertFalse(light['runtime'] or light['database'])
+        self.assertFalse(any(plan.classify(['deploy/promote-release.py']).values()))
         for path in ['yii2/common/modules/world/models/domain/GardenHarvest.php', 'yii2/common/services/user/Wallet.php']:
             result = plan.classify([path])
             self.assertTrue(result['database'] and result['portable'])

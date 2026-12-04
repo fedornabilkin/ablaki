@@ -81,7 +81,10 @@ jobs:
         with:
           fetch-depth: 0
       - name: Check release selection
-        run: python3 deploy/tests/release-plan.py
+        run: |
+          python3 deploy/tests/release-plan.py
+          python3 deploy/tests/release-timing.py
+          python3 deploy/tests/promote-release.py
       - name: Select changed areas
         id: plan
         env:

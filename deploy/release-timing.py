@@ -60,8 +60,8 @@ def summarize(receipt, component, target, run, jobs, reported=None):
     smoke = steps.get('Deploy world WebSocket and verify guest chronicle') or steps.get('Upload and activate frontend') or {}
     if reported and (not ready or seconds(ready, reported) < 0):
         raise ValueError('READY can only be reported after successful deployment')
-    if first and receipt['requested_at'] and seconds(receipt['requested_at'], first) < -1:
-        raise ValueError('Request timestamp is later than CI start')
+    if ready and receipt['requested_at'] and seconds(receipt['requested_at'], ready) < -1:
+        raise ValueError('The deployment was already complete at command time')
     total = seconds(receipt['requested_at'], reported)
     return dict(release_id=receipt['release_id'], component=component, environment=target,
                 workflow_sha=run['head_sha'], url=run['html_url'], attempt=run['run_attempt'],
