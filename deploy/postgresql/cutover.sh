@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Called under production-release.sh's operator.lock, after the checked fast-forward.
 set -Eeuo pipefail
+trap 'printf "[postgresql] Stopped at script line %s (exit %s).\n" "$LINENO" "$?" >&2' ERR
 umask 077
 sha=${1:?checked release SHA required}
 repo=/var/www/api.ablakin.ru
@@ -25,9 +26,24 @@ for id in $(docker-compose ps -q php); do
 done
 [[ -n "$php" ]] || die 'PHP service missing.'
 nginx=$(docker-compose ps -q nginx)
-networks() { docker inspect -f '{{range $name, $value := .NetworkSettings.Networks}}{{println $name}}{{end}}' "$1"; }
-network=$(comm -12 <(networks "$php" | sort) <(networks "$nginx" | sort))
-[[ -n "$network" && "$network" != *$'\n'* ]] || die 'Ambiguous production network.'
+networks() {
+    # docker inspect appends a newline after the newline emitted by println.
+    docker inspect -f '{{range $name, $value := .NetworkSettings.Networks}}{{println $name}}{{end}}' "$1" | sed '/^$/d'
+}
+mapfile -t shared < <(comm -12 <(networks "$php" | sort) <(networks "$nginx" | sort))
+if (( ${#shared[@]} == 1 )); then
+    network=${shared[0]}
+else
+    project=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$php")
+    network=''
+    for candidate in "${shared[@]}"; do
+        owner=$(docker network inspect -f '{{index .Labels "com.docker.compose.project"}}/{{index .Labels "com.docker.compose.network"}}' "$candidate")
+        [[ "$owner" = "$project/default" ]] || continue
+        [[ -z "$network" ]] || die 'Multiple production Compose default networks.'
+        network=$candidate
+    done
+    [[ -n "$network" ]] || die "No production Compose network among: ${shared[*]}"
+fi
 has_volume() { docker volume inspect "$volume" >/dev/null 2>&1; }
 has_route() { docker exec "$php" test -s "$cfg/postgresql-production.json"; }
 if has_route || [[ -e "$state/enrolled" ]]; then
