@@ -19,7 +19,7 @@ class PremisesDelivery
         $siteId = (int)($terms['site_node_id'] ?? $terms['node_id']);
         $site = $tree->get($siteId);
         if ($site['node_type'] !== 'PLOT' || !(new Query())->from('world_plot')->where(['node_id' => $siteId, 'plot_kind' => 'campsite', 'allow_building' => 1])->exists($this->db)) throw new \LogicException('A purchased building must be placed directly on the starter campsite.');
-        if (!$building) $building = $tree->create(['code' => $code, 'slug' => $code, 'node_type' => 'BUILDING', 'name' => $config['name'], 'parent_id' => $siteId, 'owner_user_id' => $user, 'visibility' => 'private'], ['building_kind' => $config['kind'], 'operational_status' => 'active', 'template_revision_id' => $terms['template_revision_id']]);
+        if (!$building) $building = $tree->create(['code' => $code, 'slug' => $code, 'node_type' => 'BUILDING', 'name' => $config['name'], 'parent_id' => $siteId, 'owner_user_id' => $user, 'visibility' => 'private'], ['condition' => $config['max_condition'] ?? 100, 'max_condition' => $config['max_condition'] ?? 100, 'building_kind' => $config['kind'], 'operational_status' => 'active', 'template_revision_id' => $terms['template_revision_id']]);
         $this->db->createCommand()->update('world_building', ['building_kind' => $config['kind']], ['node_id' => $building['id']])->execute();
         $stockpile = BuildingFacilities::stockpile($this->db, (int)$building['id'], $user, $config['kind']);
         $roomName = $config['kind'] === 'house' ? 'Комната' : ($config['kind'] === 'warehouse' ? 'Хранилище' : ($config['kind'] === 'canopy' ? 'Место под навесом' : 'Рабочее помещение'));

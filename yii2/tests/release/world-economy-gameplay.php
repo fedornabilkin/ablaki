@@ -168,6 +168,15 @@ final class EconomyGameplay
     }
 }
 
+// Exercise today's building strengths with the historical prices, supplies and milestones of this route.
+foreach (\common\modules\world\models\domain\EconomyProfile::load()['objects'] as $code => $object) {
+    $template = NodeTemplate::findOne(['code' => $code]);
+    if (!$template) continue;
+    $defaults = $template->defaults();
+    $defaults['max_condition'] = $object['max_condition'];
+    $template->defaults_json = \yii\helpers\Json::encode($defaults);
+    if (!$template->save(false)) throw new RuntimeException('Fixture template strength update failed.');
+}
 // A separate world and finite donor balance are fixture inputs, never production installation.
 $scenario = json_decode(file_get_contents($yiiRoot . '/common/modules/world/data/economy/closed-test-scenarios-v1.json'), true, 64, JSON_THROW_ON_ERROR);
 $start = strtotime('2026-10-19T10:00:00+03:00'); Clock::$at = $start - 14400;

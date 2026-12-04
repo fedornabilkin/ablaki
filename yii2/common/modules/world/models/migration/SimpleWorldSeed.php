@@ -16,8 +16,8 @@ final class SimpleWorldSeed
         foreach ($specs as $code => $spec) {
             $row = (new Query())->from('world_template')->where(['code' => $code])->one($this->db);
             $configured[$code] = !$row || $row['hierarchy_level'] === null;
-            $values = ['name' => $spec[0], 'kind' => $spec[1], 'hierarchy_level' => $spec[2], 'build_seconds' => $spec[4],
-                'materials_json' => Json::encode((object)$spec[5]), 'defaults_json' => Json::encode((object)$spec[6]), 'enabled' => 1, 'player_buildable' => (int)($spec[2] > 3)];
+            $values = ['name' => $spec[0], 'kind' => $spec[1], 'hierarchy_level' => $spec[2], 'build_seconds' => 1,
+                'materials_json' => Json::encode((object)$spec[4]), 'defaults_json' => Json::encode((object)$spec[5]), 'enabled' => 1, 'player_buildable' => (int)($spec[2] > 3)];
             if (!$row) {
                 $this->db->createCommand()->insert('world_template', ['code' => $code] + $values)->execute();
                 $row = ['id' => $this->db->getLastInsertID()];
@@ -34,7 +34,7 @@ final class SimpleWorldSeed
         // Historical chest nodes keep their references; new chests come from crafting.
         $chest = (new Query())->from('world_template')->where(['code' => 'chest'])->one($this->db);
         if (!$chest && (new Query())->from('world_node')->where(['node_type' => 'CHEST', 'template_id' => null])->exists($this->db)) {
-            $this->db->createCommand()->insert('world_template', ['code' => 'chest', 'name' => 'Сундук', 'kind' => 'CHEST', 'hierarchy_level' => 6, 'build_seconds' => 60, 'materials_json' => '{}', 'defaults_json' => '{}', 'enabled' => 0, 'player_buildable' => 0])->execute();
+            $this->db->createCommand()->insert('world_template', ['code' => 'chest', 'name' => 'Сундук', 'kind' => 'CHEST', 'hierarchy_level' => 6, 'build_seconds' => 1, 'materials_json' => '{}', 'defaults_json' => '{}', 'enabled' => 0, 'player_buildable' => 0])->execute();
             $chest = ['id' => $this->db->getLastInsertID()];
         }
         if ($chest) {

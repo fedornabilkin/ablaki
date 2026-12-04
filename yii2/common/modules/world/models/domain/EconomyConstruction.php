@@ -20,7 +20,7 @@ final class EconomyConstruction
         if (!isset($revision['profile']['objects'][$template->code]) && !$all) return null;
         $price = $revision['profile']['objects'][$template->code]['price_cr'] ?? (string)($template->defaults()['price_cr'] ?? '0.0000');
         return ['profile_version' => $revision['version'], 'price_cr' => $price,
-            'terms_digest' => hash('sha256', CanonicalJson::encode([$revision['id'], $template->getAttributes(), $price, $revision['clock_settings']['world_time_rate'] ?? 1]))];
+            'terms_digest' => hash('sha256', CanonicalJson::encode(['strength-based-construction', $revision['id'], $template->getAttributes(), $price, $revision['clock_settings']['world_time_rate'] ?? 1]))];
     }
     public static function check(NodeTemplate $template, int $user, array $input, bool $onboarding): ?array
     {

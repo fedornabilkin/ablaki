@@ -86,11 +86,24 @@ $replayedStart = \common\modules\world\models\Command::run($freshUser, $startKey
 economyCheck($start === $replayedStart, 'joining replay returns the exact accepted result');
 economyCheck(\common\modules\world\modules\economy\value\Money::parse((string)(new Query())->select('credit')->from('persone')->where(['user_id' => $freshUser])->scalar($db))->decimal() === '250.0000', 'joining does not mint credits');
 $startProject = \common\modules\world\models\Build::requireOne($start['build']['id']);
+$dose = \common\modules\world\domain\ConstructionTime::ELIXIR;
+$pack = new \common\modules\world\modules\craft\models\domain\CraftStorage($db);
+$doseId = (int)(new Query())->select('id')->from('craft_item')->where(['code' => $dose])->scalar($db);
+economyCheck((int)$startProject->node->max_condition === 20000 && (int)$startProject->required_seconds === 180, 'starter camp retains 20000 strength and requires three minutes of solo work with the dose');
+economyCheck(($pack->quantities($freshUser)[$doseId] ?? 0) === 0 && (new Query())->from('world_economy_fact_event')->where(['user_id' => $freshUser, 'code' => 'acquired:' . $dose, 'quantity' => 1])->count('*', $db) == 1, 'one starter dose is granted and spent once across join replay');
 \common\modules\world\models\Command::run($freshUser, bin2hex(random_bytes(16)), 'world.build.start', ['build_id' => (int)$startProject->id], function () use ($startProject, $freshUser) { return \common\modules\world\models\BuildWork::start($startProject, $freshUser); });
-$db->createCommand()->update('world_build_work', ['accounted_at' => time() - 30, 'last_seen_at' => time()], ['build_id' => $startProject->id, 'ended_at' => null])->execute();
+$db->createCommand()->update('world_build_work', ['accounted_at' => time() - (int)$startProject->required_seconds, 'last_seen_at' => time()], ['build_id' => $startProject->id, 'ended_at' => null])->execute();
 \common\modules\world\models\Command::run($freshUser, bin2hex(random_bytes(16)), 'world.build.heartbeat', ['build_id' => (int)$startProject->id], function ($operation) use ($startProject, $freshUser) { return \common\modules\world\models\BuildWork::heartbeat($startProject, $freshUser, $operation, false); });
 $siteId = (int)$startProject->node_id;
 economyCheck((int)(new Query())->from('world_map_cell')->where(['parent_id' => $siteId, 'state' => 'open'])->count('*', $db) === 1, 'completed starter site opens only the initial cell and keeps exploration meaningful');
+$repeat = $db->beginTransaction();
+try {
+    $db->createCommand()->update('world_node', ['status' => 'archived'], ['id' => $siteId])->execute();
+    $second = \common\modules\world\models\Command::run($freshUser, bin2hex(random_bytes(16)), 'world.start', ['city_id' => $city],
+        static function ($op) use ($freshUser, $city) { return \common\modules\world\models\StarterPack::enter($freshUser, $city, $op); });
+    economyCheck((int)$second['build']['required_seconds'] === 12000 && ($pack->quantities($freshUser)[$doseId] ?? 0) === 0,
+        'rebuilding without a second starter grant takes the full 200 minutes');
+} finally { $repeat->rollBack(); }
 $freshStock = new \common\modules\world\modules\craft\models\domain\CraftStorage($db); $freshStock->workspaceNodeId = $siteId;
 $logItem = (int)(new Query())->select('id')->from('craft_item')->where(['code' => 'classic-log'])->scalar($db);
 economyCheck($freshStock->quantities($freshUser)[$logItem] === 4, 'new starter grant has four logs rather than the old oversized set');
@@ -100,11 +113,17 @@ economyCheck(EconomyQuota::state($db, $freshUser, 'crafting_hourly')['remaining'
 $forestTemplate = \common\modules\world\models\NodeTemplate::requireOne(['code' => 'forest-plot']);
 $forestInput = ['parent_id' => $siteId, 'template_id' => (int)$forestTemplate->id, 'name' => 'Fixture forest', 'labor_budget' => $forestTemplate->minimumLaborBudget(), 'top_up' => true,
     'terms_digest' => \common\modules\world\models\domain\EconomyConstruction::terms($forestTemplate)['terms_digest']];
+$doseItem = (new Query())->from('craft_item')->where(['id' => $doseId])->one($db);
+\common\modules\world\models\Command::run($freshUser, bin2hex(random_bytes(16)), 'fixture.elixir', [], static function ($op) use ($pack, $freshUser, $doseItem) {
+    $pack->operationId = $op; $pack->move($freshUser, $doseItem, 1); return [];
+});
 $forestBuild = \common\modules\world\models\Command::run($freshUser, bin2hex(random_bytes(16)), 'world.build.create', $forestInput, function ($operation) use ($freshUser, $forestInput) {
     $build = \common\modules\world\models\Build::begin($freshUser, $forestInput, $operation); return ['id' => (int)$build->id];
 });
 economyCheck(\common\modules\world\modules\economy\value\Money::parse((string)(new Query())->select('credit')->from('persone')->where(['user_id' => $freshUser])->scalar($db))->decimal() === '218.0000', 'construction pays thirty credits and holds the two-credit minimum helper budget');
 $forestProject = \common\modules\world\models\Build::requireOne($forestBuild['id']);
+economyCheck((int)$forestProject->required_seconds === \common\modules\world\domain\ConstructionTime::seconds((int)$forestProject->node->max_condition)
+    && $pack->quantities($freshUser)[$doseId] === 1, 'ordinary construction uses full strength and keeps the dose');
 \common\modules\world\models\Command::run($freshUser, bin2hex(random_bytes(16)), 'world.build.fixture-finish', ['build_id' => (int)$forestProject->id], function ($operation) use ($forestProject) {
     $forestProject->worked_seconds = $forestProject->required_seconds; $forestProject->finish($operation); return ['completed' => true];
 });
@@ -121,6 +140,9 @@ try {
         $request = bin2hex(random_bytes(16));
         $repair = \common\modules\world\models\Command::run($freshUser, $request, 'world.repair.create', ['node_id' => $forestId], $beginRepair);
         \common\modules\world\models\Command::run($freshUser, $request, 'world.repair.create', ['node_id' => $forestId], $beginRepair);
+        $repairJob = \common\modules\world\models\Build::requireOne($repair['id']);
+        economyCheck((int)$repairJob->required_seconds === \common\modules\world\domain\ConstructionTime::seconds((int)$repairJob->node->max_condition - (int)$repairJob->initial_condition)
+            && $pack->quantities($freshUser)[$doseId] === 1, 'repair uses only missing strength and keeps the dose');
         $finish = \common\modules\world\models\Command::run($freshUser, bin2hex(random_bytes(16)), 'fixture.repair.finish', [], static function ($op) use ($repair, $cancel) {
             $job = \common\modules\world\models\Build::requireOne($repair['id']);
             if (!$cancel) $job->worked_seconds = $job->required_seconds;

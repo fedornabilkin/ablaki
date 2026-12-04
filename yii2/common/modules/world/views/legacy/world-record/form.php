@@ -14,7 +14,7 @@ $hints = [
     'price' => 'Положительная сумма, до четырёх знаков после точки.',
     'base_price' => 'Последующие грядки стоят B, 2B, 3B…',
     'expansion_base_price' => 'Обязательно, если предусмотрено расширение. Дополнительные места стоят B, 2B, 3B…',
-    'duration_seconds' => 'Для стройки: 60–604800 секунд. Для готовой постройки: 0.',
+    'max_condition' => '100 единиц за минуту мира.',
     'materials_json' => 'Материалы стройки: [{"item_id": 1, "quantity": 10}]. Для готовой постройки: [].',
     'repair_materials_json' => 'Материалы полного ремонта: [{"item_id": 1, "quantity": 10}]. Без материалов: [].',
     'repair_full_price' => 'Необязательно. Положительная цена полного ремонта. Пусто — без договора ремонта.',
@@ -33,7 +33,7 @@ $hints = [
             if (isset($choices[$field])) $input->dropDownList($choices[$field]);
             elseif (substr($field, -5) === '_json' || $field === 'reason') $input->textarea(['rows' => $field === 'reason' ? 2 : 4]);
             elseif ($field === 'repair_for_existing') $input->checkbox();
-            elseif (in_array($field, ['area', 'slots', 'expansion_limit', 'duration_seconds'], true)) $input->input('number', ['min' => $field === 'duration_seconds' ? 0 : 1, 'max' => $field === 'duration_seconds' ? 604800 : 4]);
+            elseif (in_array($field, ['area', 'slots', 'expansion_limit', 'max_condition'], true)) $input->input('number', ['min' => 1, 'max' => $field === 'max_condition' ? 1000000 : 4]);
             else $input->textInput(['maxlength' => in_array($field, ['name', 'code'], true) ? 120 : 40]);
             if (isset($hints[$field])) $input->hint($hints[$field]);
             echo $input;

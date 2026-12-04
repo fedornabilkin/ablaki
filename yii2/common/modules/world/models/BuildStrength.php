@@ -9,8 +9,10 @@ final class BuildStrength
     {
         $explicit = $template->defaults()['max_condition'] ?? null;
         if (is_int($explicit) && $explicit > 0) return $explicit;
+        if ($template->code === 'starter-site') return 20000;
         $levels = [1 => 4000000, 2 => 2000000, 3 => 1000000, 4 => 200000, 5 => 100000, 6 => 50000, 7 => 10000];
-        return max(self::maximum($template->worldWorkSeconds()), $levels[$hierarchyLevel ?? (int)$template->hierarchy_level] ?? 10000);
+        $legacySeconds = (int)($template->defaults()['world_work_seconds'] ?? $template->build_seconds);
+        return max(self::maximum($legacySeconds), $levels[$hierarchyLevel ?? (int)$template->hierarchy_level] ?? 10000);
     }
     public static function current(int $worked, int $required, int $maximum): int
     { return min($maximum, (int)floor(max(0, $worked) * $maximum / max(1, $required))); }

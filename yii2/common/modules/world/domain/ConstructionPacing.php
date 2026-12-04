@@ -22,7 +22,7 @@ final class ConstructionPacing
         $total = self::total($profile, $route);
         $objects = [];
         foreach ($profile['objects'] as $code => $object) {
-            $solo = (int)$object['work_seconds'];
+            $solo = ConstructionTime::profileSeconds($object);
             $objects[$code] = ['name' => $object['name'], 'price_cr' => $object['price_cr'],
                 'work_seconds' => $solo, 'materials' => $object['materials'],
                 'team_elapsed_seconds' => [1 => $solo, 2 => intdiv($solo + 1, 2), 4 => intdiv($solo + 3, 4)]];
@@ -55,7 +55,7 @@ final class ConstructionPacing
             $object = $profile['objects'][$code] ?? null;
             if (!$object) throw new \InvalidArgumentException('Missing construction terms: ' . $code);
             $price = $price->add(Money::parse($object['price_cr'])->multiply($count));
-            $seconds += $object['work_seconds'] * $count;
+            $seconds += ConstructionTime::profileSeconds($object) * $count;
             foreach ($object['materials'] as $item => $quantity) $materials[$item] = ($materials[$item] ?? 0) + $quantity * $count;
         }
         ksort($materials);

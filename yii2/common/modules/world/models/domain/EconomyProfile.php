@@ -168,7 +168,7 @@ final class EconomyProfile
         self::references($data['first_day_objects'], $data['objects'], 'first_day_objects');
         foreach ($data['objects'] as $code => $row) {
             if (isset($row['description']) && (!is_string($row['description']) || mb_strlen($row['description']) > 5000)) throw new \InvalidArgumentException('Invalid object description: ' . $code);
-            if (!isset($row['price_cr']) || !is_int($row['work_seconds']) || $row['work_seconds'] < 1) throw new \InvalidArgumentException('Object needs a price and work duration: ' . $code);
+            if (!isset($row['price_cr']) || (!isset($row['max_condition']) && (!is_int($row['work_seconds'] ?? null) || $row['work_seconds'] < 1))) throw new \InvalidArgumentException('Object needs a price and durability: ' . $code);
             if (isset($row['max_condition']) && (!is_int($row['max_condition']) || $row['max_condition'] < 1 || $row['max_condition'] > 1000000)) throw new \InvalidArgumentException('Invalid building durability.');
             self::quantities($row['materials'], $items, $code);
             self::references($row['capability_requirements'] ?? [], $data['objects'], $code);
