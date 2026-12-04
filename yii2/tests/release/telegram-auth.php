@@ -89,7 +89,7 @@ try {
 } finally { $_SERVER = $originalServer; }
 
 $db->createCommand()->createTable('user', ['id' => 'pk', 'username' => 'varchar(255) UNIQUE',
-    'email' => 'varchar(255) NOT NULL UNIQUE',
+    'email' => $db->driverName === 'pgsql' ? 'varchar(255) NOT NULL UNIQUE' : 'varchar(255) UNIQUE',
     'password_hash' => 'varchar(255)', 'auth_key' => 'varchar(255)', 'registration_ip' => 'varchar(255)',
     'created_at' => 'int', 'updated_at' => 'int', 'last_login_at' => 'int', 'latest_activity' => 'timestamp',
     'confirmed_at' => 'int', 'blocked_at' => 'int'])->execute();

@@ -57,7 +57,8 @@ try {
     routeCheck((int)$db->createCommand('SELECT COUNT(*) FROM game_duel WHERE u1 BETWEEN 1 AND 3 AND b1 BETWEEN 1 AND 3')->queryScalar() === 39, 'bot chooses valid strike and block');
     $bot->execute();
     routeCheck((float)$db->createCommand('SELECT credit FROM persone WHERE user_id=2')->queryScalar() === $balance, 'repeat cron does not duplicate or debit');
-    $db->createCommand()->delete('game_duel', ['id' => 1])->execute();
+    $duelId = $db->createCommand('SELECT MIN(id) FROM game_duel')->queryScalar();
+    $db->createCommand()->delete('game_duel', ['id' => $duelId])->execute();
     $db->createCommand()->update('persone', ['credit' => 0], ['user_id' => 2])->execute();
     $bot->execute();
     routeCheck((int)$db->createCommand('SELECT COUNT(*) FROM game_duel')->queryScalar() === 38, 'empty balance never creates unfunded games');

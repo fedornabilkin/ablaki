@@ -1,9 +1,9 @@
 <?php
-require_once __DIR__ . '/fixtures/database.php';
 namespace common\modules\world\models\domain {
     function time() { return \EconomyRaceClock::$at ?? \time(); }
 }
 namespace {
+require_once __DIR__ . '/fixtures/database.php';
 final class EconomyRaceClock { public static $at; }
 // Strictly disposable loopback databases; worker mode never installs or resets schema.
 $raceDsn = getenv('ABL_TEST_DSN');
