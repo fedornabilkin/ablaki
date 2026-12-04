@@ -76,6 +76,11 @@ class ReleasePlanTests(unittest.TestCase):
             with self.subTest(change=change, job=job_change), patch.dict(plan.os.environ, {'GITHUB_REPOSITORY': 'team/game'}), \
                     patch.object(plan, 'api', side_effect=[{'workflow_runs': [run | change]}, {'jobs': [job | job_change]}]):
                 self.assertEqual(plan.candidate_run(base, sha), expected)
+        with patch.dict(plan.os.environ, {'GITHUB_REPOSITORY': 'team/game'}):
+            with patch.object(plan, 'api', side_effect=[{'workflow_runs':[run]}, {'jobs':[job]}]):
+                self.assertEqual(plan.candidate_run(base, sha, 'test'), '')
+            with patch.object(plan, 'api', side_effect=[{'workflow_runs':[run]}, {'jobs':[dict(job, name='Checked test candidate '+base)]}]):
+                self.assertEqual(plan.candidate_run(base, sha, 'test'), '19')
 
     def test_diff_includes_intermediate_commits_and_rename_source(self):
         with tempfile.TemporaryDirectory() as directory:

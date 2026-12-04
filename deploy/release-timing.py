@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Measure a release command and its GitHub jobs; keep unavailable observations null."""
 import argparse
+from collections import defaultdict
 import json
 import os
 import re
@@ -90,7 +91,14 @@ def main():
     report.add_argument('run_id', type=int)
     report.add_argument('--reported-at', help='Actual time of the owner notification, when known')
     report.add_argument('--snapshot', type=Path, help='Offline JSON with run and jobs from GitHub')
+    series = sub.add_parser('series', help='Evaluate the last ten distinct publications per component and environment')
+    series.add_argument('journal', type=Path)
     args = parser.parse_args()
+    if args.operation == 'series':
+        rows = [json.loads(line) for line in args.journal.read_text(encoding='utf-8-sig').splitlines() if line.strip()]
+        for result in summarize_series(rows):
+            print(json.dumps(result, ensure_ascii=False))
+        return
     if args.operation == 'start':
         timestamp = args.requested_at or now()
         instant(timestamp)
@@ -109,6 +117,25 @@ def main():
     if args.component == 'bot' and args.target != 'production':
         sys.exit('The Telegram bot deploys only to production')
     print(json.dumps(summarize(receipt, args.component, args.target, run, jobs, args.reported_at), ensure_ascii=False))
+
+
+def summarize_series(rows):
+    groups = defaultdict(dict)
+    for row in rows:
+        if row.get('already_published') or row['publication'] != 'success':
+            continue
+        group = groups[(row['component'],row['environment'])]
+        key = row['url']
+        # A later report may supply the actual notification for an earlier READY record.
+        if key not in group or row.get('reported_at'):
+            group[key] = row
+    for (component,target), releases in sorted(groups.items()):
+        recent = sorted(releases.values(),key=lambda row: instant(row['deploy_ready_at']))[-10:]
+        times = [r['seconds_to_report'] for r in recent if r['seconds_to_report'] is not None]
+        yield dict(component=component, environment=target, publications=len(recent), measured=len(times),
+                   missing_notifications=len(recent)-len(times), maximum_seconds=max(times,default=None),
+                   over_budget=[r['url'] for r in recent if r['within_120_seconds'] is False],
+                   last_ten_within_budget=len(times)==10 and max(times)<=120)
 
 
 if __name__ == '__main__':

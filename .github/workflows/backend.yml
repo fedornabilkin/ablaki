@@ -76,6 +76,7 @@ jobs:
       additive: ${{ steps.plan.outputs.additive }}
       base: ${{ steps.plan.outputs.base }}
       candidate_run: ${{ steps.plan.outputs.candidate_run }}
+      target: ${{ steps.plan.outputs.target }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -103,7 +104,7 @@ jobs:
   minimum:
     name: Minimum release checks
     needs: plan
-    if: needs.plan.outputs.checks == 'true'
+    if: needs.plan.outputs.checks == 'true' && !needs.plan.outputs.candidate_run
     runs-on: ubuntu-22.04
     timeout-minutes: 6
     steps:
@@ -168,7 +169,7 @@ jobs:
     if: ${{ !needs.plan.outputs.candidate_run && needs.plan.outputs.database == 'true' && (inputs.checks_only || !(github.ref == 'refs/heads/test' || inputs.target == 'test')) }}
     uses: ./.github/workflows/backend-full.yml
     with:
-      target: ${{ inputs.checks_only && 'test' || 'production' }}
+      target: ${{ inputs.checks_only && 'test' || needs.plan.outputs.target }}
       portable: ${{ needs.plan.outputs.portable == 'true' }}
       core_checked: true
   runtime-image:
@@ -258,7 +259,7 @@ jobs:
           docker stop --time 10 php83-fpm
           test "$(docker inspect -f '{{.State.ExitCode}}' php83-fpm)" = 0
   candidate:
-    name: Checked production candidate ${{ needs.plan.outputs.base }}
+    name: Checked ${{ needs.plan.outputs.target }} candidate ${{ needs.plan.outputs.base }}
     needs: [plan, minimum, full_before, runtime-image]
     if: >-
       always() && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feature/')
@@ -267,9 +268,10 @@ jobs:
       && (needs.runtime-image.result == 'success' || (needs.plan.outputs.runtime == 'false' && needs.runtime-image.result == 'skipped'))
     runs-on: ubuntu-latest
     steps:
-      - run: echo "Verified $GITHUB_SHA against $BASE for production" >> "$GITHUB_STEP_SUMMARY"
+      - run: echo "Verified $GITHUB_SHA against $BASE for $TARGET" >> "$GITHUB_STEP_SUMMARY"
         env:
           BASE: ${{ needs.plan.outputs.base }}
+          TARGET: ${{ needs.plan.outputs.target }}
   deploy:
     name: Deploy backend to ${{ (github.ref == 'refs/heads/test' && 'test') || inputs.target || 'production' }}
     needs:
@@ -278,7 +280,8 @@ jobs:
       - full_before
       - runtime-image
     if: >-
-      always() && needs.plan.outputs.publish == 'true' && needs.minimum.result == 'success'
+      always() && needs.plan.result == 'success' && needs.plan.outputs.publish == 'true'
+      && (needs.minimum.result == 'success' || (needs.plan.outputs.candidate_run != '' && needs.minimum.result == 'skipped'))
       && (needs.runtime-image.result == 'success' || ((needs.plan.outputs.runtime == 'false' || needs.plan.outputs.candidate_run != '') && needs.runtime-image.result == 'skipped'))
       && (needs.full_before.result == 'success' || (needs.full_before.result == 'skipped' && (needs.plan.outputs.database == 'false' || needs.plan.outputs.candidate_run != '' || github.ref == 'refs/heads/test' || inputs.target == 'test')))
       && github.event_name != 'pull_request' && github.event_name != 'schedule'
@@ -467,7 +470,7 @@ jobs:
     name: Extended checks after test deployment
     needs: [deploy, plan]
     if: >-
-      always() && needs.plan.outputs.database == 'true' && (github.ref == 'refs/heads/test' || inputs.target == 'test')
+      always() && needs.plan.outputs.database == 'true' && needs.plan.outputs.candidate_run == '' && (github.ref == 'refs/heads/test' || inputs.target == 'test')
       && (needs.deploy.result == 'success' || (github.event_name == 'push' && needs.plan.outputs.publish == 'false' && needs.deploy.result == 'skipped'))
     uses: ./.github/workflows/backend-full.yml
     with:

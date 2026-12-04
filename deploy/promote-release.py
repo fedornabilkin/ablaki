@@ -135,15 +135,21 @@ def main():
     parser.add_argument('--production', action='store_true', help='Promote to master after all test deployments')
     parser.add_argument('--apply', action='store_true', help='Push exact refs; default only validates the release')
     parser.add_argument('--journal', type=Path, default=Path('release-timing.jsonl'))
-    parser.add_argument('--requested-at', default=timing['now'](), help='Actual command time, with timezone')
+    clock = parser.add_mutually_exclusive_group()
+    clock.add_argument('--requested-at', help='Actual command time, with timezone')
+    clock.add_argument('--receipt', type=Path, help='Use the receipt already created for this user command')
     args = parser.parse_args()
-    timing['instant'](args.requested_at)
+    if args.receipt:
+        receipt = json.loads(args.receipt.read_text(encoding='utf-8-sig'))
+    else:
+        receipt = {'requested_at': args.requested_at or timing['now'](), 'release_id': str(uuid4())}
+    if not receipt['release_id'] or not timing['instant'](receipt['requested_at']):
+        raise ValueError('Missing release id or command timestamp')
     release = json.loads(args.manifest.read_text(encoding='utf-8-sig'))
     validate(release, args.production)
     if not args.apply:
         print('Validated release plan. No refs updated.')
         return
-    receipt = {'requested_at': args.requested_at, 'release_id': str(uuid4())}
     os.environ.setdefault('GIT_TERMINAL_PROMPT','0')
     for target in (['test','production'] if args.production else ['test']):
         for component in REPOS:
