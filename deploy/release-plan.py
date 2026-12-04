@@ -95,9 +95,9 @@ def changed_files(base, head):
         return None
 
 
-def candidate_run(base, head):
-    """Only reuse checks recorded by this workflow for this exact production delta."""
-    if not re.fullmatch('[a-f0-9]{40}', base) or not re.fullmatch('[a-f0-9]{40}', head):
+def candidate_run(base, head, target='production'):
+    """Only reuse checks recorded by this workflow for the exact target and delta."""
+    if target not in ('production','test') or not re.fullmatch('[a-f0-9]{40}', base) or not re.fullmatch('[a-f0-9]{40}', head):
         return ''
     runs = api(f'actions/workflows/backend.yml/runs?event=push&status=success&head_sha={head}&per_page=20')['workflow_runs']
     deadline = datetime.now(timezone.utc) - timedelta(days=1)
@@ -107,7 +107,7 @@ def candidate_run(base, head):
                 and datetime.fromisoformat(run['created_at'].replace('Z', '+00:00')) >= deadline):
             continue
         jobs = api(f"actions/runs/{int(run['id'])}/attempts/{int(run['run_attempt'])}/jobs?per_page=100")['jobs']
-        if any(job['name'] == f'Checked production candidate {base}' and job['conclusion'] == 'success' for job in jobs):
+        if any(job['name'] == f'Checked {target} candidate {base}' and job['conclusion'] == 'success' for job in jobs):
             return str(run['id'])
     return ''
 
@@ -116,6 +116,8 @@ def main():
     event = os.environ.get('GITHUB_EVENT_NAME')
     forced = os.environ.get('FORCE_FULL') == 'true' or event in ('schedule', 'pull_request')
     target = os.environ.get('TARGET', 'production')
+    if event == 'push' and os.environ.get('GITHUB_REF_NAME', '').startswith('feature/test-candidate/'):
+        target = 'test'
     if target not in ('production', 'test'):
         raise ValueError('Invalid target')
     head = git('rev-parse', 'HEAD')
@@ -139,11 +141,13 @@ def main():
         plan['publish'] = False
     values = {key: str(value).lower() for key, value in plan.items()}
     values['base'] = base if paths is not None else ''
+    values['target'] = target
     values['candidate_run'] = ''
-    if (not preparing and not forced and target == 'production' and plan['publish']
-            and os.environ.get('MAINTENANCE') != 'true' and os.environ.get('GITHUB_REF_NAME') == 'master'):
+    branch = 'master' if target == 'production' else 'test'
+    if (not preparing and not forced and plan['publish'] and os.environ.get('MAINTENANCE') != 'true'
+            and os.environ.get('GITHUB_REF_NAME') == branch):
         try:
-            values['candidate_run'] = candidate_run(values['base'], head)
+            values['candidate_run'] = candidate_run(values['base'], head, target)
         except (ValueError, KeyError, TypeError, OSError):
             print('Candidate evidence unavailable; running release checks.')
     with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:

@@ -2,6 +2,7 @@ import runpy
 import subprocess
 import tempfile
 import unittest
+import json
 from pathlib import Path
 from unittest.mock import patch, Mock
 
@@ -9,6 +10,29 @@ promote = runpy.run_path(str(Path(__file__).parents[1] / 'promote-release.py'))
 
 
 class PromoteTests(unittest.TestCase):
+    def test_one_command_orders_publications_and_stops_before_production_on_test_failure(self):
+        run = promote['main']
+        with tempfile.TemporaryDirectory() as folder:
+            manifest = Path(folder)/'release.json'
+            revision = {'base':'a'*40, 'sha':'b'*40}
+            manifest.write_text(json.dumps({c:dict(directory=c,test=revision,production=revision)
+                                           for c in ('frontend','backend')}))
+            for fail, expected in [(False,['backend/test','frontend/test','backend/production','frontend/production']),
+                                   (True,['backend/test','frontend/test'])]:
+                observed = []
+                def check(url, component, target, *_):
+                    observed.append(component+'/'+target)
+                    if fail and component=='frontend' and target=='test':
+                        raise RuntimeError('Test smoke failed')
+                with patch('sys.argv',['promote',str(manifest),'--production','--apply']), patch.dict(run.__globals__,
+                        {'validate':Mock(), 'publish_ref':Mock(), 'background_gate':Mock(), 'await_publication':check}):
+                    if fail:
+                        with self.assertRaises(RuntimeError):
+                            run()
+                    else:
+                        run()
+                self.assertEqual(observed, expected)
+
     def test_validate_accepts_same_checked_files_and_rejects_an_untested_delta(self):
         with tempfile.TemporaryDirectory() as repo:
             git = lambda *args: subprocess.check_output(['git', '-C', repo, *args], text=True).strip()
