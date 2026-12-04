@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/fixtures/database.php';
 // The real privacy installer only uses this disposable database.
 define('YII_ENABLE_ERROR_HANDLER',false);
 require dirname(__DIR__,2).'/vendor/autoload.php';
@@ -6,7 +7,7 @@ require dirname(__DIR__,2).'/vendor/yiisoft/yii2/Yii.php';
 Yii::setAlias('@console',dirname(__DIR__,2).'/console');
 error_reporting(E_ALL & ~E_DEPRECATED);
 $app=new \yii\console\Application(['id'=>'forum-install-tests','basePath'=>dirname(__DIR__,2),
-    'components'=>['db'=>['class'=>\yii\db\Connection::class,'dsn'=>'sqlite::memory:']]]);
+    'components'=>['db'=>fixtureDatabase()]]);
 $db=$app->db;
 $db->createCommand()->createTable('forum_theme',['id'=>'pk','title'=>'string'])->execute();
 $db->createCommand()->createTable('persone',['id'=>'pk','description'=>'text'])->execute();

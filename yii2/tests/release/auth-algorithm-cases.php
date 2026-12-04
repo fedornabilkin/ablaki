@@ -31,7 +31,7 @@ foreach ($legacyVectors as $index => list($input, $storedInput)) {
     $response = $loginWith('FixtureUser', $input);
     authResponseCheck($app->response->statusCode === 200 && !empty($response['token']),
         'legacy preprocessing vector ' . $index . ' authenticates');
-    $stored = $db->createCommand('SELECT password_hash FROM user WHERE id=1')->queryScalar();
+    $stored = $db->createCommand('SELECT password_hash FROM {{user}} WHERE id=1')->queryScalar();
     authResponseCheck($stored === md5($storedInput . md5('fixture-salt')), 'legacy login preserves the original MD5 hash');
     authResponseCheck(!empty($loginWith('fixture@example.invalid', $input)['token']),
         'legacy password authenticates repeatedly by email without migration');
@@ -56,7 +56,7 @@ $setLegacy();
 authResponseCheck(!isset($loginWith('MissingUser', 'legacy-password')['token']), 'legacy password cannot authenticate an unknown username');
 
 // Exercise the real registration action instead of inserting a precomputed modern hash.
-$db->createCommand('ALTER TABLE user ADD COLUMN registration_ip TEXT')->execute();
+$db->createCommand('ALTER TABLE {{user}} ADD COLUMN registration_ip TEXT')->execute();
 $db->createCommand('CREATE TABLE profile (user_id INTEGER PRIMARY KEY, gravatar_email TEXT, gravatar_id TEXT)')->execute();
 $db->schema->refresh();
 $module = $app->getModule('user');
@@ -92,5 +92,5 @@ authResponseCheck(!isset($loginWith('RegisteredUser', 'replacement-password')['t
 $setLegacy();
 $db->createCommand()->update('user', ['confirmed_at' => null], ['id' => 1])->execute();
 authResponseCheck(!isset($loginWith('FixtureUser', 'legacy-password')['token'])
-    && $db->createCommand('SELECT password_hash FROM user WHERE id=1')->queryScalar() === md5('legacy-password' . md5('fixture-salt')),
+    && $db->createCommand('SELECT password_hash FROM {{user}} WHERE id=1')->queryScalar() === md5('legacy-password' . md5('fixture-salt')),
     'unconfirmed legacy account cannot log in or change its password');

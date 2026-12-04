@@ -1,6 +1,6 @@
 <?php
 /** Configuration for the privileged HTML page exercised by the loopback release suite. */
-if (PHP_SAPI !== 'cli-server' || !isset($fixture) || !is_file($fixture . '/fixture.sqlite')) {
+if (PHP_SAPI !== 'cli-server' || !isset($fixture) || !is_file($fixture . '/http-fixture')) {
     http_response_code(404);
     return;
 }

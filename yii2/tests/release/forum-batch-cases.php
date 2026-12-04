@@ -1,5 +1,6 @@
 <?php
-// Included by frontend-api-routing.php; only its disposable SQLite and real routes.
+require_once __DIR__ . '/fixtures/database.php';
+// Included by frontend-api-routing.php; only its disposable database and real routes.
 $batch = $db->beginTransaction();
 try {
     $db->createCommand()->update('persone', ['rating' => 12.34, 'credit' => 100], ['user_id' => 2])->execute();
@@ -35,7 +36,7 @@ try {
     }
     routeCheck((int)$db->createCommand('SELECT COUNT(*) FROM credit_transfer')->queryScalar() === $before, 'invalid creates leave no transfers');
     $db->createCommand()->insert('credit_transfer', ['id' => 9002, 'user_id' => 2, 'user_buyer' => 0, 'amount' => 3, 'password' => 'rollback', 'created_at' => 1])->execute();
-    $db->pdo->exec("CREATE TRIGGER reject_transfer_history BEFORE INSERT ON history_balance BEGIN SELECT RAISE(ABORT, 'fixture failure'); END");
+    fixtureTrigger($db, 'reject_transfer_history', 'INSERT', 'history_balance', 'fixture failure');
     try {
         dispatch('PUT', 'v1/transfer/9002', true, [], ['password' => 'rollback']);
         throw new RuntimeException('history failure must abort claim');
@@ -43,7 +44,7 @@ try {
         routeCheck((int)$db->createCommand('SELECT user_buyer FROM credit_transfer WHERE id=9002')->queryScalar() === 0
             && (float)$db->createCommand('SELECT credit FROM persone WHERE user_id=1')->queryScalar() === 101.0, 'failed history rolls back claim and balance');
     }
-    $db->pdo->exec('DROP TRIGGER reject_transfer_history');
+    dropFixtureTrigger($db, 'reject_transfer_history', 'history_balance');
     $db->createCommand()->delete('game_duel')->execute();
     $db->createCommand()->update('user', ['username' => 'bot'], ['id' => 2])->execute();
     $db->createCommand()->update('persone', ['credit' => 1000], ['user_id' => 2])->execute();

@@ -1,6 +1,7 @@
 <?php
+require_once __DIR__ . '/fixtures/database.php';
 
-// Disposable SQLite only: no application .env or real API credentials are loaded.
+// Disposable test database: no application .env or real API credentials are loaded.
 defined('YII_ENABLE_ERROR_HANDLER') || define('YII_ENABLE_ERROR_HANDLER', false);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 require dirname(__DIR__, 2) . '/vendor/yiisoft/yii2/Yii.php';
@@ -54,7 +55,7 @@ try {
         'runtimePath' => sys_get_temp_dir() . '/ablakin-list-presence-' . uniqid(),
         'modules' => ['user' => ['class' => dektrium\user\Module::class]],
         'components' => [
-            'db' => ['class' => yii\db\Connection::class, 'dsn' => 'sqlite:' . $file],
+            'db' => fixtureDatabase('sqlite:' . $file),
             'request' => ['cookieValidationKey' => 'temporary-test', 'scriptFile' => __FILE__, 'scriptUrl' => '/index.php', 'hostInfo' => 'http://test.invalid'],
             'user' => ['identityClass' => ListTestIdentity::class, 'enableSession' => false],
             'urlManager' => ['enablePrettyUrl' => true, 'showScriptName' => false],
@@ -66,14 +67,15 @@ try {
     $config = require dirname(__DIR__, 2) . '/api/config/main.php';
     $db = $app->db;
     $db->open();
-    $db->createCommand('CREATE TABLE user (id INTEGER PRIMARY KEY, username TEXT, email TEXT, created_at INTEGER, last_login_at INTEGER)')->execute();
-    $db->createCommand('CREATE TABLE persone (id INTEGER PRIMARY KEY, user_id INTEGER, refovod INTEGER, rating NUMERIC, bonus_count INTEGER, description TEXT, balance NUMERIC, credit NUMERIC)')->execute();
-    $db->createCommand('CREATE TABLE forum_comment_gift (id INTEGER PRIMARY KEY, amount INTEGER NOT NULL DEFAULT 1, comment_id INTEGER, user_id INTEGER, recipient_id INTEGER, created_at INTEGER)')->execute();
-    $db->createCommand('CREATE TABLE history_balance (id INTEGER PRIMARY KEY, user_id INTEGER, balance NUMERIC, credit NUMERIC, balance_up NUMERIC, credit_up NUMERIC, type TEXT, comment TEXT, created_at INTEGER)')->execute();
-    $db->createCommand('CREATE TABLE history_rating (id INTEGER PRIMARY KEY, user_id INTEGER, rating NUMERIC, rating_up NUMERIC, type TEXT, comment TEXT, created_at INTEGER)')->execute();
-    $db->createCommand('CREATE TABLE fact (id INTEGER PRIMARY KEY, title TEXT, type TEXT, hide INTEGER)')->execute();
-    $db->createCommand('CREATE TABLE credit_transfer (id INTEGER PRIMARY KEY, user_id INTEGER, user_buyer INTEGER, amount NUMERIC, password TEXT, created_at INTEGER, updated_at INTEGER)')->execute();
-    $db->createCommand('CREATE TABLE credit_exchange (id INTEGER PRIMARY KEY, user_id INTEGER, user_buyer INTEGER, amount NUMERIC, credit NUMERIC, type TEXT, created_at INTEGER, updated_at INTEGER)')->execute();
+    $primaryKey = $db->getQueryBuilder()->getColumnType('pk');
+    $db->createCommand('CREATE TABLE {{user}} (id ' . $primaryKey . ', username TEXT, email TEXT, created_at INTEGER, last_login_at INTEGER)')->execute();
+    $db->createCommand('CREATE TABLE persone (id ' . $primaryKey . ', user_id INTEGER, refovod INTEGER, rating NUMERIC, bonus_count INTEGER, description TEXT, balance NUMERIC, credit NUMERIC)')->execute();
+    $db->createCommand('CREATE TABLE forum_comment_gift (id ' . $primaryKey . ', amount INTEGER NOT NULL DEFAULT 1, comment_id INTEGER, user_id INTEGER, recipient_id INTEGER, created_at INTEGER)')->execute();
+    $db->createCommand('CREATE TABLE history_balance (id ' . $primaryKey . ', user_id INTEGER, balance NUMERIC, credit NUMERIC, balance_up NUMERIC, credit_up NUMERIC, type TEXT, comment TEXT, created_at INTEGER)')->execute();
+    $db->createCommand('CREATE TABLE history_rating (id ' . $primaryKey . ', user_id INTEGER, rating NUMERIC, rating_up NUMERIC, type TEXT, comment TEXT, created_at INTEGER)')->execute();
+    $db->createCommand('CREATE TABLE fact (id ' . $primaryKey . ', title TEXT, type TEXT, hide INTEGER)')->execute();
+    $db->createCommand('CREATE TABLE credit_transfer (id ' . $primaryKey . ', user_id INTEGER, user_buyer INTEGER, amount NUMERIC, password TEXT, created_at INTEGER, updated_at INTEGER)')->execute();
+    $db->createCommand('CREATE TABLE credit_exchange (id ' . $primaryKey . ', user_id INTEGER, user_buyer INTEGER, amount NUMERIC, credit NUMERIC, type TEXT, created_at INTEGER, updated_at INTEGER)')->execute();
     $now = time();
     for ($id = 1; $id <= 45; $id++) {
         $db->createCommand()->insert('user', ['id' => $id, 'username' => 'Member' . $id, 'email' => 'private' . $id . '@test.invalid', 'created_at' => $now, 'last_login_at' => 123])->execute();
@@ -110,7 +112,7 @@ try {
     $presence->touch(3, $now - 10);
     PresenceService::publishSockets([1, 3]);
     checkList($users->actionOnlineCount()['count'] === 2, 'online count reflects the socket roster');
-    checkList((int)$db->createCommand('SELECT last_login_at FROM user WHERE id=1')->queryScalar() === 123, 'presence does not alter last login');
+    checkList((int)$db->createCommand('SELECT last_login_at FROM {{user}} WHERE id=1')->queryScalar() === 123, 'presence does not alter last login');
     checkList(in_array(1, PresenceService::onlineIds(), true), 'older requests cannot regress presence');
     params(['q' => 'Member3', 'envelope' => '1']);
     checkList(serialized($users->actionOnline())['_meta']['totalCount'] === 1, 'online list is searchable and paginated');

@@ -1,7 +1,7 @@
 <?php
 /** CLI setup for the database shared with the loopback HTTP fixture. */
 $fixture = getenv('ABLAKIN_HTTP_FIXTURE');
-if (PHP_SAPI !== 'cli' || !$fixture || !is_file($fixture . '/fixture.sqlite')) {
+if (PHP_SAPI !== 'cli' || !$fixture || !is_file($fixture . '/http-fixture')) {
     throw new RuntimeException('An isolated API fixture is required.');
 }
 $root = dirname(__DIR__, 3);
@@ -16,6 +16,12 @@ $app = new yii\console\Application([
 ]);
 $db = $app->db;
 switch ($argv[1] ?? '') {
+    case 'http-user':
+        $db->createCommand()->createTable('user', ['id' => 'integer PRIMARY KEY', 'auth_key' => 'text',
+            'confirmed_at' => 'integer', 'blocked_at' => 'integer', 'latest_activity' => 'timestamp',
+            'last_login_at' => 'integer'])->execute();
+        $db->createCommand()->insert('user', ['id' => 1, 'auth_key' => 'http-fixture-member', 'confirmed_at' => 1])->execute();
+        break;
     case 'prepare':
         if (!$db->getTableSchema('user')) {
             $db->createCommand()->createTable('user', ['id' => 'integer NOT NULL PRIMARY KEY'])->execute();

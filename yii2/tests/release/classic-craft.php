@@ -1,5 +1,6 @@
 <?php
-// Standalone ephemeral SQLite or strictly allowlisted loopback CI MySQL/PostgreSQL. No live configuration.
+require_once __DIR__ . '/fixtures/database.php';
+// Standalone ephemeral SQLite or the allowlisted loopback CI PostgreSQL. No live configuration.
 define('YII_ENABLE_ERROR_HANDLER',false);
 require dirname(__DIR__,2).'/vendor/autoload.php';
 require dirname(__DIR__,2).'/vendor/yiisoft/yii2/Yii.php';
@@ -22,12 +23,11 @@ class CraftIdentity implements \yii\web\IdentityInterface {
 }
 require_once __DIR__ . '/api-dispatch.php';
 $dsn=getenv('ABL_TEST_DSN');
-if ($dsn&&!preg_match('/^(mysql|pgsql):host=127\.0\.0\.1;port=(3306|5432|33316);dbname=ablakin_ci$/D',$dsn)) throw new RuntimeException('Dedicated CI DB required.');
 $app=new \yii\web\Application(['id'=>'craft-tests','basePath'=>dirname(__DIR__,2),'vendorPath'=>dirname(__DIR__,2).'/vendor',
     'container'=>['definitions'=>[\yii\rest\Serializer::class=>\api\components\ListSerializer::class]],
     'modules'=>['v1'=>['class'=>\api\modules\v1\Module::class]],
     'components'=>[
-        'db'=>['class'=>\yii\db\Connection::class,'dsn'=>$dsn?:'sqlite::memory:','username'=>$dsn?'ablakin_ci':null,'password'=>$dsn?'ci-only-password':null,'charset'=>'utf8'],
+        'db'=>fixtureDatabase(),
         'response'=>['class'=>FixtureJsonResponse::class,'format'=>\yii\web\Response::FORMAT_JSON],
         'request'=>['cookieValidationKey'=>'test-only','scriptFile'=>__FILE__,'scriptUrl'=>'/index.php','hostInfo'=>'http://test.invalid'],
         'user'=>['identityClass'=>CraftIdentity::class,'enableSession'=>false],

@@ -8,7 +8,6 @@ from pathlib import Path
 
 ROOT = Path('/var/www/api.ablakin.ru')
 PRIMARY = 'ablaki-pg-production'
-OLD = 'apiablakinru_postgres_1'
 TEST = 'ablaki_postgres_1'
 PG_KEYS = ('PG_DB_HOST', 'PG_DB_PORT', 'PG_DB_NAME', 'PG_DB_USER', 'PG_DB_PASSWORD')
 
@@ -69,15 +68,6 @@ def database_inventory(container):
         if db['receipt']:
             db['cutover'] = json.loads(psql(container, db['name'],
                 "SELECT row_to_json(r) FROM ablaki_cutover.receipt r WHERE id=1;"))
-        if container == OLD and db['tables']:
-            # Check for actual data without returning any row or relying on stale reltuples.
-            counts = psql(container, db['name'], r"""
-                SELECT format('SELECT EXISTS (SELECT FROM %I.%I LIMIT 1)::int;', n.nspname,c.relname)
-                FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-                WHERE c.relkind IN ('r','p') AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
-                \gexec
-            """)
-            db['nonempty_tables'] = sum(int(line) for line in counts.splitlines())
     return databases
 
 
@@ -96,9 +86,6 @@ if ($db->driverName==='pgsql') {
     $db->createCommand('SET default_transaction_read_only=on')->execute();
     $info=$db->createCommand("SELECT current_database() db,current_user AS role,inet_server_addr()::text addr,
         inet_server_port() port,to_regclass('ablaki_cutover.receipt') IS NOT NULL AS cutover_receipt")->queryOne();
-} elseif ($db->driverName==='mysql') {
-    $db->createCommand('SET SESSION TRANSACTION READ ONLY')->execute();
-    $info=$db->createCommand('SELECT DATABASE() db,CURRENT_USER() AS role,@@hostname addr,@@port port')->queryOne();
 } else { exit(2); }
 echo json_encode(['driver'=>$db->driverName,'database'=>$info,'route_json'=>$override,
    'pg_env_host'=>getenv('PG_DB_HOST'),'pg_env_port'=>getenv('PG_DB_PORT'),'mysql_env_set'=>(bool)getenv('MYSQL_DB_HOST')]);
@@ -137,13 +124,6 @@ def dotenv():
         result['authenticated_in_production'] = probe(run, ['docker','exec','-i','--user','www-data','apiablakinru_php_1',
             'php','-d','display_errors=0','-r',check], values['PG_DB_PASSWORD']) == 'ablaki_production/ablaki_app'
     return result
-
-
-def legacy():
-    php = """require 'root.php'; require 'app/init.php';
-             echo json_encode((new Mysql())->super_query('SELECT DATABASE() db,CURRENT_USER() AS account,
-                  @@hostname host,@@port port,@@session.tx_read_only AS session_read_only'));"""
-    return json.loads(run(['php','-d','display_errors=0','-r',php], cwd='/var/www/ablaki.ru'))
 
 
 def pg_volumes(rows):
@@ -199,10 +179,10 @@ def compose_postgres():
 
 
 def main():
-    report = {'containers': containers(), 'dotenv': probe(dotenv), 'legacy': probe(legacy),
+    report = {'containers': containers(), 'dotenv': probe(dotenv),
               'production_compose_postgres': probe(compose_postgres)}
     names = {row['name'] for row in report['containers']}
-    report['postgres'] = {name: probe(database_inventory, name) for name in [PRIMARY, OLD, TEST] if name in names}
+    report['postgres'] = {name: probe(database_inventory, name) for name in [PRIMARY, TEST] if name in names}
     report['postgres_volumes'] = probe(pg_volumes, report['containers'])
     report['unstarted_storage'] = {r['name']: probe(unstarted_storage, r) for r in report['containers']
                                     if r['service'] == 'postgres' and r['status'] == 'created'}
@@ -221,7 +201,7 @@ def main():
         if apps:
             report['routes'][name] = {app: probe(yii, name, app) for app in apps}
     report['host_services'] = {s: probe(run, ['systemctl','show','-p','Id','-p','LoadState','-p','ActiveState',s+'.service'])
-                               for s in ['mariadb','mysql','postgresql']}
+                               for s in ['postgresql']}
     if shutil.which('pg_lsclusters'):
         report['host_pg_clusters'] = probe(run, ['pg_lsclusters','-h'])
     print(json.dumps(report, ensure_ascii=False, indent=2))

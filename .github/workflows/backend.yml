@@ -16,22 +16,10 @@ name: Backend CI and deployment
         description: Run all isolated checks without deploying
         type: boolean
         default: false
-      legacy_maintenance:
-        description: Explicit first-install or recovery procedure (not a normal release)
-        type: boolean
-        default: false
       production_audit:
         description: Read-only production schema/runtime preflight (no deployment)
         type: boolean
         default: false
-      activate_world:
-        description: Explicit public world activation on production after checked deployment
-        type: boolean
-        default: false
-      starter_reserve:
-        description: Approved initial transfer from bot to the North City starter reserve (Cr)
-        type: string
-        default: '0'
       progress_only:
         description: Read saved migration progress only, without waiting for deployment
         type: boolean
@@ -91,9 +79,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TARGET: ${{ (github.ref == 'refs/heads/test' && 'test') || inputs.target || 'production' }}
-          FORCE_FULL: ${{ inputs.checks_only || inputs.legacy_maintenance || inputs.activate_world }}
+          FORCE_FULL: ${{ inputs.checks_only }}
           CHECKS_ONLY: ${{ inputs.checks_only }}
-          MAINTENANCE: ${{ inputs.legacy_maintenance || inputs.activate_world || (inputs.economy_test && inputs.economy_test != 'skip') }}
+          MAINTENANCE: ${{ inputs.economy_test && inputs.economy_test != 'skip' }}
         run: python3 deploy/release-plan.py
       - name: Check public world socket before release checks
         if: steps.plan.outputs.publish == 'true'
@@ -106,7 +94,18 @@ jobs:
     needs: plan
     if: needs.plan.outputs.checks == 'true' && !needs.plan.outputs.candidate_run
     runs-on: ubuntu-22.04
-    timeout-minutes: 6
+    timeout-minutes: 15
+    env:
+      ABL_TEST_DSN: pgsql:host=127.0.0.1;port=5432;dbname=ablakin_ci
+    services:
+      postgres:
+        image: postgres:11
+        env:
+          POSTGRES_DB: ablakin_ci
+          POSTGRES_USER: ablakin_ci
+          POSTGRES_PASSWORD: ci-only-password
+        ports: ['5432:5432']
+        options: --health-cmd="pg_isready -U ablakin_ci -d ablakin_ci" --health-interval=2s --health-timeout=5s --health-retries=20
     steps:
       - uses: actions/checkout@v7
         with:
@@ -123,7 +122,7 @@ jobs:
         uses: shivammathur/setup-php@v2
         with:
           php-version: 8.3.36
-          extensions: mbstring, pdo_sqlite, pdo_pgsql, pdo_mysql, intl, gd, curl, zip
+          extensions: mbstring, pdo_pgsql, :pdo_sqlite, :sqlite3, :pdo_mysql, intl, gd, curl, zip
           tools: composer:2.10.3
           coverage: none
       - name: Restore locked Composer dependencies
@@ -156,7 +155,6 @@ jobs:
           bash deploy/tests/pipeline.sh
           bash deploy/tests/production-release.sh
           python3 deploy/tests/world-socket-route.py
-          python3 -B deploy/tests/postgresql-environment.py
       - name: Run isolated PHP unit tests
         run: python3 deploy/unit-tests.py
       - name: Check the local HTTP API
@@ -164,12 +162,7 @@ jobs:
       - name: Check migrations, worker delivery and release versions through the API
         run: bash deploy/backend-checks.sh release-api
       - name: Check authentication, rewards, refunds and API routes
-        working-directory: yii2
-        run: |
-          for suite in api-route-catalog world-player-read auth-response telegram-auth daily-reward exchange-refund frontend-api-routing classic-craft-install; do php "tests/release/$suite.php"; done
-          if [[ -f tests/release/world-economy-profile.php ]]; then php tests/release/world-economy-profile.php; fi
-          php tests/release/world-construction-pacing.php
-          php tests/release/world-development-route.php
+        run: bash deploy/backend-checks.sh minimum
   full_before:
     name: Required application checks before production
     needs: plan
@@ -198,7 +191,7 @@ jobs:
         run: |
           docker build --pull -t ablaki-php83-ci docker/php
           docker build --pull -t ablaki-composer83-ci docker/composer
-          docker run --rm --entrypoint php ablaki-php83-ci -r 'if (PHP_VERSION !== "8.3.36" || ini_get("session.upload_progress.enabled") !== "0") exit(1); foreach (["pdo_mysql","pdo_pgsql","pdo_sqlite","intl","gd","mbstring","zip","curl"] as $extension) if (!extension_loaded($extension)) throw new RuntimeException($extension);'
+          docker run --rm --entrypoint php ablaki-php83-ci -r 'if (PHP_VERSION !== "8.3.36" || ini_get("session.upload_progress.enabled") !== "0") exit(1); foreach (["pdo_pgsql","intl","gd","mbstring","zip","curl"] as $extension) if (!extension_loaded($extension)) throw new RuntimeException($extension);'
           docker run --rm --entrypoint php ablaki-composer83-ci -r 'exit(PHP_VERSION === "8.3.36" ? 0 : 1);'
           docker run --rm --entrypoint composer ablaki-composer83-ci --version
           probe="$RUNNER_TEMP/php83-probe"
@@ -334,10 +327,8 @@ jobs:
             "$DEPLOY_HOST" "$RUNNER_TEMP" > "$HOME/.ssh/config"
           chmod 600 "$HOME/.ssh/config"
       - name: Deploy the checked release
-        id: release
         env:
           RELEASE_BASE: ${{ needs.plan.outputs.base }}
-          LEGACY_MAINTENANCE: ${{ inputs.legacy_maintenance || inputs.activate_world }}
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -362,19 +353,8 @@ jobs:
           if [[ "$TARGET" = production ]]; then
             [[ "$GITHUB_REF_NAME" = master ]]
             [[ -z "$RELEASE_BASE" || "$RELEASE_BASE" =~ ^[a-f0-9]{40}$ ]]
-            if [[ "$LEGACY_MAINTENANCE" = true ]]; then
-              scp "${options[@]}" -P "$DEPLOY_PORT" deploy/world-production-upgrade.sh deploy/php-drain.sh "$DEPLOY_USER@$DEPLOY_HOST:$deploy_root/"
-              ssh "${options[@]}" -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" "bash '$deploy_root/world-production-upgrade.sh' '$GITHUB_SHA'" | tee "$RUNNER_TEMP/backend-production-release.log"
-            else
-              scp "${options[@]}" -P "$DEPLOY_PORT" deploy/production-release.sh "$DEPLOY_USER@$DEPLOY_HOST:$deploy_root/"
-              ssh "${options[@]}" -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" "bash '$deploy_root/production-release.sh' '$GITHUB_SHA' '$RELEASE_BASE'" | tee "$RUNNER_TEMP/backend-production-release.log"
-            fi
-            if grep -Fxq '[world-production] Nginx-only release applied; application and database unchanged.' "$RUNNER_TEMP/backend-production-release.log"; then
-              echo 'skip_additive_migrations=true' >> "$GITHUB_OUTPUT"
-            fi
-            if grep -Fxq '[world-production] Rating precision release applied; stored values verified.' "$RUNNER_TEMP/backend-production-release.log"; then
-              echo 'skip_additive_migrations=true' >> "$GITHUB_OUTPUT"
-            fi
+            scp "${options[@]}" -P "$DEPLOY_PORT" deploy/production-release.sh "$DEPLOY_USER@$DEPLOY_HOST:$deploy_root/"
+            ssh "${options[@]}" -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" "bash '$deploy_root/production-release.sh' '$GITHUB_SHA' '$RELEASE_BASE'"
           else
             ssh "${options[@]}" -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" \
               "bash '$deploy_root/backend-deploy.sh' '$repo_root' '$GITHUB_REF_NAME' '$TARGET' '$GITHUB_SHA'"
@@ -403,7 +383,7 @@ jobs:
             "cd '$repo_root' && test \"\$(pwd -P)\" = '$repo_root' && docker-compose exec -T -e '$install_context' php php /web/yii2/yii craft-setup/$install_action"
           ssh "${options[@]}" -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" \
             "cd '$repo_root' && test \"\$(pwd -P)\" = '$repo_root' && docker-compose exec -T -e 'FORUM_INSTALL=confirmed-$TARGET-checkout' php php /web/yii2/yii forum-setup/install"
-        if: env.TARGET == 'production' && needs.plan.outputs.additive == 'true' && !inputs.activate_world && steps.release.outputs.skip_additive_migrations != 'true'
+        if: env.TARGET == 'production' && needs.plan.outputs.additive == 'true'
       - name: Apply and verify Telegram authentication migrations
         shell: bash
         run: |
@@ -444,17 +424,6 @@ jobs:
           options=(-i "$HOME/.ssh/deploy_key" -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts")
           ssh "${options[@]}" -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" \
             "cd /var/code/ablaki && test \"\$(pwd -P)\" = /var/code/ablaki && docker-compose exec -T -e WORLD_INSTALL=confirmed-world-install -e WORLD_TEST_SETUP=confirmed-test-checkout -e WORLD_TEST_MODE=1 php php /web/yii2/yii world-setup/economy-test-prepare '$apply' '$ECONOMY_DONOR'"
-      - name: Activate the explicitly requested production world
-        if: env.TARGET == 'production' && inputs.activate_world
-        shell: bash
-        env:
-          STARTER_RESERVE: ${{ inputs.starter_reserve }}
-        run: |
-          set -Eeuo pipefail
-          [[ "$GITHUB_REF_NAME" = master && "$STARTER_RESERVE" =~ ^[0-9]{1,6}(\.[0-9]{1,4})?$ ]]
-          options=(-i "$HOME/.ssh/deploy_key" -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o ServerAliveInterval=30 -o ServerAliveCountMax=6)
-          ssh "${options[@]}" -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" \
-            "bash /var/www/api.ablakin.ru/deploy/world-production-activate.sh '$GITHUB_SHA' '$STARTER_RESERVE'"
       - name: Verify deployed PHP, dependencies and background scheduler
         shell: bash
         run: |

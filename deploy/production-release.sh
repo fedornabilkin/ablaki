@@ -58,7 +58,6 @@ if [[ -n "$changes" ]]; then
 fi
 # Load the reviewed helper before switching the bind-mounted application code.
 # The currently running release keeps its working DB connection while PHP and cron reload .env.
-pg_transition=false
 if git cat-file -e "$expected_sha:deploy/postgresql/environment.py" 2>/dev/null; then
   git diff --quiet "$actual" "$expected_sha" -- docker-compose.yaml
   (
@@ -67,7 +66,6 @@ if git cat-file -e "$expected_sha:deploy/postgresql/environment.py" 2>/dev/null;
     for file in environment.py inventory.py; do git show "$expected_sha:deploy/postgresql/$file" > "$stage/$file"; done
     python3 -B "$stage/environment.py" prepare
   )
-  [[ -f /opt/ablaki-backend/postgresql/environment-cleanup-complete ]] || pg_transition=true
 fi
 compose_checksum=$(sha256sum docker-compose.yaml | cut -d' ' -f1)
 runtime=false; proxy=false; world_update=false; publish_profile=0
@@ -113,12 +111,7 @@ if [[ "$world_update" = true ]]; then
 fi
 if [[ "$runtime" = true ]]; then
   bash deploy/php-runtime-upgrade.sh "$repo" production
-  if [[ "$pg_transition" = true ]]; then
-    # The final step validates the old DB while it is still running, then removes it by ID.
-    make up UP_ORPHANS=
-  else
-    make up
-  fi
+  make up
 fi
 if [[ "$proxy" = true ]]; then
   docker-compose exec -T nginx nginx -t
@@ -135,5 +128,8 @@ if [[ "$world_update" = true ]]; then
   if [[ -n "$socket" ]]; then docker start "$socket"; fi
   rm -- "$control/world-release.pending"
   printf '[production-release] World migrations/profile verified; protected state preserved; operations resumed.\n'
+fi
+if [[ -f deploy/postgresql/environment.py ]]; then
+  python3 -B deploy/postgresql/environment.py worker
 fi
 printf '[production-release] Checked release %s applied without world initialization.\n' "$expected_sha"

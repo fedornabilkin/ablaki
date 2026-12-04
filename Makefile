@@ -34,9 +34,8 @@ build-php-with-xdebug:
 	docker-compose build --build-arg ENV=DEV php
 
 # up/down
-UP_ORPHANS ?= --remove-orphans
 docker-up:
-	docker-compose up --detach $(UP_ORPHANS)
+	docker-compose up --detach --remove-orphans
 	docker-compose exec -T php crontab /etc/ablaki-cron
 	docker-compose exec -T nginx nginx -t
 	docker-compose exec -T nginx nginx -s reload

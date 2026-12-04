@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/fixtures/database.php';
 
 // Disposable database only. Never loads application config, credentials, or production data.
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -11,9 +12,9 @@ use yii\db\Connection;
 
 function giftConnection(string $file): Connection
 {
-    $db = new Connection(['dsn' => 'sqlite:' . $file]);
+    $db = \Yii::createObject(fixtureDatabase('sqlite:' . $file));
     $db->open();
-    $db->createCommand('PRAGMA busy_timeout = 15000')->execute();
+    if ($db->driverName === 'sqlite') $db->createCommand('PRAGMA busy_timeout = 15000')->execute();
     return $db;
 }
 function giftCheck(bool $condition, string $label): void
@@ -36,13 +37,14 @@ $file = tempnam(sys_get_temp_dir(), 'ablakin-gifts-');
 $processes = [];
 try {
     $db = giftConnection($file);
-    $db->createCommand('CREATE TABLE persone (id INTEGER PRIMARY KEY, user_id INTEGER UNIQUE, credit NUMERIC NOT NULL, balance NUMERIC NOT NULL)')->execute();
-    $db->createCommand('CREATE TABLE forum_comment (id INTEGER PRIMARY KEY, user_id INTEGER, active INTEGER, comment TEXT, theme_id INTEGER, created_at INTEGER)')->execute();
-    $db->createCommand('CREATE TABLE forum_theme (id INTEGER PRIMARY KEY, user_id INTEGER, title TEXT, view INTEGER NOT NULL, last_post INTEGER DEFAULT 0, created_at INTEGER, is_private INTEGER NOT NULL DEFAULT 0, is_closed INTEGER NOT NULL DEFAULT 0)')->execute();
-    $db->createCommand('CREATE TABLE forum_comment_gift (id INTEGER PRIMARY KEY, amount INTEGER NOT NULL DEFAULT 1, comment_id INTEGER NOT NULL, user_id INTEGER NOT NULL, recipient_id INTEGER NOT NULL, created_at INTEGER, UNIQUE(comment_id, user_id))')->execute();
-    $db->createCommand('CREATE TABLE history_balance (id INTEGER PRIMARY KEY, user_id INTEGER, balance NUMERIC, credit NUMERIC, balance_up NUMERIC, credit_up NUMERIC, type TEXT, comment TEXT, created_at INTEGER)')->execute();
-    $db->createCommand('CREATE TABLE user (id INTEGER PRIMARY KEY, username TEXT)')->execute();
-    $db->createCommand("INSERT INTO user VALUES (1,'FirstDonor'), (2,'Author'), (3,'PoorDonor'), (4,'SecondDonor')")->execute();
+    $primaryKey = $db->getQueryBuilder()->getColumnType('pk');
+    $db->createCommand('CREATE TABLE persone (id ' . $primaryKey . ', user_id INTEGER UNIQUE, credit NUMERIC NOT NULL, balance NUMERIC NOT NULL)')->execute();
+    $db->createCommand('CREATE TABLE forum_comment (id ' . $primaryKey . ', user_id INTEGER, active INTEGER, comment TEXT, theme_id INTEGER, created_at INTEGER)')->execute();
+    $db->createCommand('CREATE TABLE forum_theme (id ' . $primaryKey . ', user_id INTEGER, title TEXT, view INTEGER NOT NULL, last_post INTEGER DEFAULT 0, created_at INTEGER, is_private INTEGER NOT NULL DEFAULT 0, is_closed INTEGER NOT NULL DEFAULT 0)')->execute();
+    $db->createCommand('CREATE TABLE forum_comment_gift (id ' . $primaryKey . ', amount INTEGER NOT NULL DEFAULT 1, comment_id INTEGER NOT NULL, user_id INTEGER NOT NULL, recipient_id INTEGER NOT NULL, created_at INTEGER, UNIQUE(comment_id, user_id))')->execute();
+    $db->createCommand('CREATE TABLE history_balance (id ' . $primaryKey . ', user_id INTEGER, balance NUMERIC, credit NUMERIC, balance_up NUMERIC, credit_up NUMERIC, type TEXT, comment TEXT, created_at INTEGER)')->execute();
+    $db->createCommand('CREATE TABLE {{user}} (id ' . $primaryKey . ', username TEXT)')->execute();
+    $db->createCommand("INSERT INTO {{user}} VALUES (1,'FirstDonor'), (2,'Author'), (3,'PoorDonor'), (4,'SecondDonor')")->execute();
     $db->createCommand('INSERT INTO persone VALUES (1,1,10,100), (2,2,3,200), (3,3,0,300), (4,4,5,400)')->execute();
     $db->createCommand("INSERT INTO forum_comment VALUES (1,2,1,'hello',1,1), (2,1,1,'own',1,2), (3,2,0,'inactive',1,3), (4,2,1,'concurrent',1,4), (5,2,1,'failure',1,5)")->execute();
     $service = new CommentGiftService($db);
@@ -56,25 +58,17 @@ try {
     giftRejected(function () use ($service) { $service->give(1, 3); }, 'insufficient funds are rejected');
     giftRejected(function () use ($service) { $service->give(3, 1); }, 'inactive message is rejected');
     giftRejected(function () use ($service) { $service->give(999, 1); }, 'missing message is rejected');
-    $db->pdo->exec("CREATE TRIGGER fail_history BEFORE INSERT ON history_balance WHEN NEW.user_id=2 BEGIN SELECT RAISE(ABORT, 'injected history failure'); END");
+    fixtureTrigger($db, 'fail_history', 'INSERT', 'history_balance', 'injected history failure', 'NEW.user_id=2');
     try { $service->give(5, 4); throw new RuntimeException('Expected history failure'); }
     catch (\yii\db\Exception $expected) { /* Transaction must roll back both accounts and gift. */ }
     giftCheck((float)$db->createCommand('SELECT credit FROM persone WHERE user_id=4')->queryScalar() === 5.0 && (float)$db->createCommand('SELECT credit FROM persone WHERE user_id=2')->queryScalar() === 4.0, 'history failure restores both accounts');
     giftCheck((int)$db->createCommand('SELECT COUNT(*) FROM forum_comment_gift WHERE comment_id=5')->queryScalar() === 0 && (int)$db->createCommand('SELECT COUNT(*) FROM history_balance')->queryScalar() === 2, 'history failure removes partial gift and history');
-    $db->createCommand('DROP TRIGGER fail_history')->execute();
+    dropFixtureTrigger($db, 'fail_history', 'history_balance');
     $start = microtime(true) + 1;
     for ($i = 0; $i < 8; $i++) {
-        $args = [PHP_BINARY, '-n', '-d', 'extension_dir=' . ini_get('extension_dir')];
-        // -n also disables Ubuntu's modular PHP extensions needed by Yii workers.
-        foreach (['pdo', 'ctype', 'json', 'iconv', 'mbstring'] as $extension) {
-            if (is_file(ini_get('extension_dir') . '/' . $extension . '.so')
-                || is_file(ini_get('extension_dir') . '/php_' . $extension . '.dll')) {
-                $args = array_merge($args, ['-d', 'extension=' . $extension]);
-            }
-        }
-        $args = array_merge($args, ['-d', 'extension=pdo_sqlite', __FILE__, 'worker', $file, (string)$start]);
+        $args = [PHP_BINARY, '-c', php_ini_loaded_file(), __FILE__, 'worker', $file, (string)$start];
         $pipes = [];
-        $process = proc_open(implode(' ', array_map('escapeshellarg', $args)), [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+        $process = proc_open($args, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
             $pipes, null, null, ['bypass_shell' => PHP_OS_FAMILY === 'Windows']);
         if (!is_resource($process)) throw new RuntimeException('Cannot start worker.');
         fclose($pipes[0]);
@@ -121,7 +115,7 @@ try {
         && (int)$db->createCommand('SELECT COUNT(*) FROM forum_comment_gift')->queryScalar() === 0
         && (int)$db->createCommand('SELECT COUNT(*) FROM history_balance')->queryScalar() === $historyCount,
         'deleting a theme removes messages and gifts but retains financial history');
-    echo "Forum gift regression passed (SQLite). PostgreSQL/MySQL row locks require target-engine integration.\n";
+    echo "Forum gift and concurrent claim checks passed.\n";
 } finally {
     foreach ($processes as [$process, $pipes]) {
         if (is_resource($process)) { proc_terminate($process); proc_close($process); }

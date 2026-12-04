@@ -26,7 +26,7 @@ class TimingTests(unittest.TestCase):
         run = dict(created_at=stamp(8), run_attempt=1, head_sha='a'*40, html_url='run')
         jobs = [dict(name=name, conclusion='success', started_at=stamp(start), completed_at=stamp(end),
                      steps=[]) for name, start, end in [('Select checks', 20, 35), ('Deploy backend to test', 40, 100),
-                     ('Extended checks after test deployment / MySQL', 102, 300)]]
+                     ('Extended checks after test deployment / PostgreSQL', 102, 300)]]
         report = timing['summarize'](receipt, 'backend', 'test', run, jobs)
         self.assertEqual((report['queue_seconds'],report['seconds_to_ready']), (12,100))
         self.assertIsNone(report['within_120_seconds'])

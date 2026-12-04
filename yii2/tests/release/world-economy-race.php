@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/fixtures/database.php';
 namespace common\modules\world\models\domain {
     function time() { return \EconomyRaceClock::$at ?? \time(); }
 }
@@ -6,7 +7,7 @@ namespace {
 final class EconomyRaceClock { public static $at; }
 // Strictly disposable loopback databases; worker mode never installs or resets schema.
 $raceDsn = getenv('ABL_TEST_DSN');
-if (!is_string($raceDsn) || !preg_match('/^(mysql|pgsql):host=127\.0\.0\.1;port=(3306|5432);dbname=ablakin_ci$/D', $raceDsn)) {
+if ($raceDsn !== FIXTURE_POSTGRES) {
     throw new RuntimeException('Economy races require the dedicated loopback ablakin_ci database.');
 }
 if (($argv[1] ?? '') === 'economy-worker') {

@@ -50,7 +50,7 @@ try {
     $db->createCommand()->insert('history_rating', ['user_id' => 1, 'type' => 'everyday', 'created_at' => time()])->execute();
     routeCheck(dispatch('GET', 'v1/bonus/available', true)[1]['items'] === [], 'both claimed rewards disappear');
     $db->createCommand('ALTER TABLE forum_comment_gift RENAME TO forum_comment_gift_new')->execute();
-    $db->createCommand('CREATE TABLE forum_comment_gift (id INTEGER PRIMARY KEY, comment_id INTEGER, user_id INTEGER, recipient_id INTEGER, created_at INTEGER, UNIQUE(comment_id,user_id))')->execute();
+    $db->createCommand('CREATE TABLE forum_comment_gift (id ' . $db->getQueryBuilder()->getColumnType('pk') . ', comment_id INTEGER, user_id INTEGER, recipient_id INTEGER, created_at INTEGER, UNIQUE(comment_id,user_id))')->execute();
     $db->schema->refresh();
     routeCheck(\api\modules\v1\models\Person::findOne(['user_id' => 1])->toArray()['forum_credits_sent'] === 0, 'profile remains available before the amount migration');
     $db->createCommand()->update('persone', ['credit' => 10], ['user_id' => 1])->execute();

@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/fixtures/database.php';
 
 // Full Yii action dispatch with disposable data, never a running production API.
 defined('YII_ENABLE_ERROR_HANDLER') || define('YII_ENABLE_ERROR_HANDLER', false);
@@ -48,7 +49,7 @@ try {
         'modules' => ['v1' => ['class' => \api\modules\v1\Module::class], 'user' => ['class' => \dektrium\user\Module::class],
             'world' => ['class' => \common\modules\world\Module::class, 'flags' => ['world_read' => true]]],
         'components' => [
-            'db' => ['class' => \yii\db\Connection::class, 'dsn' => 'sqlite:' . $file],
+            'db' => fixtureDatabase('sqlite:' . $file),
             'request' => ['cookieValidationKey' => 'local-test', 'scriptFile' => __FILE__, 'scriptUrl' => '/index.php', 'hostInfo' => 'http://test.invalid'],
             'user' => ['identityClass' => RoutingIdentity::class, 'enableSession' => false],
             'response' => ['class' => FixtureJsonResponse::class, 'format' => \yii\web\Response::FORMAT_JSON],
@@ -63,21 +64,22 @@ try {
         ],
     ]);
     $db = $app->db;
-    $db->createCommand('CREATE TABLE user (id INTEGER PRIMARY KEY, username TEXT, email TEXT, created_at INTEGER, last_login_at INTEGER)')->execute();
-    $db->createCommand('CREATE TABLE persone (id INTEGER PRIMARY KEY, user_id INTEGER UNIQUE, balance NUMERIC, credit NUMERIC, rating NUMERIC, description TEXT, refovod INTEGER, bonus_count INTEGER)')->execute();
-    $db->createCommand('CREATE TABLE forum_theme (id INTEGER PRIMARY KEY, user_id INTEGER, title TEXT, created_at INTEGER, last_post INTEGER, view INTEGER, is_private INTEGER NOT NULL DEFAULT 0, is_closed INTEGER NOT NULL DEFAULT 0)')->execute();
-    $db->createCommand('CREATE TABLE forum_comment (id INTEGER PRIMARY KEY, user_id INTEGER, theme_id INTEGER, comment TEXT, active INTEGER, created_at INTEGER)')->execute();
-    $db->createCommand('CREATE TABLE forum_comment_gift (id INTEGER PRIMARY KEY, amount INTEGER NOT NULL DEFAULT 1, comment_id INTEGER, user_id INTEGER, recipient_id INTEGER, created_at INTEGER, UNIQUE(comment_id,user_id))')->execute();
-    $db->createCommand('CREATE TABLE history_balance (id INTEGER PRIMARY KEY, user_id INTEGER, balance NUMERIC, credit NUMERIC, balance_up NUMERIC, credit_up NUMERIC, type TEXT, comment TEXT, created_at INTEGER)')->execute();
-    $db->createCommand('CREATE TABLE history_rating (id INTEGER PRIMARY KEY, user_id INTEGER, rating NUMERIC, rating_up NUMERIC, type TEXT, comment TEXT, created_at INTEGER)')->execute();
-    $db->createCommand('CREATE TABLE game_orel (id INTEGER PRIMARY KEY, user_id INTEGER, user_gamer INTEGER, kon NUMERIC, type INTEGER, hod INTEGER, created_at INTEGER, updated_at INTEGER)')->execute();
-    $db->createCommand('CREATE TABLE game_saper (id INTEGER PRIMARY KEY, user_id INTEGER, user_gamer INTEGER, kon NUMERIC, kon_double INTEGER, etap INTEGER, pole1 INTEGER, pole2 INTEGER, pole3 INTEGER, pole4 INTEGER, pole5 INTEGER, hod1 INTEGER, hod2 INTEGER, hod3 INTEGER, hod4 INTEGER, hod5 INTEGER, created_at INTEGER, time_start_at INTEGER, time_over_at INTEGER)')->execute();
-    $db->createCommand('CREATE TABLE credit_transfer (id INTEGER PRIMARY KEY, user_id INTEGER, user_buyer INTEGER, amount NUMERIC, password TEXT, created_at INTEGER, updated_at INTEGER)')->execute();
-    $db->createCommand('CREATE TABLE credit_exchange (id INTEGER PRIMARY KEY, user_id INTEGER, user_buyer INTEGER, amount NUMERIC, credit NUMERIC, type TEXT, created_at INTEGER, updated_at INTEGER)')->execute();
-    $db->createCommand('CREATE TABLE fact (id INTEGER PRIMARY KEY, title TEXT, type TEXT, hide INTEGER)')->execute();
+    $primaryKey = $db->getQueryBuilder()->getColumnType('pk');
+    $db->createCommand('CREATE TABLE {{user}} (id ' . $primaryKey . ', username TEXT, email TEXT, created_at INTEGER, last_login_at INTEGER)')->execute();
+    $db->createCommand('CREATE TABLE persone (id ' . $primaryKey . ', user_id INTEGER UNIQUE, balance NUMERIC, credit NUMERIC, rating NUMERIC, description TEXT, refovod INTEGER, bonus_count INTEGER)')->execute();
+    $db->createCommand('CREATE TABLE forum_theme (id ' . $primaryKey . ', user_id INTEGER, title TEXT, created_at INTEGER, last_post INTEGER, view INTEGER, is_private INTEGER NOT NULL DEFAULT 0, is_closed INTEGER NOT NULL DEFAULT 0)')->execute();
+    $db->createCommand('CREATE TABLE forum_comment (id ' . $primaryKey . ', user_id INTEGER, theme_id INTEGER, comment TEXT, active INTEGER, created_at INTEGER)')->execute();
+    $db->createCommand('CREATE TABLE forum_comment_gift (id ' . $primaryKey . ', amount INTEGER NOT NULL DEFAULT 1, comment_id INTEGER, user_id INTEGER, recipient_id INTEGER, created_at INTEGER, UNIQUE(comment_id,user_id))')->execute();
+    $db->createCommand('CREATE TABLE history_balance (id ' . $primaryKey . ', user_id INTEGER, balance NUMERIC, credit NUMERIC, balance_up NUMERIC, credit_up NUMERIC, type TEXT, comment TEXT, created_at INTEGER)')->execute();
+    $db->createCommand('CREATE TABLE history_rating (id ' . $primaryKey . ', user_id INTEGER, rating NUMERIC, rating_up NUMERIC, type TEXT, comment TEXT, created_at INTEGER)')->execute();
+    $db->createCommand('CREATE TABLE game_orel (id ' . $primaryKey . ', user_id INTEGER, user_gamer INTEGER, kon NUMERIC, type INTEGER, hod INTEGER, created_at INTEGER, updated_at INTEGER)')->execute();
+    $db->createCommand('CREATE TABLE game_saper (id ' . $primaryKey . ', user_id INTEGER, user_gamer INTEGER, kon NUMERIC, kon_double INTEGER, etap INTEGER, pole1 INTEGER, pole2 INTEGER, pole3 INTEGER, pole4 INTEGER, pole5 INTEGER, hod1 INTEGER, hod2 INTEGER, hod3 INTEGER, hod4 INTEGER, hod5 INTEGER, created_at INTEGER, time_start_at INTEGER, time_over_at INTEGER)')->execute();
+    $db->createCommand('CREATE TABLE credit_transfer (id ' . $primaryKey . ', user_id INTEGER, user_buyer INTEGER, amount NUMERIC, password TEXT, created_at INTEGER, updated_at INTEGER)')->execute();
+    $db->createCommand('CREATE TABLE credit_exchange (id ' . $primaryKey . ', user_id INTEGER, user_buyer INTEGER, amount NUMERIC, credit NUMERIC, type TEXT, created_at INTEGER, updated_at INTEGER)')->execute();
+    $db->createCommand('CREATE TABLE fact (id ' . $primaryKey . ', title TEXT, type TEXT, hide INTEGER)')->execute();
     routeCheck(dispatch('POST', 'v1/world/nodes/8/map-explore-preview')[0] === 401,
         'map exploration preview resolves its route and still requires authentication');
-    $db->createCommand("INSERT INTO user VALUES (1,'Donor','private1',1,1),(2,'Author','private2',2,2)")->execute();
+    $db->createCommand("INSERT INTO {{user}} VALUES (1,'Donor','private1',1,1),(2,'Author','private2',2,2)")->execute();
     $db->createCommand("INSERT INTO persone VALUES (1,1,10,2,1,'',0,0),(2,2,10,1,2,'',1,0)")->execute();
     require_once __DIR__ . '/fixtures/casino.php';
     installCasinoFixture($db, [1]);
@@ -231,9 +233,9 @@ try {
         list($status, $data) = dispatch('GET', $path, true);
         routeCheck($status === 200 && isset($data['today']['played'], $data['own']['count']), 'summary dispatch: ' . $path);
     }
-    $db->createCommand('CREATE TABLE game_duel (id INTEGER PRIMARY KEY, user_id INTEGER, user_gamer INTEGER, kon NUMERIC, u1 INTEGER, u2 INTEGER, b1 INTEGER, b2 INTEGER, created_at INTEGER, updated_at INTEGER)')->execute();
-    $db->createCommand('CREATE TABLE game_five (id INTEGER PRIMARY KEY, user_id INTEGER, user_gamer INTEGER, kon NUMERIC, status TEXT, user_amount INTEGER, gamer_amount INTEGER, created_at INTEGER, updated_at INTEGER)')->execute();
-    $db->createCommand('CREATE TABLE game_five_hod (id INTEGER PRIMARY KEY, game_five_id INTEGER, user_id INTEGER, user_gamer INTEGER, user_ball INTEGER, gamer_ball INTEGER, status TEXT, user_amount INTEGER, gamer_amount INTEGER, created_at INTEGER)')->execute();
+    $db->createCommand('CREATE TABLE game_duel (id ' . $primaryKey . ', user_id INTEGER, user_gamer INTEGER, kon NUMERIC, u1 INTEGER, u2 INTEGER, b1 INTEGER, b2 INTEGER, created_at INTEGER, updated_at INTEGER)')->execute();
+    $db->createCommand('CREATE TABLE game_five (id ' . $primaryKey . ', user_id INTEGER, user_gamer INTEGER, kon NUMERIC, status TEXT, user_amount INTEGER, gamer_amount INTEGER, created_at INTEGER, updated_at INTEGER)')->execute();
+    $db->createCommand('CREATE TABLE game_five_hod (id ' . $primaryKey . ', game_five_id INTEGER, user_id INTEGER, user_gamer INTEGER, user_ball INTEGER, gamer_ball INTEGER, status TEXT, user_amount INTEGER, gamer_amount INTEGER, created_at INTEGER)')->execute();
     foreach (['orel', 'saper', 'duel', 'five'] as $kind) {
         $values = ['id' => 1, 'user_id' => 1, 'user_gamer' => 2, 'kon' => 5, 'created_at' => 1];
         $values[$kind === 'saper' ? 'time_over_at' : 'updated_at'] = time();
@@ -309,7 +311,7 @@ try {
             && $recipient['user']['username'] === 'Donor', 'recipients show only actual positive daily credits for today');
         routeCheck(!isset($recipient['user']['email']) && !isset($recipient['user']['auth_key'])
             && !isset($recipient['user']['person']['credit']) && !isset($recipient['user']['person']['balance']), 'bonus recipients never expose private account data');
-        $db->createCommand('CREATE TABLE comission (id INTEGER PRIMARY KEY, type TEXT, amount NUMERIC, created_at INTEGER)')->execute();
+        $db->createCommand('CREATE TABLE comission (id ' . $primaryKey . ', type TEXT, amount NUMERIC, created_at INTEGER)')->execute();
         foreach ([[$dayStart - 86400, 10, 'credit'], [$dayStart, 2, 'game_five'], [$dayStart, 999, 'game_saper'], [$dayStart, 999, 'exchange'], [$dayEnd, 999, 'credit'], [$dayStart - 86401, 999, 'credit']] as $row) {
             $db->createCommand()->insert('comission', ['created_at' => $row[0], 'amount' => $row[1], 'type' => $row[2]])->execute();
         }
@@ -334,12 +336,14 @@ try {
     }
     require __DIR__ . '/forum-batch-cases.php';
     require __DIR__ . '/forum-65-cases.php';
+    $db->createCommand()->resetSequence('forum_theme')->execute();
+    $db->createCommand()->resetSequence('forum_comment')->execute();
     require __DIR__ . '/forum-66-cases.php';
     require __DIR__ . '/forum-67-cases.php';
     require __DIR__ . '/forum-68-cases.php';
     require __DIR__ . '/forum-72-cases.php';
     require __DIR__ . '/portal-api-cases.php';
-    echo "API routing integration passed on disposable SQLite.\n";
+    echo "API routing integration passed.\n";
 } finally {
     if (isset($db)) $db->close();
     if (is_file($file)) unlink($file);

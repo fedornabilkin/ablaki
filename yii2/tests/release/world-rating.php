@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/fixtures/database.php';
 /** Full operation fixtures plus rating invariants. Dedicated CI databases only. */
 require __DIR__ . '/world-warehouse-storage.php';
 
@@ -7,9 +8,9 @@ use common\modules\world\modules\progression\models\domain\WorldRatingAwards;
 use common\modules\world\models\domain\WorldMapCells;
 use yii\db\Query;
 
-if (in_array($db->driverName, ['mysql', 'pgsql'], true)) {
+if ($db->driverName === 'pgsql') {
     // Production predates migrations and still has binary32 rating columns.
-    $legacyFloat = $db->driverName === 'mysql' ? 'FLOAT' : 'REAL';
+    $legacyFloat = 'REAL';
     $db->createCommand()->alterColumn('persone', 'rating', $legacyFloat . ' NULL DEFAULT 0')->execute();
     $db->createCommand()->alterColumn('history_rating', 'rating_up', $legacyFloat . ' NOT NULL')->execute();
     $precision = new \common\services\user\LegacyRatingPrecision($db);
@@ -110,15 +111,15 @@ try {
     foreach (['explore', 'buy'] as $action) {
         $quote = $map->preview($user, $input, $action);
         $key = bin2hex(random_bytes(16));
-        if ($action === 'buy' && $db->driverName === 'sqlite') {
+        if ($action === 'buy') {
             $wallet = (new Query())->from('persone')->where(['user_id' => $user])->one($db);
             $accounts = (new Query())->from('economy_account')->orderBy('id')->all($db);
-            $db->pdo->exec("CREATE TRIGGER rating_purchase_failure BEFORE INSERT ON history_rating BEGIN SELECT RAISE(ABORT, 'rating purchase failure'); END");
+            fixtureTrigger($db, 'rating_purchase_failure', 'INSERT', 'history_rating', 'rating purchase failure');
             try {
                 $map->execute($user, $key, $input, $quote['quote_id'], (array)$quote['expected_revisions'], $action);
                 throw new RuntimeException('Rating failure must cancel the purchase.');
             } catch (\yii\db\Exception $expectedFailure) {}
-            $db->pdo->exec('DROP TRIGGER rating_purchase_failure');
+            dropFixtureTrigger($db, 'rating_purchase_failure', 'history_rating');
             economyCheck((new Query())->from('persone')->where(['user_id' => $user])->one($db) === $wallet
                 && (new Query())->from('economy_account')->orderBy('id')->all($db) === $accounts
                 && (new Query())->select('state')->from('world_map_cell')->where(['parent_id' => $siteId] + $point)->scalar($db) === 'discovered',
@@ -143,19 +144,17 @@ try {
         && (int)(new Query())->from('history_rating')->where(['user_id' => $user])->count('*', $db) === $count + 1,
         'replaying the same source even under a different operation cannot award twice');
     economyCheck($after['credit'] === $before['credit'] && $after['balance'] === $before['balance'] && $after['rating'] > $before['rating'], 'rating changes no currency');
-    if ($db->driverName === 'sqlite') {
-        $db->pdo->exec("CREATE TRIGGER rating_history_failure BEFORE INSERT ON history_rating BEGIN SELECT RAISE(ABORT, 'history failure'); END");
-        $progress = (new Query())->from('world_rating_progress')->where(['user_id' => $user])->orderBy('action')->all($db);
-        try {
-            $db->transaction(static function () use ($awards, $user, $operation) {
-                $awards->award($user, 'craft', 'test:rating-rollback', $operation, [0.5], 'Откат');
-            });
-            throw new RuntimeException('History failure must reject the operation.');
-        } catch (\yii\db\Exception $expected) {}
-        economyCheck((new Query())->from('persone')->where(['user_id' => $user])->one($db) === $after
-            && !(new Query())->from('world_rating_award')->where(['source_key' => 'test:rating-rollback'])->exists($db)
-            && (new Query())->from('world_rating_progress')->where(['user_id' => $user])->orderBy('action')->all($db) === $progress, 'history failure rolls back rating, counters and receipt');
-    }
+    fixtureTrigger($db, 'rating_history_failure', 'INSERT', 'history_rating', 'history failure');
+    $progress = (new Query())->from('world_rating_progress')->where(['user_id' => $user])->orderBy('action')->all($db);
+    try {
+        $db->transaction(static function () use ($awards, $user, $operation) {
+            $awards->award($user, 'craft', 'test:rating-rollback', $operation, [0.5], 'Откат');
+        });
+        throw new RuntimeException('History failure must reject the operation.');
+    } catch (\yii\db\Exception $expected) {}
+    economyCheck((new Query())->from('persone')->where(['user_id' => $user])->one($db) === $after
+        && !(new Query())->from('world_rating_award')->where(['source_key' => 'test:rating-rollback'])->exists($db)
+        && (new Query())->from('world_rating_progress')->where(['user_id' => $user])->orderBy('action')->all($db) === $progress, 'history failure rolls back rating, counters and receipt');
 } finally { $tx->rollBack(); }
 $tx = $db->beginTransaction();
 try {

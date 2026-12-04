@@ -80,18 +80,6 @@ $config = [
     ],
 ];
 
-if (getenv('MYSQL_DB_HOST') && getenv('MYSQL_DB_NAME')) {
-    $config['components']['db'] = [
-        'class' => 'yii\db\Connection',
-        'dsn' => 'mysql:host=' . getenv('MYSQL_DB_HOST') . ';dbname=' . getenv('MYSQL_DB_NAME'),
-        'username' => getenv('MYSQL_DB_USER'),
-        'password' => getenv('MYSQL_DB_PASSWORD'),
-        'charset' => 'utf8mb4',
-        'attributes' => [\PDO::MYSQL_ATTR_INIT_COMMAND => 'SET NAMES utf8mb4'],
-        'enableSchemaCache' => false,
-    ];
-}
-
 foreach (glob(__DIR__ . '/components/*.php') as $file) {
     $componentName = str_replace('.php', '', basename($file));
     $config['components'][$componentName] = require $file;

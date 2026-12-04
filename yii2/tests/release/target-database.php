@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/fixtures/database.php';
 // Dedicated ephemeral CI databases only. Never loads application .env or live DB config.
 defined('YII_ENABLE_ERROR_HANDLER') || define('YII_ENABLE_ERROR_HANDLER', false);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -15,7 +16,7 @@ use common\modules\games\models\GameFiveHod;
 use common\modules\games\service\FiveService;
 
 $dsn = getenv('ABL_TEST_DSN');
-if (!is_string($dsn) || !preg_match('/^(mysql|pgsql):host=127\.0\.0\.1;port=(3306|5432);dbname=ablakin_ci$/D', $dsn)) {
+if ($dsn !== FIXTURE_POSTGRES) {
     throw new RuntimeException('Requires the dedicated loopback ablakin_ci database.');
 }
 $app = new \yii\console\Application([

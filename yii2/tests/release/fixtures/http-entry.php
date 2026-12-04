@@ -1,7 +1,7 @@
 <?php
 // Router for the local PHP CLI server launched by deploy/tests/api-http.py.
 $fixture = getenv('ABLAKIN_HTTP_FIXTURE');
-if (PHP_SAPI !== 'cli-server' || !$fixture || !is_file($fixture . '/fixture.sqlite')) {
+if (PHP_SAPI !== 'cli-server' || !$fixture || !is_file($fixture . '/http-fixture')) {
     http_response_code(404);
     return;
 }

@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/fixtures/database.php';
 // Isolated auth lifecycle tests. No application .env or production database is loaded.
 defined('YII_ENABLE_ERROR_HANDLER') || define('YII_ENABLE_ERROR_HANDLER', false);
 defined('YII_ENV') || define('YII_ENV', 'test');
@@ -25,10 +26,6 @@ function tgReject(callable $call, int $status, string $name): void {
     throw new RuntimeException('Expected rejection: ' . $name);
 }
 
-$dsn = getenv('TELEGRAM_TEST_DSN') ?: 'sqlite::memory:';
-if (!in_array($dsn, ['sqlite::memory:', 'mysql:host=127.0.0.1;port=33316;dbname=ablakin_telegram_ci'], true)) {
-    throw new RuntimeException('Only the isolated Telegram test database is allowed.');
-}
 $app = new \yii\web\Application([
     'id' => 'telegram-auth-test', 'basePath' => dirname(__DIR__, 2),
     'runtimePath' => sys_get_temp_dir() . '/ablakin-telegram-' . getmypid(),
@@ -38,7 +35,7 @@ $app = new \yii\web\Application([
         'modelMap' => ['User' => User::class], 'enableConfirmation' => false, 'enableGeneratingPassword' => false,
         'mailer' => ['class' => \api\components\SilentMailer::class]]],
     'components' => [
-        'db' => ['class' => \yii\db\Connection::class, 'dsn' => $dsn, 'username' => 'root', 'password' => getenv('TELEGRAM_TEST_PASSWORD') ?: 'telegram-fixture-only', 'charset' => 'utf8mb4'],
+        'db' => fixtureDatabase(),
         'request' => ['cookieValidationKey' => 'fixture', 'scriptFile' => __FILE__, 'scriptUrl' => '/index.php', 'hostInfo' => 'https://test.invalid'],
         'user' => ['identityClass' => User::class, 'enableSession' => false, 'enableAutoLogin' => false],
         'response' => ['format' => \yii\web\Response::FORMAT_JSON],
@@ -91,27 +88,18 @@ try {
     tgCheck((new \yii\web\Request($requestConfig))->isSecureConnection, 'direct TLS remains supported');
 } finally { $_SERVER = $originalServer; }
 
-$db->createCommand()->createTable('user', ['id' => $db->driverName === 'mysql' ? 'int unsigned NOT NULL AUTO_INCREMENT PRIMARY KEY' : 'pk', 'username' => 'varchar(255) UNIQUE',
-    'email' => $db->driverName === 'mysql' ? 'varchar(255) NOT NULL UNIQUE' : 'varchar(255) UNIQUE',
+$db->createCommand()->createTable('user', ['id' => 'pk', 'username' => 'varchar(255) UNIQUE',
+    'email' => 'varchar(255) NOT NULL UNIQUE',
     'password_hash' => 'varchar(255)', 'auth_key' => 'varchar(255)', 'registration_ip' => 'varchar(255)',
-    'created_at' => 'int', 'updated_at' => 'int', 'last_login_at' => 'int', 'latest_activity' => 'datetime',
+    'created_at' => 'int', 'updated_at' => 'int', 'last_login_at' => 'int', 'latest_activity' => 'timestamp',
     'confirmed_at' => 'int', 'blocked_at' => 'int'])->execute();
 $db->createCommand()->createTable('profile', ['user_id' => 'integer PRIMARY KEY', 'gravatar_email' => 'varchar(255)'])->execute();
 $db->createCommand()->createTable('persone', ['id' => 'pk', 'user_id' => 'integer UNIQUE', 'bonus_count' => 'integer DEFAULT 0',
     'refovod' => 'integer DEFAULT 0', 'rating' => 'decimal DEFAULT 0', 'balance' => 'decimal DEFAULT 0', 'credit' => 'decimal DEFAULT 0'])->execute();
-if ($db->driverName === 'mysql') {
-    // The original installer could commit this signed table, then fail at the legacy unsigned FK.
-    $db->createCommand()->createTable('auth_identity', ['id' => 'pk', 'provider' => 'varchar(20) NOT NULL',
-        'subject' => 'varchar(32) NOT NULL', 'user_id' => 'int NULL', 'username' => 'varchar(64)', 'created_at' => 'int NOT NULL'])->execute();
-}
 $installer = new \console\controllers\TelegramAuthController('telegram-install-test', $app);
 putenv('TELEGRAM_AUTH_INSTALL=confirmed-test-checkout');
 try { tgCheck($installer->actionInstall() === 0, 'deployment installs Telegram into a legacy database'); }
 finally { putenv('TELEGRAM_AUTH_INSTALL'); }
-if ($db->driverName === 'mysql') {
-    tgCheck($db->schema->getTableSchema('auth_identity', true)->columns['user_id']->unsigned, 'partial migration resumes with the legacy unsigned user id');
-    tgCheck(count($db->schema->getTableForeignKeys('auth_identity', true)) === 1, 'legacy owner foreign key is installed');
-}
 $migration = new \m261104_120000_telegram_auth(['db' => $db]);
 $migration->up(); $migration->up();
 $unlinkMigration = new \m261106_140000_telegram_unlink(['db' => $db]);
@@ -269,7 +257,7 @@ $app->request->setBodyParams(['password' => $password]);
 tgCheck($app->runAction('telegram-auth/unlink')['telegram'] === null, 'disabled provider still allows unlink');
 $_SERVER['REQUEST_METHOD'] = 'GET';
 tgCheck($app->runAction('telegram-auth/identity')['telegram'] === null, 'disabled provider still exposes current binding');
-if ($db->driverName === 'mysql') {
+if ($db->driverName === 'pgsql') {
     $raceId = (int)$first['user']->id;
     $db->createCommand()->update('user', ['password_hash' => \dektrium\user\helpers\Password::hash($password)], ['id' => $raceId])->execute();
     $raceLogin = $start(false); $approve($raceLogin);

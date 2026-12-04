@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/fixtures/database.php';
 // Included by the isolated routing suite; no live database or network.
 $batch = $db->beginTransaction();
 try {
@@ -37,7 +38,7 @@ try {
     routeCheck(abs((float)$db->createCommand('SELECT rating FROM persone WHERE user_id=2')->queryScalar() - ($senderRating + $reward)) < .000001,
         'eligible transfer uses the updated sender rating');
     $creditBefore = $db->createCommand('SELECT credit FROM persone WHERE user_id=1')->queryScalar();
-    $db->pdo->exec("CREATE TRIGGER reject_rating BEFORE INSERT ON history_rating BEGIN SELECT RAISE(ABORT, 'fixture'); END");
+    fixtureTrigger($db, 'reject_rating', 'INSERT', 'history_rating', 'fixture');
     try {
         dispatch('PUT', 'v1/transfer/9903', true, [], ['password' => 'rating-test']);
         throw new RuntimeException('Rating history failure must abort transfer.');
@@ -45,9 +46,9 @@ try {
         routeCheck((int)$db->createCommand('SELECT user_buyer FROM credit_transfer WHERE id=9903')->queryScalar() === 0
             && $db->createCommand('SELECT credit FROM persone WHERE user_id=1')->queryScalar() === $creditBefore, 'rating failure rolls back transfer and credits');
     }
-    $db->pdo->exec('DROP TRIGGER reject_rating');
+    dropFixtureTrigger($db, 'reject_rating', 'history_rating');
 
-    $db->createCommand('CREATE TABLE IF NOT EXISTS game_five_hod (id INTEGER PRIMARY KEY, game_five_id INTEGER)')->execute();
+    $db->createCommand('CREATE TABLE IF NOT EXISTS game_five_hod (id ' . $db->getQueryBuilder()->getColumnType('pk') . ', game_five_id INTEGER)')->execute();
     foreach (['orel', 'saper', 'duel', 'five'] as $kind) {
         $table = 'game_' . $kind;
         $currency = $kind === 'saper' ? 'balance' : 'credit';
@@ -75,7 +76,7 @@ try {
             && (int)$db->createCommand('SELECT COUNT(*) FROM history_balance')->queryScalar() === 3, $kind . ' repeat bulk is a no-op and preserves started/foreign games');
         if ($kind === 'five') routeCheck((int)$db->createCommand('SELECT COUNT(*) FROM game_five_hod')->queryScalar() === 2, 'five cancellation removes only corresponding rounds');
         $db->createCommand()->insert($table, array_merge(['id' => 10, 'user_id' => 1, 'user_gamer' => 0, 'kon' => 10], $kind === 'five' ? ['status' => 'free'] : []))->execute();
-        $db->pdo->exec("CREATE TRIGGER reject_refund BEFORE INSERT ON history_balance BEGIN SELECT RAISE(ABORT, 'fixture'); END");
+        fixtureTrigger($db, 'reject_refund', 'INSERT', 'history_balance', 'fixture');
         try {
             dispatch('DELETE', 'v1/' . $kind . '/remove', true);
             throw new RuntimeException('Refund history failure must abort cancellation.');
@@ -83,6 +84,6 @@ try {
             routeCheck((int)$db->createCommand('SELECT COUNT(*) FROM ' . $table . ' WHERE id=10')->queryScalar() === 1
                 && (float)$db->createCommand('SELECT ' . $currency . ' FROM persone WHERE user_id=1')->queryScalar() === 109.0, $kind . ' failed refund restores game and balance');
         }
-        $db->pdo->exec('DROP TRIGGER reject_refund');
+        dropFixtureTrigger($db, 'reject_refund', 'history_balance');
     }
 } finally { $batch->rollBack(); }

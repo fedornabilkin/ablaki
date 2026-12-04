@@ -1,9 +1,10 @@
 <?php
+require_once __DIR__ . '/fixtures/database.php';
 define('YII_ENABLE_ERROR_HANDLER',false);
 require dirname(__DIR__,2).'/vendor/autoload.php';
 require dirname(__DIR__,2).'/vendor/yiisoft/yii2/Yii.php';
 Yii::setAlias('@common',dirname(__DIR__,2).'/common');
-$app=new \yii\console\Application(['id'=>'cleanup-tests','basePath'=>dirname(__DIR__,2),'components'=>['db'=>['class'=>\yii\db\Connection::class,'dsn'=>'sqlite::memory:']]]);
+$app=new \yii\console\Application(['id'=>'cleanup-tests','basePath'=>dirname(__DIR__,2),'components'=>['db'=>fixtureDatabase()]]);
 $db=$app->db;
 foreach([
     'user'=>['id'=>'pk','created_at'=>'integer','last_login_at'=>'integer','confirmed_at'=>'integer','latest_activity'=>'datetime','blocked_at'=>'integer'],

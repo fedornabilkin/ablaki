@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/fixtures/database.php';
 // Isolated SQLite or allowlisted CI databases only; never loads application configuration.
 define('YII_ENABLE_ERROR_HANDLER', false);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -26,13 +27,12 @@ class ActivityTestController extends \yii\rest\Controller {
     public function actionPrivate() { return ['private' => true]; }
 }
 $dsn = getenv('ABL_TEST_DSN');
-if ($dsn && !preg_match('/^(mysql|pgsql):host=127\.0\.0\.1;port=(3306|5432);dbname=ablakin_ci$/D', $dsn)) throw new RuntimeException('Dedicated CI DB required.');
 $app = new \yii\web\Application([
     'id' => 'activity-tests', 'basePath' => dirname(__DIR__, 2),
     'bootstrap' => [\common\services\user\ActivityBootstrap::class],
     'controllerMap' => ['activity-test' => ActivityTestController::class],
     'components' => [
-        'db' => ['class' => \yii\db\Connection::class, 'dsn' => $dsn ?: 'sqlite::memory:', 'username' => $dsn ? 'ablakin_ci' : null, 'password' => $dsn ? 'ci-only-password' : null, 'tablePrefix' => 'activity71_', 'charset' => 'utf8'],
+        'db' => fixtureDatabase() + ['tablePrefix' => 'activity71_'],
         'request' => ['cookieValidationKey' => 'local-test', 'scriptFile' => __FILE__, 'scriptUrl' => '/index.php', 'hostInfo' => 'http://test.invalid'],
         'user' => ['identityClass' => ActivityIdentity::class, 'enableSession' => false],
     ],
@@ -87,12 +87,10 @@ $history = (new Query())->from('{{%history_rating}}')->where(['user_id' => 3])->
 checkActivity($history['type'] === 'inactivity' && abs($history['rating_up'] + .2) < .00001 && strpos($history['comment'], '10%') !== false && strpos($history['comment'], rowActivity(3)['latest_activity']) !== false, 'history contains actual deduction, final rating and reason');
 checkActivity((float)(new Query())->from('{{%persone}}')->sum('credit') === 500.0 && rowActivity(1)['auth_key'] === 'unchanged-key' && rowActivity(1)['password_hash'] === 'unchanged-hash' && rowActivity(1)['salt'] === 'abc', 'credit and authentication data are unchanged');
 // A journal failure must roll back both the rating and the next-pass timestamp.
-if (!$dsn) {
-    $db->pdo->exec("CREATE TRIGGER activity_fail BEFORE INSERT ON activity71_history_rating WHEN NEW.user_id = 6 BEGIN SELECT RAISE(ABORT, 'journal failure'); END");
-    try { $service->apply(6, $now); throw new RuntimeException('Expected journal failure'); } catch (\yii\db\Exception $expected) {}
-    checkActivity(ratingActivity(6) === 100.0 && rowActivity(6)['inactive_rating_at'] === null, 'failed audit insertion rolls back the entire pass');
-    $db->pdo->exec('DROP TRIGGER activity_fail');
-}
+fixtureTrigger($db, 'activity_fail', 'INSERT', 'activity71_history_rating', 'journal failure', 'NEW.user_id = 6');
+try { $service->apply(6, $now); throw new RuntimeException('Expected journal failure'); } catch (\yii\db\Exception $expected) {}
+checkActivity(ratingActivity(6) === 100.0 && rowActivity(6)['inactive_rating_at'] === null, 'failed audit insertion rolls back the entire pass');
+dropFixtureTrigger($db, 'activity_fail', 'activity71_history_rating');
 // Full application event + public route: authentication is not required for the page.
 $db->createCommand()->update('{{%user}}', ['latest_activity' => UserActivity::date($now - 200 * $day)], ['id' => 1])->execute();
 $app->request->headers->set('Authorization', 'Bearer activity-token');
