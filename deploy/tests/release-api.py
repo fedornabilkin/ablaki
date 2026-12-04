@@ -153,4 +153,8 @@ if __name__ == '__main__':
             sys.exit('--database requires the dedicated loopback ablakin_ci database')
         environment['ABLAKIN_HTTP_TEST_DSN'] = dsn
     result = unittest.main(verbosity=2, exit=False).result
+    if os.environ.get('GITHUB_ACTIONS') == 'true':
+        for case, detail in result.errors + result.failures:
+            message = detail.strip().replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+            print(f'::error title={case.id()}::{message}')
     sys.exit(0 if result.wasSuccessful() and not result.skipped else 1)
