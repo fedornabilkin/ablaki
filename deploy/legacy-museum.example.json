@@ -1,0 +1,17 @@
+{
+  "docroot": "/var/www/ablaki.ru",
+  "origins": ["https://ablaki.ru"],
+  "fingerprints": ["index.php"],
+  "database": "REPLACE_SCHEMA",
+  "legacy_user": "REPLACE_LEGACY_USER",
+  "new_site_user": "REPLACE_NEW_USER",
+  "admin_cnf": "/root/.config/ablaki-museum/admin.cnf",
+  "legacy_cnf": "/root/.config/ablaki-museum/legacy.cnf",
+  "public_tables": ["REPLACE_PUBLIC_TABLE"],
+  "public_pages": {"/": "REPLACE_PUBLIC_TEXT"},
+  "public_numbered_paths": [],
+  "public_asset_dirs": [],
+  "cron_users": [],
+  "cron_jobs": [],
+  "periodic_jobs": []
+}
