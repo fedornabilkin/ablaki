@@ -2,7 +2,7 @@
 # Shared CI entry points; every database suite uses only its allowlisted fixture.
 set -Eeuo pipefail
 cd "$(dirname "$0")/../yii2"
-case "${1:?Choose unit, api, isolated, database or mariadb}" in
+case "${1:?Choose unit, api, release-api, isolated, database or mariadb}" in
   unit)
     python3 ../deploy/unit-tests.py
     ;;
@@ -13,10 +13,15 @@ case "${1:?Choose unit, api, isolated, database or mariadb}" in
       php "tests/release/$suite.php"
     done
     ;;
+  release-api)
+    shift
+    python3 -B ../deploy/tests/release-api.py "$@"
+    ;;
   isolated)
     if [[ "${CORE_CHECKED:-false}" != true ]]; then
       python3 ../deploy/unit-tests.py
       python3 ../deploy/tests/api-http.py
+      python3 -B ../deploy/tests/release-api.py
     fi
     unset ABL_TEST_DSN
     suites=(frontend-lists game-overview five-game forum-gift forum-install topic68-economy worker-barrier-test world-economy-gameplay user-activity user-cleanup world-domain-regression world-development-route world-rating world-telegram-reward world-npc-funding world-unified-budget)
@@ -41,6 +46,7 @@ case "${1:?Choose unit, api, isolated, database or mariadb}" in
     php tests/release/reset-ci-database.php
     php tests/release/world-bot-automation.php
     php tests/release/user-activity.php
+    python3 -B ../deploy/tests/release-api.py --database
     ;;
   *) exit 2 ;;
 esac
