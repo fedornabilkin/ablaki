@@ -49,13 +49,16 @@ def classify(paths, known=True, force=False):
     for path in paths:
         if path.startswith(('docs/', 'agreements/')) or path in ('AGENTS.md', 'README.md', '.gitignore'):
             continue
-        if path == 'Insomnia.json':
-            continue  # Validated in the plan job, independently of PHP and Docker.
+        if path in ('Insomnia.json', 'deploy/promote-release.py', 'deploy/tests/promote-release.py',
+                    'deploy/release-timing.py', 'deploy/tests/release-timing.py'):
+            continue  # Operator tools and the API collection are checked in the plan job.
         plan['checks'] = True
         if path.startswith('yii2/tests/'):
             plan['database'] = plan['portable'] = True
             continue
         plan['publish'] = True
+        if path == 'yii2/api/components/ListSerializer.php':
+            continue  # The minimum job dispatches real legacy and paginated API requests.
         if path.startswith('docker/nginx/'):
             plan['runtime'] = True  # Includes real CORS/preflight probes.
             continue
