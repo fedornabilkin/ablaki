@@ -45,6 +45,9 @@ class ReleasePlanTests(unittest.TestCase):
                 self.assertTrue(all(plan.classify([path], force=True).values()))
 
     def test_ci_tools_select_the_suites_they_run(self):
+        for path in ('.github/workflows/database-inventory.yml', 'deploy/postgresql/inventory.py'):
+            self.assertEqual({key for key, enabled in plan.classify([path]).items() if enabled}, {'checks'})
+            self.assertTrue(plan.classify([path, 'deploy/postgresql/cutover.sh'])['publish'])
         for path in ('deploy/release-plan.py', 'deploy/tests/release-plan.py'):
             self.assertFalse(any(plan.classify([path]).values()))
             for other in ('yii2/composer.lock', 'docker/php/entrypoint.sh', 'yii2/common/models/Account.php'):
