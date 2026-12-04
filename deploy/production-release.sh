@@ -65,7 +65,7 @@ while IFS= read -r path; do
     yii2/console/world-migrations/*) world_update=true; runtime=true ;;
     yii2/common/modules/world/data/economy/closed-test-v1.json) world_update=true; publish_profile=1; runtime=true ;;
     deploy/php-runtime-upgrade.sh) runtime=true ;;
-    ''|docs/*|agreements/*|AGENTS.md|README.md|.gitignore|.github/*|deploy/*|yii2/tests/*) ;;
+    ''|docs/*|agreements/*|AGENTS.md|README.md|Insomnia.json|.gitignore|.github/*|deploy/*|yii2/tests/*) ;;
     docker/nginx/*) proxy=true ;;
     *) runtime=true ;;
   esac
