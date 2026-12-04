@@ -100,7 +100,7 @@ try {
     $point = $half['current']['position'];
     economyCheck($point['x_mm'] === 20000000 && $point['y_mm'] === 15000000 && $half['current']['node_id'] === null
         && $half['destination']['speed_mm_s'] === 1500 && $half['destination']['duration_seconds'] === 16667, 'reload uses the accepted speed and the interpolated position halfway between two cities');
-    economyReject(static fn() => $presence->requireAt(9001,$south), 'TRAVEL_REQUIRED');
+    economyReject(static fn() => $presence->requireAt(9001,$south), 'TRAVEL_REQUIRED', ['node_id' => $south]);
     economyCheck($visit(9001,$south,3,false,$key) === $receipt && $visit(9001,$south,4,true)['current']['journey']['arrives_at'] === $end
         && $visit(9001,$south,4)['current']['revision'] === 4, 'replaying departure or renewing an active route never restarts it');
     economyReject(static fn() => $visit(9001,$north,3), 'PRESENCE_CHANGED');

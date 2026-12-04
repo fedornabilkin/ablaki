@@ -29,9 +29,13 @@ function economyCheck(bool $ok, string $message): void
     if (!$ok) throw new RuntimeException($message);
     echo 'PASS ' . $message . PHP_EOL;
 }
-function economyReject(callable $action, string $code): void
+function economyReject(callable $action, string $code, array $details = []): void
 {
-    try { $action(); } catch (GameError $error) { economyCheck($error->reason === $code, $code); return; }
+    try { $action(); } catch (GameError $error) {
+        economyCheck($error->reason === $code, $code);
+        foreach ($details as $key => $value) economyCheck(($error->details[$key] ?? null) === $value, "$code includes $key");
+        return;
+    }
     throw new RuntimeException('Expected ' . $code);
 }
 

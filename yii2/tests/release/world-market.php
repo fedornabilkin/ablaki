@@ -162,7 +162,7 @@ $input = ['city_id' => $city, 'direction' => 'buy', 'quantity' => 1, 'inventory_
 $trade = static function (int $user, array $input, ?string $key = null) use ($service): array { return Command::run($user, $key ?? bin2hex(random_bytes(16)), 'world.market.trade', $input, static fn($op) => $service->trade($user, $input, $op)); };
 $presence = new WorldPresence($db);
 $nodeInput = array_replace($input, ['city_id' => $building]);
-economyReject(static fn() => $trade(35001, $input), 'MARKET_VISIT_REQUIRED');
+economyReject(static fn() => $trade(35001, $input), 'MARKET_VISIT_REQUIRED', ['node_id' => $building]);
 foreach ([35001, 35002] as $buyer) {
     Command::run($buyer, bin2hex(random_bytes(16)), 'world.presence.visit', ['node_id' => $building],
         static fn($op) => $presence->visit($buyer, $building, 0, false, operation: $op));

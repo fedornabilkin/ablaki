@@ -99,7 +99,7 @@ final class NpcMarket
         [$market, $revision, $policy] = $this->context($input['city_id'], $user);
         $node = (int)$market['node_id'];
         if ((new WorldPresence($this->db))->current($user)['node_id'] !== $node) {
-            throw new GameError('MARKET_VISIT_REQUIRED', 'Для сделки дойдите до городского рынка.', 409);
+            throw new GameError('MARKET_VISIT_REQUIRED', 'Для сделки дойдите до городского рынка.', 409, ['node_id' => $node]);
         }
         $direction = $input['direction']; $quantity = $input['quantity'];
         if (!in_array($direction, ['buy', 'sell'], true) || !is_int($quantity) || $quantity < 1 || $quantity > $policy['max_quantity'] || $user === (int)$market['bot_user_id']) throw new GameError('INVALID_TRADE', 'Проверьте направление и количество сделки.', 422);
