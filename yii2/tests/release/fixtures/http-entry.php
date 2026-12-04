@@ -13,7 +13,7 @@ require $root . '/common/config/bootstrap.php';
 $config = require $root . '/api/config/main.php';
 $config['runtimePath'] = $fixture;
 $config['extensions'] = [];
-$config['components']['db'] = ['class' => yii\db\Connection::class, 'dsn' => 'sqlite:' . $fixture . '/fixture.sqlite'];
+$config['components']['db'] = require __DIR__ . '/http-fixture-db.php';
 $config['components']['cache'] = ['class' => yii\caching\ArrayCache::class];
 $config['components']['request']['scriptUrl'] = '/index.php';
 $config['modules']['user']['class'] = dektrium\user\Module::class;

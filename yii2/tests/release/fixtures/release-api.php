@@ -1,0 +1,71 @@
+<?php
+/** CLI setup for the database shared with the loopback HTTP fixture. */
+$fixture = getenv('ABLAKIN_HTTP_FIXTURE');
+if (PHP_SAPI !== 'cli' || !$fixture || !is_file($fixture . '/fixture.sqlite')) {
+    throw new RuntimeException('An isolated API fixture is required.');
+}
+$root = dirname(__DIR__, 3);
+require $root . '/vendor/autoload.php';
+require $root . '/vendor/yiisoft/yii2/Yii.php';
+require $root . '/common/config/bootstrap.php';
+$app = new yii\console\Application([
+    'id' => 'release-api-test', 'basePath' => $root, 'runtimePath' => $fixture,
+    'controllerNamespace' => 'console\controllers',
+    'components' => ['db' => require __DIR__ . '/http-fixture-db.php'],
+    'modules' => ['world' => ['class' => common\modules\world\Module::class]],
+]);
+$db = $app->db;
+switch ($argv[1] ?? '') {
+    case 'prepare':
+        if (!$db->getTableSchema('user')) {
+            $db->createCommand()->createTable('user', ['id' => 'integer NOT NULL PRIMARY KEY'])->execute();
+        }
+        break;
+    case 'register-bot':
+        (new common\services\auth\TelegramSettings($db))->registerBot('1234', 'release_test_bot');
+        break;
+    case 'history':
+        // Creation must succeed: a status probe must not create migration history.
+        $db->createCommand()->createTable('migration', ['version' => 'varchar(180) PRIMARY KEY', 'apply_time' => 'integer'])->execute();
+        foreach (array_slice($argv, 2) as $version) {
+            $db->createCommand()->insert('migration', ['version' => $version, 'apply_time' => 1])->execute();
+        }
+        break;
+    case 'mark-applied':
+        $db->createCommand()->insert('migration', ['version' => $argv[2], 'apply_time' => 1])->execute();
+        break;
+    case 'migrate':
+        foreach (array_slice($argv, 2) as $name) {
+            if (!preg_match('/^m\d{6}_\d{6}_\w+$/D', $name)) throw new InvalidArgumentException('Invalid migration name.');
+            $path = $root . '/console/migrations/' . $name . '.php';
+            if (!is_file($path)) $path = $root . '/console/world-migrations/' . $name . '.php';
+            require_once $path;
+            if ((new $name(['db' => $db]))->up() === false) throw new RuntimeException("Migration $name failed.");
+        }
+        break;
+    case 'world':
+        // Minimal pre-upgrade world with a public node at hierarchy level one.
+        $db->createCommand('CREATE TABLE craft_meta (id INTEGER PRIMARY KEY)')->execute();
+        $db->createCommand()->insert('craft_meta', ['id' => 1])->execute();
+        $db->createCommand('ALTER TABLE world_node ADD COLUMN hierarchy_level INTEGER')->execute();
+        $db->createCommand()->insert('world_node', ['id' => 1, 'root_id' => 1, 'code' => 'world-test',
+            'slug' => 'world', 'node_type' => 'WORLD', 'name' => 'Тестовый мир', 'hierarchy_level' => 1,
+            'created_at' => 1, 'updated_at' => 1])->execute();
+        $db->createCommand()->insert('world_node_closure', ['ancestor_id' => 1, 'descendant_id' => 1, 'distance' => 0])->execute();
+        $db->createCommand()->update('world_registry', ['active_world_id' => 1, 'world_read' => 1,
+            'schema_version' => common\modules\world\models\domain\WorldFlags::SCHEMA_VERSION], ['id' => 1])->execute();
+        break;
+    case 'event':
+        $db->transaction(static function () use ($db, $argv) {
+            $op = bin2hex(random_bytes(16));
+            $db->createCommand()->insert('game_operation', ['id' => $op, 'type' => 'release.fixture', 'created_at' => time()])->execute();
+            common\modules\world\models\domain\WorldActivity::record($db, $op, null, 1, 'world.mining.completed', [], null, $argv[2]);
+        });
+        break;
+    case 'worker':
+        exit($app->runAction('world-worker/run', [10, 0]));
+    case 'status':
+        exit($app->runAction('release/migration-status', array_slice($argv, 2)));
+    default:
+        throw new InvalidArgumentException('Unknown release fixture command.');
+}
