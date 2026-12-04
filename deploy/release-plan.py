@@ -45,6 +45,8 @@ def classify(paths, known=True, force=False):
     for path in paths:
         if path.startswith(('docs/', 'agreements/')) or path in ('AGENTS.md', 'README.md', '.gitignore'):
             continue
+        if path == 'Insomnia.json':
+            continue  # Validated in the plan job, independently of PHP and Docker.
         plan['checks'] = True
         if path.startswith('yii2/tests/'):
             plan['database'] = plan['portable'] = True
@@ -64,6 +66,14 @@ def classify(paths, known=True, force=False):
         # the full matrix. New categories cannot silently bypass release checks.
         plan.update(checks=True, runtime=True, database=True, portable=True)
     return plan
+
+
+def validate_api_collection(path):
+    collection = json.loads(path.read_text(encoding='utf-8'))
+    if collection.get('_type') != 'export' or not isinstance(collection.get('resources'), list):
+        raise ValueError('Insomnia.json must contain an exported resource collection')
+    if not any(resource.get('_type') == 'request' for resource in collection['resources']):
+        raise ValueError('Insomnia.json contains no requests')
 
 
 def changed_files(base, head):
@@ -92,6 +102,8 @@ def main():
         except (OSError, ValueError, KeyError):
             print('Published base unavailable; all checks are required.')
     paths = changed_files(base, head)
+    if forced or paths is None or 'Insomnia.json' in paths:
+        validate_api_collection(Path('Insomnia.json'))
     plan = classify(paths or [], paths is not None, forced)
     # Explicit activation/test preparation is never reduced to a documentation run.
     if os.environ.get('MAINTENANCE') == 'true':

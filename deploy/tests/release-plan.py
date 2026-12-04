@@ -14,6 +14,19 @@ spec.loader.exec_module(plan)
 
 
 class ReleasePlanTests(unittest.TestCase):
+    def test_api_collection_only_adds_collection_validation(self):
+        self.assertFalse(any(plan.classify(['Insomnia.json']).values()))
+        php = 'yii2/common/services/user/Wallet.php'
+        self.assertEqual(plan.classify(['Insomnia.json', php]), plan.classify([php]))
+        self.assertTrue(plan.classify(['Insomnia.json', 'docker/php/Dockerfile'])['runtime'])
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'Insomnia.json'
+            for content in ['{', '{}', '{"_type":"export","resources":[]}']:
+                path.write_text(content)
+                with self.assertRaises(ValueError):
+                    plan.validate_api_collection(path)
+        plan.validate_api_collection(Path(__file__).resolve().parents[2] / 'Insomnia.json')
+
     def test_docs_and_tests_do_not_publish(self):
         self.assertFalse(any(plan.classify(['docs/plan/a.md', 'AGENTS.md']).values()))
         result = plan.classify(['yii2/tests/release/world-rating.php'])
