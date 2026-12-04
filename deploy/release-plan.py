@@ -53,6 +53,11 @@ def classify(paths, known=True, force=False):
                     'deploy/release-timing.py', 'deploy/tests/release-timing.py'):
             continue  # Operator tools and the API collection are checked in the plan job.
         plan['checks'] = True
+        # These tools and tests run in minimum with no external database or image.
+        if (re.fullmatch(r'yii2/tests/unit/[^/]+-test\.php', path) or path in (
+                'yii2/tests/unit/isolation.php', 'deploy/unit-tests.py', 'deploy/tests/api-http.py',
+                'yii2/tests/release/fixtures/http-entry.php')):
+            continue
         if path.startswith('yii2/tests/'):
             plan['database'] = plan['portable'] = True
             continue

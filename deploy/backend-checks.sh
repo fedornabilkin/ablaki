@@ -19,9 +19,9 @@ case "${1:?Choose unit, api, isolated, database or mariadb}" in
       python3 ../deploy/tests/api-http.py
     fi
     unset ABL_TEST_DSN
-    suites=(frontend-lists game-overview five-game forum-gift forum-install topic68-economy worker-barrier-test world-economy-gameplay user-activity user-cleanup world-domain-regression world-development-route world-rating world-telegram-reward world-npc-funding world-unified-budget)
+    suites=(frontend-lists game-overview five-game forum-gift forum-install topic68-economy worker-barrier-test world-economy-gameplay user-activity user-cleanup world-domain-regression world-rating world-telegram-reward world-npc-funding world-unified-budget)
     if [[ "${CORE_CHECKED:-false}" != true ]]; then
-      suites+=(api-route-catalog world-player-read auth-response telegram-auth daily-reward exchange-refund frontend-api-routing classic-craft-install world-economy-profile)
+      suites+=(api-route-catalog world-player-read auth-response telegram-auth daily-reward exchange-refund frontend-api-routing classic-craft-install world-economy-profile world-development-route)
     fi
     for suite in "${suites[@]}"; do php "tests/release/$suite.php"; done
     ;;
