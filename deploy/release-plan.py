@@ -49,11 +49,17 @@ def classify(paths, known=True, force=False):
     for path in paths:
         if path.startswith(('docs/', 'agreements/')) or path in ('AGENTS.md', 'README.md', '.gitignore'):
             continue
-        if path in ('Insomnia.json', 'deploy/promote-release.py', 'deploy/tests/promote-release.py',
+        if path in ('Insomnia.json', 'deploy/release-plan.py', 'deploy/tests/release-plan.py',
+                    'deploy/promote-release.py', 'deploy/tests/promote-release.py',
                     'deploy/release-timing.py', 'deploy/tests/release-timing.py'):
-            continue  # Operator tools and the API collection are checked in the plan job.
+            continue  # The plan job checks the selector, operator tools and API collection.
         plan['checks'] = True
-        if path.startswith('yii2/tests/'):
+        # These tools and tests run in minimum with no external database or image.
+        if (re.fullmatch(r'yii2/tests/unit/[^/]+-test\.php', path) or path in (
+                'yii2/tests/unit/isolation.php', 'deploy/unit-tests.py', 'deploy/tests/api-http.py',
+                'yii2/tests/release/fixtures/http-entry.php')):
+            continue
+        if path.startswith('yii2/tests/') or path == 'deploy/backend-checks.sh':
             plan['database'] = plan['portable'] = True
             continue
         plan['publish'] = True
