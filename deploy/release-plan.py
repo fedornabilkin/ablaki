@@ -6,6 +6,7 @@ import re
 import subprocess
 import time
 import urllib.request
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 
@@ -24,13 +25,16 @@ def published_base(target):
     # Environment deployment records also include read-only audits. Only a successful
     # publish job certifies a release; failed tests/checks-only jobs never advance it.
     deadline = time.monotonic() + 20
-    runs = api('actions/workflows/backend.yml/runs?per_page=50')['workflow_runs']
+    query = '&branch=master' if target == 'production' else ''
+    runs = api('actions/workflows/backend.yml/runs?per_page=50'+query)['workflow_runs']
     for run in runs:
         if time.monotonic() >= deadline:
             return ''  # A slow/unavailable API must not delay selection indefinitely.
         if str(run['id']) == os.environ.get('GITHUB_RUN_ID'):
             continue
         if target == 'production' and run.get('head_branch') != 'master':
+            continue
+        if run.get('event') == 'push' and run.get('head_branch') not in ('test', 'master'):
             continue
         jobs = api(f"actions/runs/{run['id']}/jobs?per_page=100")['jobs']
         if any(job['name'] == f'Deploy backend to {target}' and job['conclusion'] == 'success' for job in jobs):
@@ -45,11 +49,16 @@ def classify(paths, known=True, force=False):
     for path in paths:
         if path.startswith(('docs/', 'agreements/')) or path in ('AGENTS.md', 'README.md', '.gitignore'):
             continue
+        if path in ('Insomnia.json', 'deploy/promote-release.py', 'deploy/tests/promote-release.py',
+                    'deploy/release-timing.py', 'deploy/tests/release-timing.py'):
+            continue  # Operator tools and the API collection are checked in the plan job.
         plan['checks'] = True
         if path.startswith('yii2/tests/'):
             plan['database'] = plan['portable'] = True
             continue
         plan['publish'] = True
+        if path == 'yii2/api/components/ListSerializer.php':
+            continue  # The minimum job dispatches real legacy and paginated API requests.
         if path.startswith('docker/nginx/'):
             plan['runtime'] = True  # Includes real CORS/preflight probes.
             continue
@@ -66,6 +75,14 @@ def classify(paths, known=True, force=False):
     return plan
 
 
+def validate_api_collection(path):
+    collection = json.loads(path.read_text(encoding='utf-8'))
+    if collection.get('_type') != 'export' or not isinstance(collection.get('resources'), list):
+        raise ValueError('Insomnia.json must contain an exported resource collection')
+    if not any(resource.get('_type') == 'request' for resource in collection['resources']):
+        raise ValueError('Insomnia.json contains no requests')
+
+
 def changed_files(base, head):
     if not re.fullmatch('[0-9a-f]{40}', base or ''):
         return None
@@ -78,10 +95,29 @@ def changed_files(base, head):
         return None
 
 
+def candidate_run(base, head, target='production'):
+    """Only reuse checks recorded by this workflow for the exact target and delta."""
+    if target not in ('production','test') or not re.fullmatch('[a-f0-9]{40}', base) or not re.fullmatch('[a-f0-9]{40}', head):
+        return ''
+    runs = api(f'actions/workflows/backend.yml/runs?event=push&status=success&head_sha={head}&per_page=20')['workflow_runs']
+    deadline = datetime.now(timezone.utc) - timedelta(days=1)
+    for run in runs[:5]:
+        if not (run['head_sha'] == head and run['event'] == 'push' and run['conclusion'] == 'success'
+                and run['head_branch'].startswith('feature/') and run['head_repository']['full_name'] == os.environ['GITHUB_REPOSITORY']
+                and datetime.fromisoformat(run['created_at'].replace('Z', '+00:00')) >= deadline):
+            continue
+        jobs = api(f"actions/runs/{int(run['id'])}/attempts/{int(run['run_attempt'])}/jobs?per_page=100")['jobs']
+        if any(job['name'] == f'Checked {target} candidate {base}' and job['conclusion'] == 'success' for job in jobs):
+            return str(run['id'])
+    return ''
+
+
 def main():
     event = os.environ.get('GITHUB_EVENT_NAME')
     forced = os.environ.get('FORCE_FULL') == 'true' or event in ('schedule', 'pull_request')
     target = os.environ.get('TARGET', 'production')
+    if event == 'push' and os.environ.get('GITHUB_REF_NAME', '').startswith('feature/test-candidate/'):
+        target = 'test'
     if target not in ('production', 'test'):
         raise ValueError('Invalid target')
     head = git('rev-parse', 'HEAD')
@@ -92,14 +128,28 @@ def main():
         except (OSError, ValueError, KeyError):
             print('Published base unavailable; all checks are required.')
     paths = changed_files(base, head)
+    if forced or paths is None or 'Insomnia.json' in paths:
+        validate_api_collection(Path('Insomnia.json'))
     plan = classify(paths or [], paths is not None, forced)
     # Explicit activation/test preparation is never reduced to a documentation run.
     if os.environ.get('MAINTENANCE') == 'true':
         plan = classify([], force=True)
     if event in ('schedule', 'pull_request') or os.environ.get('CHECKS_ONLY') == 'true':
         plan['publish'] = False
+    preparing = event == 'push' and os.environ.get('GITHUB_REF_NAME', '').startswith('feature/')
+    if preparing:
+        plan['publish'] = False
     values = {key: str(value).lower() for key, value in plan.items()}
     values['base'] = base if paths is not None else ''
+    values['target'] = target
+    values['candidate_run'] = ''
+    branch = 'master' if target == 'production' else 'test'
+    if (not preparing and not forced and plan['publish'] and os.environ.get('MAINTENANCE') != 'true'
+            and os.environ.get('GITHUB_REF_NAME') == branch):
+        try:
+            values['candidate_run'] = candidate_run(values['base'], head, target)
+        except (ValueError, KeyError, TypeError, OSError):
+            print('Candidate evidence unavailable; running release checks.')
     with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
         output.write(''.join(f'{key}={value}\n' for key, value in values.items()))
     print(json.dumps({'head': head, 'base': values['base'] or 'unknown', 'changed_files': len(paths) if paths is not None else None, **plan}))

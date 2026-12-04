@@ -4,6 +4,7 @@ name: Backend CI and deployment
     branches:
       - master
       - test
+      - 'feature/**'
   pull_request:
     branches:
       - master
@@ -74,12 +75,17 @@ jobs:
       portable: ${{ steps.plan.outputs.portable }}
       additive: ${{ steps.plan.outputs.additive }}
       base: ${{ steps.plan.outputs.base }}
+      candidate_run: ${{ steps.plan.outputs.candidate_run }}
+      target: ${{ steps.plan.outputs.target }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Check release selection
-        run: python3 deploy/tests/release-plan.py
+        run: |
+          python3 deploy/tests/release-plan.py
+          python3 deploy/tests/release-timing.py
+          python3 deploy/tests/promote-release.py
       - name: Select changed areas
         id: plan
         env:
@@ -89,10 +95,16 @@ jobs:
           CHECKS_ONLY: ${{ inputs.checks_only }}
           MAINTENANCE: ${{ inputs.legacy_maintenance || inputs.activate_world || (inputs.economy_test && inputs.economy_test != 'skip') }}
         run: python3 deploy/release-plan.py
+      - name: Check public world socket before release checks
+        if: steps.plan.outputs.publish == 'true'
+        env:
+          TARGET: ${{ (github.ref == 'refs/heads/test' && 'test') || inputs.target || 'production' }}
+        run: |
+          python3 deploy/socket-preflight.py "$TARGET"
   minimum:
     name: Minimum release checks
     needs: plan
-    if: needs.plan.outputs.checks == 'true'
+    if: needs.plan.outputs.checks == 'true' && !needs.plan.outputs.candidate_run
     runs-on: ubuntu-22.04
     timeout-minutes: 6
     steps:
@@ -154,16 +166,16 @@ jobs:
   full_before:
     name: Required application checks before production
     needs: plan
-    if: ${{ needs.plan.outputs.database == 'true' && (inputs.checks_only || !(github.ref == 'refs/heads/test' || inputs.target == 'test')) }}
+    if: ${{ !needs.plan.outputs.candidate_run && needs.plan.outputs.database == 'true' && (inputs.checks_only || !(github.ref == 'refs/heads/test' || inputs.target == 'test')) }}
     uses: ./.github/workflows/backend-full.yml
     with:
-      target: ${{ inputs.checks_only && 'test' || 'production' }}
+      target: ${{ inputs.checks_only && 'test' || needs.plan.outputs.target }}
       portable: ${{ needs.plan.outputs.portable == 'true' }}
       core_checked: true
   runtime-image:
     name: PHP 8.3.36 FPM and Composer images
     needs: plan
-    if: needs.plan.outputs.runtime == 'true'
+    if: needs.plan.outputs.runtime == 'true' && !needs.plan.outputs.candidate_run
     runs-on: ubuntu-22.04
     timeout-minutes: 15
     steps:
@@ -246,6 +258,20 @@ jobs:
           curl --fail --max-time 5 http://127.0.0.1:18083/
           docker stop --time 10 php83-fpm
           test "$(docker inspect -f '{{.State.ExitCode}}' php83-fpm)" = 0
+  candidate:
+    name: Checked ${{ needs.plan.outputs.target }} candidate ${{ needs.plan.outputs.base }}
+    needs: [plan, minimum, full_before, runtime-image]
+    if: >-
+      always() && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feature/')
+      && needs.plan.result == 'success' && needs.plan.outputs.base != '' && needs.minimum.result == 'success'
+      && (needs.full_before.result == 'success' || (needs.plan.outputs.database == 'false' && needs.full_before.result == 'skipped'))
+      && (needs.runtime-image.result == 'success' || (needs.plan.outputs.runtime == 'false' && needs.runtime-image.result == 'skipped'))
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Verified $GITHUB_SHA against $BASE for $TARGET" >> "$GITHUB_STEP_SUMMARY"
+        env:
+          BASE: ${{ needs.plan.outputs.base }}
+          TARGET: ${{ needs.plan.outputs.target }}
   deploy:
     name: Deploy backend to ${{ (github.ref == 'refs/heads/test' && 'test') || inputs.target || 'production' }}
     needs:
@@ -254,9 +280,10 @@ jobs:
       - full_before
       - runtime-image
     if: >-
-      always() && needs.plan.outputs.publish == 'true' && needs.minimum.result == 'success'
-      && (needs.runtime-image.result == 'success' || (needs.plan.outputs.runtime == 'false' && needs.runtime-image.result == 'skipped'))
-      && (needs.full_before.result == 'success' || (needs.full_before.result == 'skipped' && (needs.plan.outputs.database == 'false' || github.ref == 'refs/heads/test' || inputs.target == 'test')))
+      always() && needs.plan.result == 'success' && needs.plan.outputs.publish == 'true'
+      && (needs.minimum.result == 'success' || (needs.plan.outputs.candidate_run != '' && needs.minimum.result == 'skipped'))
+      && (needs.runtime-image.result == 'success' || ((needs.plan.outputs.runtime == 'false' || needs.plan.outputs.candidate_run != '') && needs.runtime-image.result == 'skipped'))
+      && (needs.full_before.result == 'success' || (needs.full_before.result == 'skipped' && (needs.plan.outputs.database == 'false' || needs.plan.outputs.candidate_run != '' || github.ref == 'refs/heads/test' || inputs.target == 'test')))
       && github.event_name != 'pull_request' && github.event_name != 'schedule'
       && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/test' || (github.event_name == 'workflow_dispatch' && inputs.target == 'test' && github.ref_type == 'branch'))
     runs-on: ubuntu-22.04
@@ -299,16 +326,6 @@ jobs:
           printf 'Host %s\n  ControlMaster auto\n  ControlPersist 60\n  ControlPath %s/backend-ssh-%%C\n' \
             "$DEPLOY_HOST" "$RUNNER_TEMP" > "$HOME/.ssh/config"
           chmod 600 "$HOME/.ssh/config"
-      - name: Check production nginx WebSocket route before updating the application
-        if: env.TARGET == 'production'
-        shell: bash
-        run: |
-          # Check the HTTP/1.1 endpoint used by WebSocket Upgrade.
-          status=$(curl --http1.1 --silent --show-error --max-time 10 --retry 2 -o /dev/null -w '%{http_code}' https://ablakin.ru/world-socket)
-          if [[ "$status" != 426 ]]; then
-            echo "::error::Expected HTTP 426 from the public WebSocket route, got $status. Apply deploy/install-world-socket-route.py on the nginx host."
-            exit 1
-          fi
       - name: Deploy the checked release
         id: release
         env:
@@ -453,7 +470,7 @@ jobs:
     name: Extended checks after test deployment
     needs: [deploy, plan]
     if: >-
-      always() && needs.plan.outputs.database == 'true' && (github.ref == 'refs/heads/test' || inputs.target == 'test')
+      always() && needs.plan.outputs.database == 'true' && needs.plan.outputs.candidate_run == '' && (github.ref == 'refs/heads/test' || inputs.target == 'test')
       && (needs.deploy.result == 'success' || (github.event_name == 'push' && needs.plan.outputs.publish == 'false' && needs.deploy.result == 'skipped'))
     uses: ./.github/workflows/backend-full.yml
     with:

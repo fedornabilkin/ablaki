@@ -14,6 +14,19 @@ spec.loader.exec_module(plan)
 
 
 class ReleasePlanTests(unittest.TestCase):
+    def test_api_collection_only_adds_collection_validation(self):
+        self.assertFalse(any(plan.classify(['Insomnia.json']).values()))
+        php = 'yii2/common/services/user/Wallet.php'
+        self.assertEqual(plan.classify(['Insomnia.json', php]), plan.classify([php]))
+        self.assertTrue(plan.classify(['Insomnia.json', 'docker/php/Dockerfile'])['runtime'])
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'Insomnia.json'
+            for content in ['{', '{}', '{"_type":"export","resources":[]}']:
+                path.write_text(content)
+                with self.assertRaises(ValueError):
+                    plan.validate_api_collection(path)
+        plan.validate_api_collection(Path(__file__).resolve().parents[2] / 'Insomnia.json')
+
     def test_docs_and_tests_do_not_publish(self):
         self.assertFalse(any(plan.classify(['docs/plan/a.md', 'AGENTS.md']).values()))
         result = plan.classify(['yii2/tests/release/world-rating.php'])
@@ -26,6 +39,10 @@ class ReleasePlanTests(unittest.TestCase):
         self.assertFalse(result['database'] or result['portable'])
 
     def test_gameplay_and_migrations_are_checked(self):
+        light = plan.classify(['yii2/api/components/ListSerializer.php'])
+        self.assertTrue(light['publish'] and light['checks'])
+        self.assertFalse(light['runtime'] or light['database'])
+        self.assertFalse(any(plan.classify(['deploy/promote-release.py']).values()))
         for path in ['yii2/common/modules/world/models/domain/GardenHarvest.php', 'yii2/common/services/user/Wallet.php']:
             result = plan.classify([path])
             self.assertTrue(result['database'] and result['portable'])
@@ -40,10 +57,30 @@ class ReleasePlanTests(unittest.TestCase):
         self.assertTrue(all(plan.classify(['docs/a.md'], force=True).values()))
 
     def test_base_is_successful_publish_not_audit_or_failed_release(self):
+        # A candidate run is never a successful publication.
         runs = {'workflow_runs': [{'id': 3, 'head_branch': 'master', 'head_sha': 'c'*40}, {'id': 2, 'head_branch': 'master', 'head_sha': 'b'*40}, {'id': 1, 'head_branch': 'master', 'head_sha': 'a'*40}]}
         responses = [runs, {'jobs': [{'name': 'Read-only production preflight', 'conclusion': 'success'}]}, {'jobs': [{'name': 'Deploy backend to production', 'conclusion': 'failure'}]}, {'jobs': [{'name': 'Deploy backend to production', 'conclusion': 'success'}]}]
         with patch.object(plan, 'api', side_effect=responses), patch.dict(plan.os.environ, {'GITHUB_RUN_ID': '9'}):
             self.assertEqual(plan.published_base('production'), 'a'*40)
+
+    def test_candidate_requires_exact_commit_base_repository_and_recent_success(self):
+        sha, base = 'a'*40, 'b'*40
+        run = dict(id=19, run_attempt=1, head_sha=sha, event='push', conclusion='success',
+                   head_branch='feature/new', head_repository={'full_name': 'team/game'},
+                   created_at=plan.datetime.now(plan.timezone.utc).isoformat())
+        job = dict(name='Checked production candidate '+base, conclusion='success')
+        cases = [({}, {}, '19'), ({'head_sha': base}, {}, ''), ({'head_branch': 'test'}, {}, ''),
+                 ({'created_at': '2020-01-01T00:00:00Z'}, {}, ''), ({'head_repository': {'full_name': 'other/game'}}, {}, ''),
+                 ({}, {'name': 'Checked production candidate '+sha}, ''), ({}, {'conclusion': 'skipped'}, '')]
+        for change, job_change, expected in cases:
+            with self.subTest(change=change, job=job_change), patch.dict(plan.os.environ, {'GITHUB_REPOSITORY': 'team/game'}), \
+                    patch.object(plan, 'api', side_effect=[{'workflow_runs': [run | change]}, {'jobs': [job | job_change]}]):
+                self.assertEqual(plan.candidate_run(base, sha), expected)
+        with patch.dict(plan.os.environ, {'GITHUB_REPOSITORY': 'team/game'}):
+            with patch.object(plan, 'api', side_effect=[{'workflow_runs':[run]}, {'jobs':[job]}]):
+                self.assertEqual(plan.candidate_run(base, sha, 'test'), '')
+            with patch.object(plan, 'api', side_effect=[{'workflow_runs':[run]}, {'jobs':[dict(job, name='Checked test candidate '+base)]}]):
+                self.assertEqual(plan.candidate_run(base, sha, 'test'), '19')
 
     def test_diff_includes_intermediate_commits_and_rename_source(self):
         with tempfile.TemporaryDirectory() as directory:
