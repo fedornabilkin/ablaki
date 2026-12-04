@@ -25,7 +25,7 @@ class ReleaseController extends \yii\console\Controller
         return class_exists(\common\modules\world\models\domain\WorldFlags::class);
     }
 
-    private function pending(): array
+    private function pending(array $additional = []): array
     {
         $db = Yii::$app->db;
         $done = $db->schema->getTableSchema('{{%migration}}') ? (new Query())->select('version')->from('{{%migration}}')->column($db) : [];
@@ -35,8 +35,19 @@ class ReleaseController extends \yii\console\Controller
             'm260921_100000_craft_credit_switch', 'm260924_160000_craft_storage', 'm260926_100000_craft_repair',
             'm260926_110000_forum_privacy', 'm260930_120000_forum_theme_closed', 'm260930_130000_wall_description_approval'];
         if ($this->world()) foreach (glob(Yii::getAlias('@console/world-migrations/m*.php')) as $file) $required[] = basename($file, '.php');
-        $pending = array_values(array_diff($required, $done));
-        return $pending;
+        return array_values(array_diff(array_unique(array_merge($required, $additional)), $done));
+    }
+
+    /** Read the installed history after all release installers have finished. */
+    public function actionMigrationStatus(string $additional = ''): int
+    {
+        $required = $additional === '' ? [] : explode(',', $additional);
+        foreach (glob(Yii::getAlias('@console/migrations/m*_telegram_*.php')) as $file) {
+            $required[] = basename($file, '.php');
+        }
+        $pending = $this->pending($required);
+        $this->output(['pending_migrations' => $pending, 'php' => PHP_VERSION, 'yii' => Yii::getVersion()]);
+        return $pending ? 2 : 0;
     }
 
     public function actionTestState(): int

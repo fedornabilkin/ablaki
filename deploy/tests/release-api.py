@@ -1,0 +1,195 @@
+"""HTTP release regressions on a disposable pre-upgrade database and the real CLI worker."""
+import json
+import os
+import re
+import subprocess
+import sys
+import unittest
+from unittest.mock import patch
+from urllib.parse import urlencode
+from urllib.request import build_opener, HTTPCookieProcessor
+
+from http_fixture import php, request, root, server
+from deployed_release_api import check_worker, main as verify_deployed, validate_chronicle
+
+fixtures = root / 'yii2/tests/release/fixtures'
+chronicle = '/v1/world/chronicle'
+environment = dict(ABLAKIN_HTTP_TEST_DSN='', WORLD_READ='1', WORLD_WRITE='0', STORAGE_V2='0', ECONOMY_TICK='0',
+                   WORLD_WORKER='1', WORLD_SOCKET_WAKE_HOST='127.0.0.1',
+                   TELEGRAM_AUTH_API_KEY='local-release-fixture-only-0123456789')
+
+
+class ReleaseApi(unittest.TestCase):
+    def setUp(self):
+        self.migrations = set()
+        self.checked_by_http = set()
+        if environment['ABLAKIN_HTTP_TEST_DSN']:
+            reset = [php, str(fixtures.parent / 'reset-ci-database.php')]
+            subprocess.run(reset, check=True, timeout=60)
+            self.addCleanup(subprocess.run, reset, check=True, timeout=60)
+        fixture = server(**environment)
+        self.port, self.directory = fixture.__enter__()
+        self.addCleanup(fixture.__exit__, None, None, None)
+        self.cli('prepare')
+
+    def tearDown(self):
+        if re.match(r'^test_m\d{6}_', self._testMethodName):
+            self.assertIn(self._testMethodName[len('test_'):], self.checked_by_http,
+                          'Apply the named migration and check its effect through HTTP.')
+
+    def http(self, method, path, status, **kwargs):
+        response = request(self.port, method, path, status, **kwargs)
+        self.checked_by_http.update(self.migrations)
+        return response
+
+    def cli(self, *args, expected=0):
+        process = subprocess.run([php, str(fixtures / 'release-api.php'), *args],
+                                 env={**os.environ, **environment, 'ABLAKIN_HTTP_FIXTURE': str(self.directory)},
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30)
+        self.assertEqual(process.returncode, expected, process.stdout)
+        if args[0] == 'migrate':
+            self.migrations.update(args[1:])
+            self.checked_by_http.difference_update(args[1:])
+        return process.stdout
+
+    def test_release_history_and_runtime_versions(self):
+        extra = 'm270101_100000_release_fixture'
+        pending = json.loads(self.cli('status', extra, expected=2))['pending_migrations']
+        self.assertIn(extra, pending)
+        self.assertIn('m261106_120000_telegram_settings', pending)
+        self.assertIn('m261202_020000_activity_display_mode', pending)
+        # A read against an old installation must not create even the migration table.
+        self.cli('history', *(name for name in pending if name != extra))
+        self.assertEqual(json.loads(self.cli('status', extra, expected=2))['pending_migrations'], [extra])
+        self.cli('mark-applied', extra)
+        state = json.loads(self.cli('status', extra))
+        packages = json.loads((root / 'yii2/composer.lock').read_text())['packages']
+        expected_yii = next(p['version'] for p in packages if p['name'] == 'yiisoft/yii2').lstrip('v')
+        self.assertEqual(state, {'pending_migrations': [], 'php': '8.3.36', 'yii': expected_yii})
+
+    def test_m261106_120000_telegram_settings(self):
+        def config():
+            return self.http('GET', '/auth/telegram/config', 200)
+
+        self.assertEqual(config(), {'telegram': {'enabled': False}})
+        self.cli('migrate', 'm261106_120000_telegram_settings')
+        self.cli('register-bot')
+        self.assertEqual(config(), {'telegram': {'enabled': True}})
+        self.cli('migrate', 'm261106_120000_telegram_settings')
+        self.assertEqual(config(), {'telegram': {'enabled': True}})
+
+    def test_m261204_180000_referral_weekly_schedule(self):
+        migration = 'm261204_180000_referral_weekly_schedule'
+        self.cli('contest-admin')
+
+        def page():
+            return self.http('GET', '/referral-contest/index', 200, html=True)
+
+        def switch():
+            field = re.search(r'<input[^>]*role="switch"[^>]*>', page())
+            self.assertIsNotNone(field)
+            return 'checked' in field.group()
+
+        browser = build_opener(HTTPCookieProcessor())
+        url = f'http://127.0.0.1:{self.port}/referral-contest/index'
+
+        def save(value):
+            with browser.open(url, timeout=5) as response:
+                csrf = re.search(r'name="_csrf" value="([^"]+)"', response.read().decode())
+            self.assertIsNotNone(csrf)
+            form = urlencode({'_csrf': csrf[1], 'action': 'weekly-schedule', 'enabled': value}).encode()
+            with browser.open(url, data=form, timeout=5) as response:
+                self.assertEqual(response.geturl(), url)
+                self.assertEqual(response.status, 200)
+
+        self.assertIn('Расписание станет доступно', page())
+        with patch.dict(environment, REFERRAL_CONTEST_START=''):
+            self.cli('migrate', migration)
+            self.assertFalse(switch())
+        with patch.dict(environment, REFERRAL_CONTEST_START='2026-11-23'):
+            self.cli('migrate', migration)
+            self.assertTrue(switch())
+            save('0')
+            self.cli('migrate', migration)
+            self.assertFalse(switch())
+        save('1')
+        self.assertTrue(switch())
+
+    def test_m261202_020000_activity_display_mode(self):
+        self.http('GET', chronicle, 503, error_code='SCHEMA_NOT_READY')
+        self.cli('migrate', 'm260927_100000_world_foundation', 'm260927_101000_game_commands',
+                 'm261130_120000_world_activity')
+        self.cli('world')
+
+        def page():
+            return validate_chronicle(self.http('GET', chronicle, 200))
+
+        self.cli('event', 'ranked')
+        self.assertEqual(page()['items'], [])
+        self.assertEqual(json.loads(self.cli('worker')), {'dispatched': 1, 'completed': 1, 'failed': 0})
+        old, = page()['items']
+        self.assertEqual((old['display_mode'], old['type'], old['version']), ('ranked', 'world.mining.completed', 1))
+
+        self.cli('migrate', 'm261202_020000_activity_display_mode')
+        self.assertEqual(page()['items'], [old])
+        self.cli('event', 'force')
+        self.assertEqual(page()['items'], [old])
+        self.assertEqual(json.loads(self.cli('worker')), {'dispatched': 1, 'completed': 1, 'failed': 0})
+        new, previous = page()['items']
+        self.assertEqual(previous, old)
+        self.assertEqual((new['version'], new['display_mode'], new['node_id']), (1, 'force', 1))
+        self.assertGreater(new['cursor'], old['cursor'])
+        self.cli('migrate', 'm261202_020000_activity_display_mode')
+        self.assertEqual(json.loads(self.cli('worker')), {'dispatched': 0, 'completed': 0, 'failed': 0})
+        self.assertEqual(page()['items'], [new, old])
+
+
+class DeployedRelease(unittest.TestCase):
+    def test_wrong_checkout_stops_readiness_check(self):
+        with patch.object(sys, 'argv', ['probe', 'test', 'a' * 40]), \
+                patch('subprocess.check_output', return_value=b'b' * 40), self.assertRaisesRegex(RuntimeError, 'checkout'):
+            verify_deployed()
+
+    def test_pending_migration_and_wrong_runtime_fail_readiness(self):
+        for state, code, error in [
+                ({'pending_migrations': ['m270101_100000_release_fixture']}, 2, 'm270101'),
+                ({'pending_migrations': [], 'php': '8.1.0', 'yii': '2.0.55'}, 0, 'version')]:
+            result = subprocess.CompletedProcess([], code, json.dumps(state).encode())
+            with self.subTest(state=state), patch.object(sys, 'argv', ['probe', 'test', 'a' * 40]), \
+                    patch('subprocess.check_output', return_value=b'a' * 40), \
+                    patch('subprocess.run', return_value=result), self.assertRaisesRegex(RuntimeError, error):
+                verify_deployed()
+
+    def test_idle_worker_must_finish_a_new_cycle_without_failures(self):
+        idle = b'{"dispatched":0,"completed":0,"failed":0}'
+        failed = b'{"dispatched":1,"completed":0,"failed":1}'
+        for output, error in [(b'', 'No fresh'), (idle + b'\n' + failed, 'failed jobs'), (idle, None)]:
+            with self.subTest(output=output), patch('subprocess.check_output', side_effect=[b'true', output]) as docker:
+                if error:
+                    with self.assertRaisesRegex(RuntimeError, error):
+                        check_worker('fixture-worker', 12345, timeout=0)
+                else:
+                    check_worker('fixture-worker', 12345, timeout=0)
+                self.assertIn('12345', docker.call_args.args[0])
+
+
+class MigrationCoverage(unittest.TestCase):
+    def test_every_new_migration_has_a_release_api_case(self):
+        legacy = set((fixtures / 'release-api-legacy.txt').read_text().splitlines())
+        cases = {name[len('test_'):] for name in unittest.defaultTestLoader.getTestCaseNames(ReleaseApi)}
+        for area in ('migrations', 'world-migrations'):
+            for path in sorted((root / 'yii2/console' / area).glob('m*.php')):
+                if area + '/' + path.name not in legacy:
+                    self.assertIn(path.stem, cases, 'Add a release API test for ' + str(path.relative_to(root)))
+
+
+if __name__ == '__main__':
+    if '--database' in sys.argv:
+        sys.argv.remove('--database')
+        dsn = os.environ.get('ABL_TEST_DSN')
+        if dsn not in ('mysql:host=127.0.0.1;port=3306;dbname=ablakin_ci',
+                       'pgsql:host=127.0.0.1;port=5432;dbname=ablakin_ci'):
+            sys.exit('--database requires the dedicated loopback ablakin_ci database')
+        environment['ABLAKIN_HTTP_TEST_DSN'] = dsn
+    result = unittest.main(verbosity=2, exit=False).result
+    sys.exit(0 if result.wasSuccessful() and not result.skipped else 1)

@@ -160,6 +160,8 @@ jobs:
         run: python3 deploy/unit-tests.py
       - name: Check the local HTTP API
         run: python3 deploy/tests/api-http.py
+      - name: Check migrations, worker delivery and release versions through the API
+        run: bash deploy/backend-checks.sh release-api
       - name: Check authentication, rewards, refunds and API routes
         working-directory: yii2
         run: |
@@ -457,13 +459,14 @@ jobs:
         run: |
           if [[ "$TARGET" = test ]]; then repo_root='/var/code/ablaki'; else repo_root='/var/www/api.ablakin.ru'; fi
           options=(-i "$HOME/.ssh/deploy_key" -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts")
-          ssh "${options[@]}" -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" "bash -s -- '$repo_root'" <<'VERIFY'
+          ssh "${options[@]}" -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" "bash -s -- '$repo_root' '$TARGET' '$GITHUB_SHA'" <<'VERIFY'
           set -Eeuo pipefail
           cd "$1"
           test "$(pwd -P)" = "$1"
           docker-compose exec -T php php -r 'require "/web/yii2/vendor/autoload.php"; require "/web/yii2/vendor/yiisoft/yii2/Yii.php"; if (PHP_VERSION !== "8.3.36" || ini_get("session.upload_progress.enabled") !== "0") exit(1); $socket = @fsockopen("127.0.0.1", 9000); if (!$socket) exit(1); fclose($socket); echo json_encode(["php" => PHP_VERSION, "yii" => Yii::getVersion(), "upload_progress" => false, "fpm_ready" => true]), PHP_EOL;' </dev/null
           docker-compose exec -T php service cron status </dev/null
           docker-compose exec -T php composer check-platform-reqs </dev/null
+          python3 -B deploy/tests/deployed_release_api.py "$2" "$3" </dev/null
           if [[ "$1" = /var/www/api.ablakin.ru ]]; then
             [[ "$(docker inspect -f '{{.State.Running}}' ablaki-world-worker-production)" = true ]]
             curl --fail --silent --show-error --max-time 30 http://127.0.0.1:2180/v1/stat > /dev/null
