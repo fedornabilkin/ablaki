@@ -2,7 +2,7 @@
 $batch = $db->beginTransaction();
 try {
     $db->createCommand()->update('forum_theme', ['view' => null], ['id' => 1])->execute();
-    routeCheck(dispatch('GET', 'v1/forum-theme/1/visit')[0] >= 400, 'visits cannot be written with GET');
+    routeCheck(dispatch('GET', 'v1/forum-theme/1/visit')[0] === 404, 'visits cannot be written with GET');
     routeCheck(dispatch('POST', 'v1/forum-theme/1/visit')[1]['view'] === 1 && dispatch('POST', 'v1/forum-theme/1/visit')[1]['view'] === 2, 'guest page visits atomically initialize and increment the counter');
     dispatch('GET', 'v1/forum-theme/1');
     routeCheck((int)$db->createCommand('SELECT view FROM forum_theme WHERE id=1')->queryScalar() === 2 && dispatch('POST', 'v1/forum-theme/999999/visit')[0] === 404, 'data refresh does not inflate page views and missing topic stays missing');

@@ -11,7 +11,7 @@ class CraftController extends Controller
     use AuthTrait;
     public function authExceptAction(): array { return ['options']; }
     public function actionOptions() { Yii::$app->response->statusCode = 204; return null; }
-    protected function verbs() { return ['index'=>['GET'],'command'=>['POST'],'history'=>['GET']]; }
+    protected function verbs() { return ['index' => ['GET', 'HEAD'], 'command' => ['POST'], 'history' => ['GET'], 'options' => ['OPTIONS']]; }
     private function engine(): Crafting
     {
         \common\modules\world\modules\craft\models\CraftEvent::requireSchema();

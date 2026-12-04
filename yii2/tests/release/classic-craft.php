@@ -20,6 +20,7 @@ class CraftIdentity implements \yii\web\IdentityInterface {
     public function getAuthKey(){return '';}
     public function validateAuthKey($key){return false;}
 }
+require_once __DIR__ . '/api-dispatch.php';
 $dsn=getenv('ABL_TEST_DSN');
 if ($dsn&&!preg_match('/^(mysql|pgsql):host=127\.0\.0\.1;port=(3306|5432|33316);dbname=ablakin_ci$/D',$dsn)) throw new RuntimeException('Dedicated CI DB required.');
 $app=new \yii\web\Application(['id'=>'craft-tests','basePath'=>dirname(__DIR__,2),'vendorPath'=>dirname(__DIR__,2).'/vendor',
@@ -27,6 +28,7 @@ $app=new \yii\web\Application(['id'=>'craft-tests','basePath'=>dirname(__DIR__,2
     'modules'=>['v1'=>['class'=>\api\modules\v1\Module::class]],
     'components'=>[
         'db'=>['class'=>\yii\db\Connection::class,'dsn'=>$dsn?:'sqlite::memory:','username'=>$dsn?'ablakin_ci':null,'password'=>$dsn?'ci-only-password':null,'charset'=>'utf8'],
+        'response'=>['class'=>FixtureJsonResponse::class,'format'=>\yii\web\Response::FORMAT_JSON],
         'request'=>['cookieValidationKey'=>'test-only','scriptFile'=>__FILE__,'scriptUrl'=>'/index.php','hostInfo'=>'http://test.invalid'],
         'user'=>['identityClass'=>CraftIdentity::class,'enableSession'=>false],
         'urlManager'=>['enablePrettyUrl'=>true,'enableStrictParsing'=>true,'rules'=>require dirname(__DIR__,2).'/common/modules/world/modules/craft/config/urlRules.php'],
@@ -171,9 +173,14 @@ rejectsCraft(function()use($command,$ids){$command('craft',$ids['classic-plank']
 checkCraft(count($engine->state(9002)['inventory'])===1,'disabled legacy inventory remains visible');
 $db->createCommand()->update('craft_item',['active'=>1],['id'=>$log])->execute();
 // HTTP filters actually run; caller cannot choose another account or use GET mutations.
-function craftDispatch($method,$path,$auth,$body=[]){$app=Yii::$app;$_SERVER['REQUEST_METHOD']=$method;$app->user->setIdentity(null);$app->request->headers->removeAll();if($auth)$app->request->headers->set('Authorization','Bearer craft-test');$app->request->setPathInfo($path);$app->request->setQueryParams(['envelope'=>'1']);$app->request->setBodyParams($body);$route=$app->urlManager->parseRequest($app->request);if(!$route)return [404,null];try{return [200,$app->runAction($route[0],$route[1])];}catch(\yii\web\HttpException $e){return [$e->statusCode,null];}}
+function craftDispatch($method, $path, $auth, $body = []) {
+    return fixtureApiRequest($method, $path, $auth ? 'craft-test' : null, ['envelope' => '1'], $body);
+}
 checkCraft(craftDispatch('GET','v1/craft',false)[0]===401,'API requires authentication');
-checkCraft(craftDispatch('GET','v1/craft/command',true)[0]!==200,'GET cannot mutate craft state');
+checkCraft(craftDispatch('GET','v1/craft/command',true)[0]===404,'GET cannot mutate craft state');
+checkCraft(craftDispatch('HEAD', 'v1/craft', false)[0] === 401, 'HEAD uses the same access policy as GET');
+checkCraft(craftDispatch('HEAD', 'v1/craft', true)[0] === 200, 'authenticated HEAD resolves the craft state');
+checkCraft(craftDispatch('POST', 'v1/craft', true)[0] === 405, 'unsupported method cannot return a successful preflight');
 list($status,$state)=craftDispatch('GET','v1/craft',true);checkCraft($status===200&&$state['slots_used']===100&&$state['slot_limit']===50&&$state['active_slots']===20&&count($state['inventory_slots'])===100,'API returns 100 real occupied slots for authenticated owner');
 list($status,$history)=craftDispatch('GET','v1/craft/history',true);checkCraft($status===200&&isset($history['items'],$history['_meta']),'API history envelope dispatch');
 foreach($history['items'] as $entry)checkCraft((int)$entry['user_id']===9001,'history owner enforced');
@@ -213,9 +220,16 @@ list($status,$repeated)=craftDispatch('POST','v1/craft/command',true,$body);
 checkCraft($status===200&&$repeated['replayed']&&$repeated['state']['inventory_slots']===$merged['state']['inventory_slots'],'merge retry uses both original stack IDs without another transfer');
 $changed=$body;$changed['target_slot_id']=$different;
 checkCraft(craftDispatch('POST','v1/craft/command',true,$changed)[0]===409,'merge fingerprint binds destination stack');
-foreach([['target_slot_id'=>$foreignSlot],['target_slot_id'=>$different],['slot_id'=>$target,'target_slot_id'=>$target],['slot_id'=>$foreignSlot],['target_slot_id'=>null],['target_slot_id'=>'bad']] as $invalid) {
+foreach ([
+    [409, ['target_slot_id' => $foreignSlot]],
+    [409, ['target_slot_id' => $different]],
+    [422, ['slot_id' => $target, 'target_slot_id' => $target]],
+    [409, ['slot_id' => $foreignSlot]],
+    [422, ['target_slot_id' => null]],
+    [422, ['target_slot_id' => 'bad']],
+] as [$expectedStatus, $invalid]) {
     $invalid=array_merge($body,$invalid,['request_key'=>'invalid-merge-'.bin2hex(random_bytes(8))]);
-    checkCraft(craftDispatch('POST','v1/craft/command',true,$invalid)[0]>=400&&$s->quantities(9001)[$log]===120,'invalid or foreign merge preserves all inventory');
+    checkCraft(craftDispatch('POST','v1/craft/command',true,$invalid)[0]===$expectedStatus&&$s->quantities(9001)[$log]===120,'invalid or foreign merge preserves all inventory');
 }
 $db->createCommand()->update('craft_inventory',['item_quantity'=>50],['id'=>$target])->execute();
 $merged=$engine->command(9001,'merge-full-source','merge',['id'=>$log,'slot_id'=>$source,'target_slot_id'=>$target]);

@@ -28,7 +28,7 @@ try {
         }
         routeCheck(dispatch('GET', $path, true, ['scope'=>['my']])[0] === 400
             && dispatch('GET', $path, true, ['scope'=>'unknown'])[0] === 400, $kind . ' malformed grouping scope is rejected');
-        routeCheck(dispatch('GET', 'v1/' . $kind, true, ['filter'=>['kon'=>['invalid']]])[0] >= 400,
+        routeCheck(dispatch('GET', 'v1/' . $kind, true, ['filter'=>['kon'=>['invalid']]])[0] === 400,
             $kind . ' malformed stake cannot bypass the filter');
     }
     list($today) = \common\services\user\PresenceService::dayBounds();

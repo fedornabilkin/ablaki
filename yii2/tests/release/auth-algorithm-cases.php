@@ -68,9 +68,11 @@ $app->set('session', new class extends \yii\web\Session {
     public function open() { if (!isset($_SESSION)) $_SESSION = []; }
 });
 $newPassword = '  New&"password\\123  ';
-$app->request->setBodyParams(['username' => 'RegisteredUser', 'email' => 'registered@example.invalid', 'password' => $newPassword]);
-$registered = $app->runAction('site/registration');
-authResponseCheck($registered['result'] === true, 'real registration creates a new account');
+[$status, , $registered] = fixtureApiRequest('POST', 'registration', null, [], [
+    'username' => 'RegisteredUser', 'email' => 'registered@example.invalid', 'password' => $newPassword,
+]);
+authResponseCheck($status === 200 && $registered->result === true && $registered->user->username === 'RegisteredUser'
+    && $registered->user->email === 'registered@example.invalid', 'real registration creates a new account');
 $newUser = \api\modules\v1\models\User::findOne(['username' => 'RegisteredUser']);
 authResponseCheck(password_verify($newPassword, $newUser->password_hash), 'registration stores a modern hash of the exact password');
 foreach (['RegisteredUser', 'registered@example.invalid'] as $identifier) {

@@ -2,7 +2,16 @@
 # Shared CI entry points; every database suite uses only its allowlisted fixture.
 set -Eeuo pipefail
 cd "$(dirname "$0")/../yii2"
-case "${1:?Choose isolated, database or mariadb}" in
+case "${1:?Choose unit, api, isolated, database or mariadb}" in
+  unit)
+    python3 ../deploy/unit-tests.py
+    ;;
+  api)
+    unset ABL_TEST_DSN TELEGRAM_TEST_DSN
+    for suite in api-route-catalog auth-response telegram-auth frontend-api-routing world-domain-regression; do
+      php "tests/release/$suite.php"
+    done
+    ;;
   isolated)
     if [[ "${CORE_CHECKED:-false}" != true ]]; then python3 ../deploy/unit-tests.py; fi
     unset ABL_TEST_DSN

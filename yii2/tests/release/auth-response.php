@@ -11,6 +11,8 @@ error_reporting(E_ALL & ~E_DEPRECATED);
 $authApiConfig = require dirname(__DIR__, 2) . '/api/config/main.php';
 $authCommonConfig = require dirname(__DIR__, 2) . '/common/config/main.php';
 
+require_once __DIR__ . '/api-dispatch.php';
+
 use api\modules\v1\models\User;
 use yii\web\Application;
 
@@ -59,7 +61,8 @@ $app = new Application([
         'db' => ['class' => \yii\db\Connection::class, 'dsn' => 'sqlite::memory:'],
         'request' => ['cookieValidationKey' => 'fixture-only', 'scriptFile' => __FILE__, 'scriptUrl' => '/index.php', 'hostInfo' => 'http://test.invalid'],
         'user' => ['identityClass' => User::class, 'enableSession' => false, 'enableAutoLogin' => false],
-        'response' => ['format' => \yii\web\Response::FORMAT_JSON],
+        'response' => ['class' => FixtureJsonResponse::class, 'format' => \yii\web\Response::FORMAT_JSON],
+        'urlManager' => $authApiConfig['components']['urlManager'],
         'cache' => ['class' => \yii\caching\ArrayCache::class],
         'i18n' => ['translations' => ['user*' => [
             'class' => \yii\i18n\PhpMessageSource::class,
@@ -123,6 +126,7 @@ try {
         authResponseCheck(!array_key_exists('email', $public) && !array_key_exists('credit', $public['person'])
             && !array_key_exists('balance', $public['person']), 'public serialization retains private-field restrictions on ' . $schema);
     }
+    require __DIR__ . '/site-api-cases.php';
     $db->createCommand()->update('persone', ['description' => null], ['id' => 1])->execute();
     authResponseCheck(User::findOne(1)->toArray()['person']['description'] === null, 'nullable description stays null on current schema');
     $db->createCommand()->update('persone', ['description' => ''], ['id' => 1])->execute();

@@ -61,7 +61,7 @@ try {
         }
         if ($kind === 'five') foreach ([1, 2, 3, 4, 5] as $id) $db->createCommand()->insert('game_five_hod', ['game_five_id' => $id])->execute();
         routeCheck(dispatch('DELETE', 'v1/' . $kind . '/remove')[0] === 401, $kind . ' bulk deletion requires authentication');
-        routeCheck(dispatch('GET', 'v1/' . $kind . '/remove', true)[0] >= 400, $kind . ' GET never deletes games');
+        routeCheck(dispatch('GET', 'v1/' . $kind . '/remove', true)[0] === (in_array($kind, ['orel', 'saper'], true) ? 405 : 404), $kind . ' GET never deletes games');
         routeCheck(dispatch('DELETE', 'v1/' . $kind . '/4', true)[0] === 403 && dispatch('DELETE', 'v1/' . $kind . '/5', true)[0] === 409,
             $kind . ' cannot delete another player or started game');
         routeCheck(dispatch('DELETE', 'v1/' . $kind . '/1', true)[0] === 204 && dispatch('DELETE', 'v1/' . $kind . '/1', true)[0] === 404,
