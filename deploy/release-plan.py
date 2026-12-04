@@ -55,7 +55,7 @@ def classify(paths, known=True, force=False):
             continue  # The plan job checks the selector, operator tools and API collection.
         plan['checks'] = True
         # A manual read-only inventory has no files loaded by the application or the release runner.
-        if path in ('.github/workflows/database-inventory.yml', 'deploy/postgresql/inventory.py'):
+        if path == '.github/workflows/database-inventory.yml':
             continue
         # These tools and tests run in minimum with no external database or image.
         if (re.fullmatch(r'yii2/tests/unit/[^/]+-test\.php', path) or path in (

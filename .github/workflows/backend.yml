@@ -156,6 +156,7 @@ jobs:
           bash deploy/tests/pipeline.sh
           bash deploy/tests/production-release.sh
           python3 deploy/tests/world-socket-route.py
+          python3 -B deploy/tests/postgresql-environment.py
       - name: Run isolated PHP unit tests
         run: python3 deploy/unit-tests.py
       - name: Check the local HTTP API
@@ -470,6 +471,7 @@ jobs:
           if [[ "$1" = /var/www/api.ablakin.ru ]]; then
             [[ "$(docker inspect -f '{{.State.Running}}' ablaki-world-worker-production)" = true ]]
             curl --fail --silent --show-error --max-time 30 http://127.0.0.1:2180/v1/stat > /dev/null
+            python3 -B deploy/postgresql/environment.py finish "$3" </dev/null
           fi
           VERIFY
           printf '### Backend ready: `%s`\n\nRequired checks and server readiness passed.\n' "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"

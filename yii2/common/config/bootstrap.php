@@ -12,26 +12,30 @@ function getLocalConfig(string $path): array
 // Applied after all per-application overrides, including the console used by cron.
 function productionDatabaseConfig(array $config): array
 {
-    $dir = __DIR__;
-    if (is_file($dir . '/postgresql-cutover.pending')) {
-        if (PHP_SAPI === 'cli') {
-            throw new \RuntimeException('Database maintenance in progress.');
-        }
-        http_response_code(503);
-        header('Retry-After: 60');
-        exit('Database maintenance in progress.');
+    // The production release runner also requires this existing activation receipt.
+    // Test installations use PG_DB_PORT for the published host port.
+    if (!is_file(dirname(__DIR__) . '/runtime/financial-maintenance/world-activation-verified.json')
+        && getenv('PG_DB_HOST') !== 'ablaki-pg-production') {
+        return $config;
     }
-    if (is_file($dir . '/postgresql-production.json')) {
-        $credentials = json_decode(file_get_contents($dir . '/postgresql-production.json'), true, 4, JSON_THROW_ON_ERROR);
-        $config['components']['db'] = [
-            'class' => \yii\db\Connection::class,
-            'dsn' => 'pgsql:host=ablaki-pg-production;dbname=ablaki_production',
-            'username' => 'ablaki_app',
-            'password' => $credentials['password'],
-            'charset' => 'utf8',
-            'enableSchemaCache' => false,
-        ];
+    $host = getenv('PG_DB_HOST');
+    $port = filter_var(getenv('PG_DB_PORT'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 65535]]);
+    $name = getenv('PG_DB_NAME');
+    $user = getenv('PG_DB_USER');
+    $password = getenv('PG_DB_PASSWORD');
+    if (!$port || !preg_match('/^[a-zA-Z0-9.:-]+$/D', (string)$host)
+        || !preg_match('/^[a-zA-Z0-9_-]+$/D', (string)$name) || $user === false || $user === ''
+        || $password === false || $password === '' || getenv('MYSQL_DB_HOST')) {
+        throw new \RuntimeException('Invalid production PostgreSQL environment.');
     }
+    $config['components']['db'] = [
+        'class' => \yii\db\Connection::class,
+        'dsn' => "pgsql:host=$host;port=$port;dbname=$name",
+        'username' => $user,
+        'password' => $password,
+        'charset' => 'utf8',
+        'enableSchemaCache' => false,
+    ];
     return $config;
 }
 

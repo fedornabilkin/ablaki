@@ -25,7 +25,7 @@ $config = yii\helpers\ArrayHelper::merge(
     require $root . '/console/config/main.php', getLocalConfig($root . '/console/config/main-local.php')
 );
 $config['modules']['world']['flags'] = array_fill_keys(['world_read','world_write','storage_v2','economy_tick'], true);
-$app = new yii\console\Application($config);
+$app = new yii\console\Application(productionDatabaseConfig($config));
 $db = $app->db;
 if ($db->driverName !== 'mysql' || $db->createCommand('SELECT DATABASE()')->queryScalar() !== 'ablaki'
     || strpos($db->createCommand('SELECT VERSION()')->queryScalar(), '10.1.48-MariaDB') !== 0) throw new RuntimeException('Unexpected target database.');

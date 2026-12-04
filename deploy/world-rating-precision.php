@@ -20,7 +20,7 @@ $lease = fopen($directory . '/writers.lock', 'r');
 if (!$lease || flock($lease, LOCK_SH | LOCK_NB)) throw new RuntimeException('Exclusive external writer lease required.');
 fclose($lease);
 $config = yii\helpers\ArrayHelper::merge(require $root . '/common/config/main.php', getLocalConfig($root . '/common/config/main-local.php'), require $root . '/console/config/main.php', getLocalConfig($root . '/console/config/main-local.php'));
-$app = new yii\console\Application($config); $db = $app->db;
+$app = new yii\console\Application(productionDatabaseConfig($config)); $db = $app->db;
 if ($db->driverName !== 'mysql' || $db->createCommand('SELECT DATABASE()')->queryScalar() !== 'ablaki' || strpos($db->createCommand('SELECT VERSION()')->queryScalar(), '10.1.48-MariaDB') !== 0) throw new RuntimeException('Unexpected database.');
 $db->createCommand('SET SESSION lock_wait_timeout=60')->execute();
 if ((int)$db->createCommand("SELECT GET_LOCK('ablaki.world.production-preparation', 0)")->queryScalar() !== 1) throw new RuntimeException('Another upgrade is running.');

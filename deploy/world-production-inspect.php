@@ -14,10 +14,12 @@ $config = yii\helpers\ArrayHelper::merge(
     require $root . '/common/config/main.php', getLocalConfig($root . '/common/config/main-local.php'),
     require $root . '/console/config/main.php', getLocalConfig($root . '/console/config/main-local.php')
 );
+$config = productionDatabaseConfig($config);
 $db = Yii::createObject($config['components']['db']);
-if (!$db instanceof yii\db\Connection || $db->driverName !== 'mysql') throw new RuntimeException('Unexpected database driver.');
+if (!$db instanceof yii\db\Connection || !in_array($db->driverName, ['mysql','pgsql'], true)) throw new RuntimeException('Unexpected database driver.');
+$pg = $db->driverName === 'pgsql';
 $db->open();
-$db->createCommand('SET SESSION TRANSACTION READ ONLY')->execute();
+$db->createCommand($pg ? 'SET default_transaction_read_only=on' : 'SET SESSION TRANSACTION READ ONLY')->execute();
 if (getenv('WORLD_INSPECT_PROGRESS') === 'true') {
     $report = ['read_only' => true, 'progress_only' => true,
         'financial_pause' => is_file($root . '/common/runtime/financial-maintenance/paused'),
@@ -38,12 +40,17 @@ if (getenv('WORLD_INSPECT_PROGRESS') === 'true') {
     echo json_encode($report, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR), "\n";
     exit(0);
 }
+$database = $pg ? 'current_database()' : 'DATABASE()';
+$schema = $pg ? "'public'" : 'DATABASE()';
+$engine = $pg ? 'NULL AS engine' : 'ENGINE';
+$type = $pg ? 'data_type AS column_type' : 'COLUMN_TYPE';
 $report = ['read_only' => true, 'php' => PHP_VERSION,
-    'server' => $db->createCommand('SELECT VERSION() AS version,DATABASE() AS database_name')->queryOne(),
-    'settings' => $db->createCommand("SHOW VARIABLES WHERE Variable_name IN ('sql_mode','lower_case_table_names','innodb_file_format','innodb_large_prefix','log_bin','time_zone','max_allowed_packet')")->queryAll(),
-    'tables' => $db->createCommand('SELECT TABLE_NAME,TABLE_TYPE,ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() ORDER BY TABLE_NAME')->queryAll(),
-    'columns' => $db->createCommand("SELECT TABLE_NAME,COLUMN_NAME,COLUMN_TYPE,IS_NULLABLE,COLUMN_DEFAULT FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND ((TABLE_NAME='persone' AND COLUMN_NAME IN ('credit','rating')) OR (TABLE_NAME='history_balance' AND COLUMN_NAME IN ('credit','credit_up')) OR (TABLE_NAME='history_rating' AND COLUMN_NAME IN ('rating','rating_up'))) ORDER BY TABLE_NAME,COLUMN_NAME")->queryAll(),
-    'triggers' => $db->createCommand('SELECT EVENT_OBJECT_TABLE,ACTION_TIMING,EVENT_MANIPULATION FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE()')->queryAll(),
+    'server' => $db->createCommand("SELECT VERSION() AS version,$database AS database_name")->queryOne(),
+    'settings' => $db->createCommand($pg ? "SELECT name,setting FROM pg_settings WHERE name IN ('server_version','TimeZone','default_transaction_read_only')"
+        : "SHOW VARIABLES WHERE Variable_name IN ('sql_mode','lower_case_table_names','innodb_file_format','innodb_large_prefix','log_bin','time_zone','max_allowed_packet')")->queryAll(),
+    'tables' => $db->createCommand("SELECT TABLE_NAME,TABLE_TYPE,$engine FROM information_schema.TABLES WHERE TABLE_SCHEMA=$schema ORDER BY TABLE_NAME")->queryAll(),
+    'columns' => $db->createCommand("SELECT TABLE_NAME,COLUMN_NAME,$type,IS_NULLABLE,COLUMN_DEFAULT FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=$schema AND ((TABLE_NAME='persone' AND COLUMN_NAME IN ('credit','rating')) OR (TABLE_NAME='history_balance' AND COLUMN_NAME IN ('credit','credit_up')) OR (TABLE_NAME='history_rating' AND COLUMN_NAME IN ('rating','rating_up'))) ORDER BY TABLE_NAME,COLUMN_NAME")->queryAll(),
+    'triggers' => $db->createCommand("SELECT EVENT_OBJECT_TABLE,ACTION_TIMING,EVENT_MANIPULATION FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=$schema")->queryAll(),
     'wallet_guard_available' => is_file($root . '/common/modules/world/modules/economy/models/domain/WalletMaintenanceBootstrap.php'),
     'financial_guard_available' => is_file($root . '/common/services/user/FinancialMaintenanceBootstrap.php'),
     'financial_pause' => is_file($root . '/common/runtime/financial-maintenance/paused'),

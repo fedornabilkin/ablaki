@@ -13,9 +13,9 @@ TEST = 'ablaki_postgres_1'
 PG_KEYS = ('PG_DB_HOST', 'PG_DB_PORT', 'PG_DB_NAME', 'PG_DB_USER', 'PG_DB_PASSWORD')
 
 
-def run(args, data=None, cwd=None):
+def run(args, data=None, cwd=None, timeout=100):
     child = subprocess.run(args, cwd=cwd, input=data, stdout=subprocess.PIPE,
-                           stderr=subprocess.PIPE, timeout=100, universal_newlines=True)
+                           stderr=subprocess.PIPE, timeout=timeout, universal_newlines=True)
     if child.returncode:
         # A driver failure can contain a DSN. Do not copy stderr to the report.
         raise RuntimeError('command failed, exit {}'.format(child.returncode))
@@ -201,7 +201,8 @@ def compose_postgres():
 def main():
     report = {'containers': containers(), 'dotenv': probe(dotenv), 'legacy': probe(legacy),
               'production_compose_postgres': probe(compose_postgres)}
-    report['postgres'] = {name: probe(database_inventory, name) for name in [PRIMARY, OLD, TEST]}
+    names = {row['name'] for row in report['containers']}
+    report['postgres'] = {name: probe(database_inventory, name) for name in [PRIMARY, OLD, TEST] if name in names}
     report['postgres_volumes'] = probe(pg_volumes, report['containers'])
     report['unstarted_storage'] = {r['name']: probe(unstarted_storage, r) for r in report['containers']
                                     if r['service'] == 'postgres' and r['status'] == 'created'}
