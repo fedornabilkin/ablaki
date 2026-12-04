@@ -4,8 +4,9 @@ set -Eeuo pipefail
 cd "$(dirname "$0")/../yii2"
 case "${1:?Choose isolated, database or mariadb}" in
   isolated)
+    if [[ "${CORE_CHECKED:-false}" != true ]]; then python3 ../deploy/unit-tests.py; fi
     unset ABL_TEST_DSN
-    suites=(frontend-lists game-overview five-game forum-gift forum-install topic68-economy worker-barrier-test world-economy-gameplay user-activity user-cleanup craft-domain world-event-domain world-domain-regression world-build-input world-development-route world-rating world-telegram-reward world-npc-funding world-unified-budget)
+    suites=(frontend-lists game-overview five-game forum-gift forum-install topic68-economy worker-barrier-test world-economy-gameplay user-activity user-cleanup world-domain-regression world-development-route world-rating world-telegram-reward world-npc-funding world-unified-budget)
     if [[ "${CORE_CHECKED:-false}" != true ]]; then
       suites+=(api-route-catalog world-player-read auth-response telegram-auth daily-reward exchange-refund frontend-api-routing classic-craft-install world-economy-profile)
     fi
