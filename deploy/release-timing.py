@@ -71,6 +71,8 @@ def summarize(receipt, component, target, run, jobs, reported=None):
                     (j['started_at'] for j in checks if j.get('started_at')), default=None),
                 checks_ended_at=max((j['completed_at'] for j in checks if j.get('completed_at')), default=None),
                 activation_started_at=activation.get('started_at'), activation_ended_at=activation.get('completed_at'),
+                staging_started_at=steps.get('Stage frontend files on the server',{}).get('started_at'),
+                staging_ended_at=steps.get('Stage frontend files on the server',{}).get('completed_at'),
                 public_check_at=smoke.get('completed_at'), deploy_ready_at=ready, reported_at=reported,
                 seconds_to_ready=seconds(receipt['requested_at'], ready), seconds_to_report=total,
                 within_120_seconds=(total <= 120 if total is not None else None),

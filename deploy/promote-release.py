@@ -35,6 +35,17 @@ def changed_blobs(repo, base, head):
     return {path: git(repo, 'ls-tree', head, '--', path) for path in paths}
 
 
+def paired(release, target):
+    if set(release) != {'backend','frontend'}:
+        return False
+    front = release['frontend']
+    trailer = git(front['directory'], 'show','-s',f'--format=%(trailers:key=Ablakin-Backend-{target},valueonly)',
+                  front[target]['sha'])
+    if trailer and trailer != release['backend'][target]['sha']:
+        raise ValueError(f'Frontend expects a different {target} backend')
+    return bool(trailer)
+
+
 def validate(release, production):
     if not release or not set(release) <= REPOS.keys():
         raise ValueError('Specify backend and/or frontend')
@@ -147,11 +158,14 @@ def main():
         raise ValueError('Missing release id or command timestamp')
     release = json.loads(args.manifest.read_text(encoding='utf-8-sig'))
     validate(release, args.production)
+    environments = ['test','production'] if args.production else ['test']
+    parallel = {target: paired(release,target) for target in environments}
     if not args.apply:
         print('Validated release plan. No refs updated.')
         return
     os.environ.setdefault('GIT_TERMINAL_PROMPT','0')
-    for target in (['test','production'] if args.production else ['test']):
+    for target in environments:
+        pending = []
         for component in REPOS:
             if component not in release:
                 continue
@@ -159,7 +173,13 @@ def main():
             url = 'repos/fedornabilkin/'+REPOS[component]
             background_gate(url, component, spec[target]['sha'], spec[target].get('fix_run'))
             publish_ref(spec['directory'], url, 'test' if target == 'test' else 'master', spec[target])
-            await_publication(url, component, target, spec[target]['sha'], receipt, args.journal)
+            parameters = (url, component, target, spec[target]['sha'], receipt, args.journal)
+            if parallel[target]:
+                pending.append(parameters)
+            else:
+                await_publication(*parameters)
+        for parameters in pending:
+            await_publication(*parameters)
 
 
 if __name__ == '__main__':

@@ -3,6 +3,8 @@ import subprocess
 import tempfile
 import unittest
 import json
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from pathlib import Path
 from unittest.mock import patch, Mock
 
@@ -10,6 +12,30 @@ promote = runpy.run_path(str(Path(__file__).parents[1] / 'promote-release.py'))
 
 
 class PromoteTests(unittest.TestCase):
+    def test_two_competing_fast_forwards_keep_one_release_and_preserve_both_candidates(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root/'source'
+            subprocess.check_call(['git','init','-q',str(source)])
+            def git(*args):
+                return subprocess.check_output(['git','-C',str(source),*args],text=True).strip()
+            git('config','user.name','Fixture')
+            git('config','user.email','fixture@example.invalid')
+            git('commit','--allow-empty','-qm','base')
+            base = git('rev-parse','HEAD')
+            git('update-ref','refs/heads/test',base)
+            tree = git('rev-parse','HEAD^{tree}')
+            candidates = [git('commit-tree',tree,'-p',base,'-m',name) for name in ('one','two')]
+            barrier = Barrier(2)
+            def compete(sha):
+                barrier.wait(timeout=10)
+                return subprocess.run(['git','-C',str(source),'update-ref','refs/heads/test',sha,base],
+                                      capture_output=True,timeout=30).returncode
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                status = list(pool.map(compete,candidates))
+            self.assertEqual(status.count(0),1)
+            self.assertEqual(git('rev-parse','refs/heads/test'), candidates[status.index(0)])
+
     def test_one_command_orders_publications_and_stops_before_production_on_test_failure(self):
         run = promote['main']
         with tempfile.TemporaryDirectory() as folder:
@@ -25,7 +51,7 @@ class PromoteTests(unittest.TestCase):
                     if fail and component=='frontend' and target=='test':
                         raise RuntimeError('Test smoke failed')
                 with patch('sys.argv',['promote',str(manifest),'--production','--apply']), patch.dict(run.__globals__,
-                        {'validate':Mock(), 'publish_ref':Mock(), 'background_gate':Mock(), 'await_publication':check}):
+                        {'validate':Mock(), 'paired':lambda *_:True, 'publish_ref':Mock(), 'background_gate':Mock(), 'await_publication':check}):
                     if fail:
                         with self.assertRaises(RuntimeError):
                             run()
