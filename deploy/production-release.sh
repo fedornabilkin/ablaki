@@ -118,4 +118,7 @@ if [[ "$world_update" = true ]]; then
   rm -- "$control/world-release.pending"
   printf '[production-release] World migrations/profile verified; protected state preserved; operations resumed.\n'
 fi
+if [[ -f deploy/postgresql/cutover.sh ]]; then
+  bash deploy/postgresql/cutover.sh "$expected_sha"
+fi
 printf '[production-release] Checked release %s applied without world initialization.\n' "$expected_sha"

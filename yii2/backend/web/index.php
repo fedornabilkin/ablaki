@@ -18,4 +18,4 @@ $config = yii\helpers\ArrayHelper::merge(
     getLocalConfig(__DIR__ . '/../config/main-local.php')
 );
 
-(new yii\web\Application($config))->run();
+(new yii\web\Application(productionDatabaseConfig($config)))->run();

@@ -49,6 +49,13 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 15
     services:
+      cutover-postgres:
+        image: postgres:11
+        env:
+          POSTGRES_DB: cutover_ci
+          POSTGRES_PASSWORD: ci-only-root
+        ports: ['5432:5432']
+        options: --health-cmd="pg_isready -U postgres" --health-interval=5s --health-timeout=5s --health-retries=20
       mariadb:
         image: mariadb:10.1.48
         env:
@@ -77,6 +84,17 @@ jobs:
         run: |
           composer install --no-dev --no-interaction --prefer-dist --no-progress --optimize-autoloader
           composer check-platform-reqs --no-dev
+      - name: Check one-time MariaDB to PostgreSQL cutover
+        env:
+          MARIADB_CONTAINER: ${{ job.services.mariadb.id }}
+          COPY_FROM_DSN: mysql:host=127.0.0.1;port=3306;dbname=cutover_ci;charset=utf8mb4
+          COPY_FROM_PASSWORD: ci-only-root
+          COPY_TO_DSN: pgsql:host=127.0.0.1;dbname=cutover_ci
+          COPY_TO_USER: postgres
+          COPY_TO_PASSWORD: ci-only-root
+        run: |
+          docker exec "$MARIADB_CONTAINER" mysql -uroot -pci-only-root -e 'CREATE DATABASE cutover_ci CHARACTER SET utf8mb4'
+          php deploy/postgresql/test.php
       - name: Match production database character set and legacy InnoDB limits
         env:
           MARIADB_CONTAINER: ${{ job.services.mariadb.id }}
