@@ -20,11 +20,20 @@ class WallController extends FrontendController
     {
         $user = User::findOne(['username' => $login]);
 
-        new CookieService([
-            'name' => $this->cookieParams['refovod']['name'],
-            'value' => $user->id,
-            'expire' => $this->cookieParams['refovod']['expire'],
-        ]);
+        if (!$user) throw new \yii\web\NotFoundHttpException();
+        if (\Yii::$app->user->isGuest && User::getDb()->getTableSchema('referral_visit')) {
+            $first = \Yii::$app->request->cookies->getValue('wall_visit_token');
+            $visit = (new \common\services\referral\Invitations(User::getDb()))->visit($login,$first,false);
+            if ($visit && $first !== $visit['token']) {
+                \Yii::$app->response->cookies->add(new \yii\web\Cookie(['name'=>'wall_visit_token','value'=>$visit['token'],'expire'=>$visit['expires_at'],'httpOnly'=>true]));
+            }
+        } else {
+            new CookieService([
+                'name' => $this->cookieParams['refovod']['name'],
+                'value' => $user->id,
+                'expire' => $this->cookieParams['refovod']['expire'],
+            ]);
+        }
 
         return $this->render('index', ['user' => $user]);
     }

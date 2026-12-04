@@ -102,7 +102,16 @@ class SiteController extends Controller
         /** @var RegistrationForm $model */
         $model = Yii::createObject(RegistrationForm::class);
 
-        if ($model->load(Yii::$app->request->getBodyParams(), '') && $model->register()) {
+        $body = Yii::$app->request->getBodyParams();
+        $token = $body['wall_visit_token'] ?? null;
+        if ($model->load($body, '') && Yii::$app->db->transaction(function () use ($model, $token) {
+            if (!$model->register()) return false;
+            if (is_string($token) && strlen($token) === 64) {
+                $id = (new \yii\db\Query())->select('id')->from('user')->where(['username'=>$model->username])->scalar(Yii::$app->db);
+                (new \common\services\referral\Invitations(Yii::$app->db))->attach((int)$id,$token);
+            }
+            return true;
+        })) {
             $response['result'] = true;
             $response['user'] = ['username' => $model->username, 'email' => $model->email];
         } elseif (!$model->validate() || $model->hasErrors()) {

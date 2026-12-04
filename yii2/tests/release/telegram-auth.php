@@ -186,6 +186,27 @@ tgReject(fn() => $complete($boundLogin), 409, 'old completed login cannot replay
 tgReject(fn() => $service->complete($link['id'], $link['browser_secret'], $thirdId, $third->auth_key), 409, 'old completed link cannot replay after unlink');
 $approve($pendingLink, '555');
 tgReject(fn() => $service->complete($pendingLink['id'], $pendingLink['browser_secret'], $thirdId, $third->auth_key), 409, 'reopening old chat does not refresh revoked approval');
+$duplicateSignup = $start(); $approve($duplicateSignup, '555');
+tgReject(fn() => $complete($duplicateSignup), 409, 'previously linked Telegram cannot register a new site account');
+$otherOwner = (new TelegramAccounts())->create();
+$otherKey = User::findOne($otherOwner)->auth_key;
+$transfer = $service->start('link', false, $otherOwner, $otherKey)['request']; $approve($transfer, '555');
+tgReject(fn() => $service->complete($transfer['id'], $transfer['browser_secret'], $otherOwner, $otherKey), 409, 'previously unlinked Telegram cannot be transferred');
+tgCheck((new Query())->from('telegram_binding_history')->where(['user_id'=>$thirdId])->count() == 2, 'link and unlink each recorded once');
+// Expired approval rows can leave holes in legacy ownership. Retain the reservation permanently.
+$db->createCommand()->insert('auth_identity',['provider'=>'telegram','subject'=>'882001','revision'=>1,'created_at'=>time()])->execute();
+$db->createCommand()->insert('auth_identity',['provider'=>'telegram','subject'=>'882002','revision'=>0,'created_at'=>time()])->execute();
+$historical = $start(); $approve($historical,'882003');
+$db->createCommand()->update('telegram_auth_request',['status'=>'completed','result_user_id'=>$thirdId,'completed_at'=>time()],['id'=>$historical['id']])->execute();
+$db->createCommand()->update('auth_identity',['revision'=>1],['subject'=>'882003'])->execute();
+$backfill = new m261204_110000_telegram_binding_history(['db'=>$db]);
+ob_start(); try { $backfill->up(); $backfill->up(); } finally { ob_end_clean(); }
+$key = static fn($subject) => \common\services\auth\TelegramBindings::key($subject);
+tgCheck((new Query())->from('telegram_binding_owner')->where(['identity_hash'=>$key('882001'),'owner_id'=>null])->exists($db),'unknown previous owner is reserved');
+tgCheck(!(new Query())->from('telegram_binding_owner')->where(['identity_hash'=>$key('882002')])->exists($db),'an abandoned approval is not a binding');
+tgCheck((new Query())->from('telegram_binding_history')->where(['identity_hash'=>$key('882003'),'user_id'=>$thirdId])->count()==1,'recoverable generation imported once');
+$ambiguous = $service->start('link',false,$otherOwner,$otherKey)['request']; $approve($ambiguous,'882001');
+tgReject(fn() => $service->complete($ambiguous['id'],$ambiguous['browser_secret'],$otherOwner,$otherKey),409,'historically ambiguous Telegram cannot be rebound');
 $freshLink = $service->start('link', false, $thirdId, $third->auth_key)['request']; $approve($freshLink, '555');
 tgCheck($service->complete($freshLink['id'], $freshLink['browser_secret'], $thirdId, $third->auth_key)['linked'], 'new explicit binding works after unlink');
 $boundLogin = $start(false); $approve($boundLogin, '555'); $complete($boundLogin);
@@ -302,7 +323,8 @@ try {
     tgCheck($installer->actionInstall() === 0 && $installer->actionInstall() === 0, 'deployment migrations are repeatable');
     $versions = (new Query())->select('version')->from('migration')->where(['<>', 'version', 'm000000_000000_base'])->column();
     sort($versions);
-    tgCheck($versions === ['m261104_120000_telegram_auth', 'm261106_120000_telegram_settings', 'm261106_140000_telegram_unlink'], 'only the three Telegram migrations enter deployment history');
+    tgCheck($versions === ['m261104_120000_telegram_auth', 'm261106_120000_telegram_settings', 'm261106_140000_telegram_unlink', 'm261204_110000_telegram_binding_history'], 'only the four Telegram migrations enter deployment history');
     tgCheck((new Query())->from('user')->count() === $accountsBeforeInstall && !$settings->read()['enabled'], 'deployment preserves accounts and the disabled provider');
 } finally { putenv('TELEGRAM_AUTH_INSTALL'); }
 echo "Telegram authentication lifecycle passed.\n";
+require __DIR__.'/referral-registration-cases.php';

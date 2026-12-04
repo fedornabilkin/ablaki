@@ -2,7 +2,7 @@
 namespace api\services;
 
 use api\modules\v1\models\User;
-use common\services\auth\TelegramConfig;
+use common\services\auth\{TelegramBindings, TelegramConfig};
 use common\services\user\PasswordVerifier;
 use yii\db\Connection;
 use yii\db\Query;
@@ -95,9 +95,9 @@ final class TelegramAuthService
         });
     }
 
-    public function complete(string $id, string $proof, ?int $userId, ?string $authKey): array
+    public function complete(string $id, string $proof, ?int $userId, ?string $authKey, ?string $wallToken = null): array
     {
-        return $this->db->transaction(function () use ($id, $proof, $userId, $authKey) {
+        return $this->db->transaction(function () use ($id, $proof, $userId, $authKey, $wallToken) {
             $row = $this->browserRequest($id, $proof, $userId, $authKey, true);
             if ($row['status'] === 'completed') {
                 // A lost HTTP response can be retried briefly, but a logout/key rotation revokes it.
@@ -132,10 +132,18 @@ final class TelegramAuthService
                 $resolvedUser = $identity['user_id'] ? (int)$identity['user_id'] : null;
                 if ($resolvedUser === null) {
                     if (!(bool)$row['allow_signup']) throw new ConflictHttpException('Telegram ещё не привязан. Войдите паролем и привяжите его в профиле либо разрешите создание нового аккаунта.');
+                    if ($identity['revision'] > 0 || (new Query())->from(TelegramBindings::OWNERS)
+                        ->where(['identity_hash'=>TelegramBindings::key($row['subject'])])->exists($this->db)) {
+                        throw new ConflictHttpException('Этот Telegram уже использовался. Войдите в прежний аккаунт по паролю.');
+                    }
                     $resolvedUser = $this->accounts->create();
+                    (new \common\services\referral\Invitations($this->db))->attach($resolvedUser,$wallToken);
                 }
                 $this->lock('{{%user}}', ['id' => $resolvedUser]);
                 $response = $this->accounts->session($resolvedUser);
+            }
+            if ($identity['user_id'] === null) {
+                (new TelegramBindings($this->db))->bind(array_replace($identity,['username'=>$row['username']]), $resolvedUser);
             }
             $this->db->createCommand()->update(self::IDENTITIES, [
                 'user_id' => $resolvedUser, 'username' => $row['username'],
@@ -169,6 +177,7 @@ final class TelegramAuthService
                 throw new ForbiddenHttpException('Неверный пароль аккаунта. Для отвязки нужен действующий вход по паролю.');
             }
             if ($identity) {
+                (new TelegramBindings($this->db))->record($identity, $userId, 'unlinked');
                 $this->db->createCommand()->update(self::IDENTITIES, [
                     'user_id' => null, 'username' => null, 'revision' => (int)$identity['revision'] + 1,
                 ], ['id' => $identity['id']])->execute();

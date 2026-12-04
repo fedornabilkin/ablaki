@@ -73,6 +73,7 @@ $cfg = [
             'rules' => [
                 'auth/telegram/<action:config|identity|start|status|complete|cancel|unlink>' => 'telegram-auth/<action>',
                 'auth/telegram/bot/<action:register|prepare|confirm>' => 'telegram-auth/bot-<action>',
+                'referral/<action:visit|wall|handle|dashboard|preference|email|verify|claim>' => 'referral/<action>',
                 'login' => 'site/login',
                 'login-key/<key:[\w\-]+>' => 'site/login-key',
                 'logout' => 'site/logout',

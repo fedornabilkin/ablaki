@@ -976,7 +976,7 @@
       "created": 1601813006654,
       "url": "{{ baseUrl }}/registration",
       "name": "Registration",
-      "description": "",
+      "description": "Необязательный wall_visit_token связывает приглашение только с новым аккаунтом.",
       "method": "POST",
       "body": {
         "mimeType": "application/json",
@@ -7649,7 +7649,12 @@
       "description": "Карточки главной. Допустимые kind: all, orel, saper, duel, five.",
       "method": "GET",
       "body": {},
-      "parameters": [{"name": "kind", "value": "all"}],
+      "parameters": [
+        {
+          "name": "kind",
+          "value": "all"
+        }
+      ],
       "headers": [],
       "authentication": {
         "type": "bearer",
@@ -12960,7 +12965,7 @@
       "name": "My connected Telegram",
       "url": "{{ baseUrl }}/auth/telegram/identity",
       "method": "GET",
-      "description": "For anonymous requests disable Bearer authentication. For binding use the original site session. Secrets belong in a private environment.\nAlso returns nullable world_reward: stable Telegram inventory gift, claim status and items. No Telegram ID is exposed.",
+      "description": "For anonymous requests disable Bearer authentication. For binding use the original site session. Secrets belong in a private environment.\nAlso returns nullable world_reward: stable Telegram inventory gift, claim status and items. No Telegram ID is exposed. binding_history contains the last 20 changes for the authenticated account.",
       "body": {},
       "headers": [],
       "parameters": [],
@@ -13109,7 +13114,7 @@
       "name": "Complete in browser",
       "url": "{{ baseUrl }}/auth/telegram/complete",
       "method": "POST",
-      "description": "For anonymous requests disable Bearer authentication. For binding use the original site session. Secrets belong in a private environment.",
+      "description": "For anonymous requests disable Bearer authentication. For binding use the original site session. Secrets belong in a private environment. Необязательный wall_visit_token связывает приглашение только с новым аккаунтом.",
       "body": {
         "mimeType": "application/json",
         "text": "{\n  \"request_id\": \"{{ _.telegram_request_id }}\",\n  \"browser_secret\": \"{{ _.telegram_browser_secret }}\"\n}"
@@ -13686,6 +13691,288 @@
         "disabled": false
       },
       "metaSortKey": 139,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
+    },
+    {
+      "_id": "fld_e07323a8a70f59bc96852e86aca93b49",
+      "parentId": "wrk_26ad32cf982e470088560000269f804b",
+      "modified": 1638906287944,
+      "created": 1631733677140,
+      "name": "Приглашения и конкурсные ящики",
+      "description": "Реферальные стены, личные начисления и история выдачи.",
+      "environment": {},
+      "environmentPropertyOrder": {},
+      "metaSortKey": -1631733677140,
+      "_type": "request_group"
+    },
+    {
+      "_id": "req_cf1133e5dafd54d1833025bdc63dfe22",
+      "parentId": "fld_e07323a8a70f59bc96852e86aca93b49",
+      "modified": 1673207792276,
+      "created": 1673170191716,
+      "url": "{{ baseUrl }}/referral/wall",
+      "name": "Публичная стена",
+      "description": "",
+      "method": "GET",
+      "body": {},
+      "parameters": [
+        {
+          "name": "name",
+          "value": "player"
+        }
+      ],
+      "headers": [],
+      "authentication": {},
+      "metaSortKey": -1624685997116.0312,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
+    },
+    {
+      "_id": "req_891efa3461855e1caff765b540a17c1c",
+      "parentId": "fld_e07323a8a70f59bc96852e86aca93b49",
+      "modified": 1673207783322,
+      "created": 1673170405867,
+      "url": "{{ baseUrl }}/referral/visit",
+      "name": "Посещение стены",
+      "description": "",
+      "method": "POST",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"login\": \"player\",\n  \"choose\": false\n}"
+      },
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {},
+      "metaSortKey": -1624685997166.0312,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
+    },
+    {
+      "_id": "req_984485e9e05f533b99f73e5c2b7f88f5",
+      "parentId": "fld_e07323a8a70f59bc96852e86aca93b49",
+      "modified": 1673207792276,
+      "created": 1673170191716,
+      "url": "{{ baseUrl }}/referral/dashboard",
+      "name": "Мой кабинет",
+      "description": "verified и telegram_status показывают подтверждение через Telegram. Для view=prizes ответ содержит период и название конкурса, после открытия также названия и количество позиций.",
+      "method": "GET",
+      "body": {},
+      "parameters": [
+        {
+          "name": "view",
+          "value": "prizes"
+        },
+        {
+          "name": "page",
+          "value": "1"
+        }
+      ],
+      "headers": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.bearer }}",
+        "disabled": false
+      },
+      "metaSortKey": -1624685997116.0312,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
+    },
+    {
+      "_id": "req_03441b134c115c20a2ecf6f97a7cbee1",
+      "parentId": "fld_e07323a8a70f59bc96852e86aca93b49",
+      "modified": 1673207783322,
+      "created": 1673170405867,
+      "url": "{{ baseUrl }}/referral/handle",
+      "name": "Адрес моей стены",
+      "description": "",
+      "method": "POST",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"name\": \"my_camp\"\n}"
+      },
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.bearer }}",
+        "disabled": false
+      },
+      "metaSortKey": -1624685997166.0312,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
+    },
+    {
+      "_id": "req_b7a73bd351755fb591d77628d435f72e",
+      "parentId": "fld_e07323a8a70f59bc96852e86aca93b49",
+      "modified": 1673207783322,
+      "created": 1673170405867,
+      "url": "{{ baseUrl }}/referral/preference",
+      "name": "Участие в приглашениях",
+      "description": "",
+      "method": "POST",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"enabled\": true\n}"
+      },
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.bearer }}",
+        "disabled": false
+      },
+      "metaSortKey": -1624685997166.0312,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
+    },
+    {
+      "_id": "req_542be5a05abc5058859dceb61cbe96ee",
+      "parentId": "fld_e07323a8a70f59bc96852e86aca93b49",
+      "modified": 1673207783322,
+      "created": 1673170405867,
+      "url": "{{ baseUrl }}/referral/email",
+      "name": "Отправить код (устарело)",
+      "description": "Возвращает 410. Для участия привяжите Telegram в профиле.",
+      "method": "POST",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"email\": \"player@example.org\"\n}"
+      },
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.bearer }}",
+        "disabled": false
+      },
+      "metaSortKey": -1624685997166.0312,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
+    },
+    {
+      "_id": "req_fd57c5c12a935f2ab18a1f120e7ac74d",
+      "parentId": "fld_e07323a8a70f59bc96852e86aca93b49",
+      "modified": 1673207783322,
+      "created": 1673170405867,
+      "url": "{{ baseUrl }}/referral/verify",
+      "name": "Подтвердить почту (устарело)",
+      "description": "Возвращает 410. Для участия привяжите Telegram в профиле.",
+      "method": "POST",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"code\": \"\"\n}"
+      },
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.bearer }}",
+        "disabled": false
+      },
+      "metaSortKey": -1624685997166.0312,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
+    },
+    {
+      "_id": "req_2249ee2b2e7159f18d414f50bdec352d",
+      "parentId": "fld_e07323a8a70f59bc96852e86aca93b49",
+      "modified": 1673207783322,
+      "created": 1673170405867,
+      "url": "{{ baseUrl }}/referral/claim",
+      "name": "Открыть ящик",
+      "description": "",
+      "method": "POST",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"prize_id\": 1\n}"
+      },
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.bearer }}",
+        "disabled": false
+      },
+      "metaSortKey": -1624685997166.0312,
       "isPrivate": false,
       "settingStoreCookies": true,
       "settingSendCookies": true,
