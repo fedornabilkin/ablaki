@@ -34,7 +34,8 @@ WITH doses AS (
     SELECT user_id, joined_at FROM world_membership WHERE world_id = :world
 )
 SELECT json_build_object('section', 'character', 'kind', CASE WHEN u.username = 'bot' THEN 'npc' ELSE 'player' END,
-    'member', m.user_id IS NOT NULL, 'player_actor', a.id IS NOT NULL, 'blocked', u.blocked_at IS NOT NULL,
+    'member', m.user_id IS NOT NULL, 'player_actor', a.id IS NOT NULL,
+    'block_marker', CASE WHEN u.blocked_at IS NULL THEN 'null' WHEN u.blocked_at = 0 THEN 'zero' ELSE 'set' END,
     'last_seen', to_timestamp(greatest(m.joined_at, extract(epoch FROM u.latest_activity::timestamp AT TIME ZONE 'Europe/Moscow'))),
     'phase', s.phase, 'tick', to_timestamp(nullif(s.tick_at, 0)), 'due', to_timestamp(nullif(s.due_at, 0)),
     'effect_until', to_timestamp(nullif(s.until_at, 0)), 'has_work_step', s.step_id IS NOT NULL,
