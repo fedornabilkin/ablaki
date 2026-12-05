@@ -45,7 +45,8 @@ class ReleasePlanTests(unittest.TestCase):
                 self.assertTrue(all(plan.classify([path], force=True).values()))
 
     def test_ci_tools_select_the_suites_they_run(self):
-        self.assertEqual({key for key, enabled in plan.classify(['.github/workflows/database-inventory.yml']).items() if enabled}, {'checks'})
+        for path in ('.github/workflows/database-inventory.yml', 'deploy/postgresql/world-autonomy.sql'):
+            self.assertEqual({key for key, enabled in plan.classify([path]).items() if enabled}, {'checks'})
         for path in ('deploy/postgresql/inventory.py','deploy/postgresql/environment.py'):
             self.assertTrue(plan.classify([path])['publish'])
         for path in ('deploy/release-plan.py', 'deploy/tests/release-plan.py'):

@@ -1,5 +1,11 @@
 name: Production database inventory
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      world_autonomy:
+        description: Read character states, elixir stock and automation jobs in the active world
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -21,6 +27,7 @@ jobs:
           DEPLOY_USER: ${{ secrets.BACKEND_DEPLOY_USER }}
           DEPLOY_SSH_KEY: ${{ secrets.BACKEND_DEPLOY_SSH_KEY }}
           DEPLOY_KNOWN_HOSTS: ${{ secrets.BACKEND_DEPLOY_KNOWN_HOSTS }}
+          WORLD_AUTONOMY: ${{ inputs.world_autonomy }}
         run: |
           set -Eeuo pipefail
           umask 077
@@ -28,12 +35,18 @@ jobs:
           install -d -m 700 "$HOME/.ssh"
           printf '%s\n' "$DEPLOY_SSH_KEY" | tr -d '\r' > "$HOME/.ssh/deploy_key"
           printf '%s\n' "$DEPLOY_KNOWN_HOSTS" | tr -d '\r' > "$HOME/.ssh/known_hosts"
-          ssh -i "$HOME/.ssh/deploy_key" -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=yes \
-            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" 'python3 -B -' \
-            < deploy/postgresql/inventory.py > "$RUNNER_TEMP/instances.json"
-          python3 -m json.tool "$RUNNER_TEMP/instances.json" > /dev/null
+          remote=(ssh -i "$HOME/.ssh/deploy_key" -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=yes
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST")
+          mkdir "$RUNNER_TEMP/database-inventory"
+          if [[ "$WORLD_AUTONOMY" == true ]]; then
+            "${remote[@]}" "docker exec -i --user postgres -e PGOPTIONS=-cdefault_transaction_read_only=on ablaki-pg-production sh -ec 'exec psql -X -w -qAt -v ON_ERROR_STOP=1 -U \"\${POSTGRES_USER:-postgres}\" -d ablaki_production'" \
+              < deploy/postgresql/world-autonomy.sql > "$RUNNER_TEMP/database-inventory/world-autonomy.jsonl"
+          else
+            "${remote[@]}" 'python3 -B -' < deploy/postgresql/inventory.py > "$RUNNER_TEMP/database-inventory/instances.json"
+            python3 -m json.tool "$RUNNER_TEMP/database-inventory/instances.json" > /dev/null
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: database-inventory
-          path: ${{ runner.temp }}/instances.json
+          path: ${{ runner.temp }}/database-inventory/
           retention-days: 7
