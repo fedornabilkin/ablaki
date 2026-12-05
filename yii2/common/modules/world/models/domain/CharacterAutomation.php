@@ -26,7 +26,9 @@ final class CharacterAutomation
     {
         $query = (new Query())->from(['m'=>'world_membership'])->innerJoin(['u'=>'user'],'u.id=m.user_id')
             ->innerJoin(['a'=>'game_actor'],'a.user_id=m.user_id')->where(['m.world_id'=>$world,'a.kind'=>'player']);
-        if (isset($this->db->getTableSchema('user')->columns['blocked_at'])) $query->andWhere(['u.blocked_at'=>null]);
+        if (isset($this->db->getTableSchema('user')->columns['blocked_at'])) {
+            $query->andWhere(['or', ['u.blocked_at'=>null], ['u.blocked_at'=>0]]);
+        }
         return $query;
     }
 
