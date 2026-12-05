@@ -15,6 +15,10 @@ if (!UserActivity::available($db)) {
     $db->createCommand()->addColumn('user','latest_activity',$db->getSchema()->createColumnSchemaBuilder('datetime'))->execute();
 }
 $db->schema->refresh();
+if (!$db->getTableSchema('user')->getColumn('blocked_at')) {
+    $db->createCommand()->addColumn('user','blocked_at',$db->getSchema()->createColumnSchemaBuilder('integer'))->execute();
+    $db->schema->refresh();
+}
 if (!$db->getTableSchema('user')->getColumn('auth_key')) {
     $db->createCommand()->addColumn('user','auth_key',$db->getSchema()->createColumnSchemaBuilder('string',64))->execute();
     $db->schema->refresh();
@@ -33,6 +37,28 @@ try {
     $db->createCommand()->update('user',['latest_activity'=>UserActivity::date($start-600)],['id'=>$freshUser])->execute();
     $key = ['user_id'=>$freshUser,'world_id'=>$world];
     $engine = new CharacterAutomation($db);
+    $eligibility = $db->beginTransaction();
+    try {
+        $owner = ['type'=>CharacterAutomation::JOB, 'owner_user_id'=>$freshUser];
+        $jobs = (new Query())->from('game_job')->where($owner);
+        $db->createCommand()->delete('world_automation', $key)->execute();
+        $db->createCommand()->delete('game_job', $owner)->execute();
+        $db->createCommand()->update('user', ['blocked_at'=>$start], ['id'=>$freshUser])->execute();
+        $engine->discover();
+        economyCheck(!$jobs->exists($db), 'discovery skips a blocked player');
+        foreach ([null, 0] as $unblocked) {
+            $db->createCommand()->update('user', ['blocked_at'=>$unblocked], ['id'=>$freshUser])->execute();
+            $engine->discover();
+            $engine->discover();
+            economyCheck((int)$jobs->count('*', $db) === 1, 'discovery queues one job for either unblocked marker');
+            $db->createCommand()->delete('game_job', $owner)->execute();
+        }
+        $engine->discover();
+        $job = $jobs->one($db);
+        $db->createCommand()->update('user', ['blocked_at'=>$start], ['id'=>$freshUser])->execute();
+        $engine->perform(['world'=>$world, 'user'=>$freshUser], $job);
+        economyCheck(!(new Query())->from('world_automation')->where($key)->exists($db), 'blocking after discovery prevents the queued tick');
+    } finally { $eligibility->rollBack(); }
     $tick = static function () use ($engine,$world,$freshUser) {
         $engine->perform(['world'=>$world,'user'=>$freshUser],['owner_user_id'=>$freshUser]);
         return $engine->view($freshUser);
