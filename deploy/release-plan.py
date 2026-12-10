@@ -60,9 +60,11 @@ def classify(paths, known=True, force=False):
         # These tools and tests run in minimum with no external database or image.
         if (re.fullmatch(r'yii2/tests/unit/[^/]+-test\.php', path) or path in (
                 'yii2/tests/unit/isolation.php', 'deploy/unit-tests.py', 'deploy/tests/api-http.py',
-                'yii2/tests/release/fixtures/http-entry.php')):
+                'yii2/tests/release/fixtures/http-entry.php',
+                'deploy/tests/pipeline.sh', 'deploy/tests/production-release.sh', 'deploy/tests/world-socket-route.py')):
             continue
-        if path.startswith('yii2/tests/') or path == 'deploy/backend-checks.sh':
+        if path.startswith('yii2/tests/') or path in ('.github/workflows/backend-full.yml',
+                'deploy/backend-checks.sh', 'deploy/tests/http_fixture.py', 'deploy/tests/release-api.py'):
             plan['database'] = plan['portable'] = True
             continue
         plan['publish'] = True
