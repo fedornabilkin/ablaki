@@ -2,7 +2,8 @@
 // Included by the isolated routing suite.
 $batch = $db->beginTransaction();
 try {
-    $db->createCommand('CREATE TABLE IF NOT EXISTS game_five_hod (id INTEGER PRIMARY KEY, game_five_id INTEGER)')->execute();
+    $primaryKey = $db->getQueryBuilder()->getColumnType('pk');
+    $db->createCommand('CREATE TABLE IF NOT EXISTS game_five_hod (id ' . $primaryKey . ', game_five_id INTEGER)')->execute();
     $db->schema->refresh();
     foreach (['orel', 'saper', 'duel', 'five'] as $kind) {
         $table = 'game_' . $kind;
@@ -54,7 +55,7 @@ try {
     routeCheck(count($top) === 2 && isset($top[0]['person']['rating'], $top[0]['created_at'], $top[0]['last_login_at'])
         && !isset($top[0]['email'], $top[0]['password_hash'], $top[0]['person']['credit'], $top[0]['person']['balance']), 'ranking includes public profiles and dates without private account fields');
     $db->createCommand('ALTER TABLE forum_comment_gift RENAME TO forum_comment_gift_modern')->execute();
-    $db->createCommand('CREATE TABLE forum_comment_gift (id INTEGER PRIMARY KEY, comment_id INTEGER, user_id INTEGER, created_at INTEGER)')->execute();
+    $db->createCommand('CREATE TABLE forum_comment_gift (id ' . $primaryKey . ', comment_id INTEGER, user_id INTEGER, created_at INTEGER)')->execute();
     $db->createCommand('INSERT INTO forum_comment_gift SELECT id, comment_id, user_id, created_at FROM forum_comment_gift_modern')->execute();
     $db->schema->refresh(); Yii::$app->cache->flush();
     routeCheck(dispatch('GET', 'v1/stat')[1]['periods']['forum']['credits'] === ['total'=>8,'today'=>5,'yesterday'=>3],

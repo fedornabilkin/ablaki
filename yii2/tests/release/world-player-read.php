@@ -1,11 +1,12 @@
 <?php
+require_once __DIR__ . '/fixtures/database.php';
 // Projection contracts only: an isolated in-memory fixture, no gameplay or production database.
 defined('YII_ENABLE_ERROR_HANDLER') || define('YII_ENABLE_ERROR_HANDLER', false);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 require dirname(__DIR__, 2) . '/vendor/yiisoft/yii2/Yii.php';
 Yii::setAlias('@common', dirname(__DIR__, 2) . '/common');
 $app = new yii\console\Application(['id' => 'player-read-test', 'basePath' => dirname(__DIR__, 2),
-    'components' => ['db' => ['class' => yii\db\Connection::class, 'dsn' => 'sqlite::memory:']]]);
+    'components' => ['db' => fixtureDatabase()]]);
 $db = $app->db;
 foreach ([
     'craft_category (id INTEGER PRIMARY KEY, name TEXT)',
@@ -71,7 +72,8 @@ $publish(7, 'world.mining.completed', 'batch');
 $publish(8, 'world.construction.finished', 'private-camp');
 $publish(9, 'world.construction.finished', 'private-building');
 $publish(11, 'world.construction.finished', 'other-world');
-$db->createCommand('CREATE TABLE world_registry (id INTEGER PRIMARY KEY, active_world_id INTEGER, schema_version INTEGER, world_read INTEGER)')->execute();
+$primaryKey = $db->getQueryBuilder()->getColumnType('pk');
+$db->createCommand('CREATE TABLE world_registry (id ' . $primaryKey . ', active_world_id INTEGER, schema_version INTEGER, world_read INTEGER)')->execute();
 $db->createCommand()->insert('world_registry', ['id' => 1, 'active_world_id' => 1, 'schema_version' => common\modules\world\models\domain\WorldFlags::SCHEMA_VERSION, 'world_read' => 1])->execute();
 $modes = $db->beginTransaction();
 try {
@@ -156,10 +158,10 @@ $check($fact === ['version' => 1, 'type' => $source['event_type'], 'server_time'
     'items' => [['code' => 'stone', 'name' => 'Камень', 'quantity' => 2]]], 'only factual fields are written to the chronicle');
 
 foreach ([
-    'user (id INTEGER PRIMARY KEY, blocked_at INTEGER)',
+    '{{user}} (id INTEGER PRIMARY KEY, blocked_at INTEGER)',
     'persone (user_id INTEGER PRIMARY KEY)',
     'game_outbox (id TEXT PRIMARY KEY, event_type TEXT)',
-    'game_notification (id INTEGER PRIMARY KEY, user_id INTEGER, notification_type TEXT, source_event_id TEXT, title TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER, read_at INTEGER)',
+    'game_notification (id ' . $primaryKey . ', user_id INTEGER, notification_type TEXT, source_event_id TEXT, title TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER, read_at INTEGER)',
     'notification_preference (user_id INTEGER, notification_type TEXT, channel TEXT, enabled INTEGER)',
 ] as $schema) $db->createCommand('CREATE TABLE ' . $schema)->execute();
 $db->createCommand()->insert('user', ['id' => 1])->execute();

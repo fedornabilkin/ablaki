@@ -1,6 +1,7 @@
 <?php
+require_once __DIR__ . '/fixtures/database.php';
 
-// Real login actions and serializer, using only an in-memory SQLite database.
+// Real login actions and serializer, using an isolated database.
 defined('YII_ENABLE_ERROR_HANDLER') || define('YII_ENABLE_ERROR_HANDLER', false);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 require dirname(__DIR__, 2) . '/vendor/yiisoft/yii2/Yii.php';
@@ -24,13 +25,12 @@ function authResponseCheck(bool $condition, string $message): void
 
 function authWithoutPasswordWrites(Application $app, string $action, array $params = [])
 {
-    $before = $app->db->createCommand('SELECT * FROM user ORDER BY id')->queryAll();
+    $before = $app->db->createCommand('SELECT * FROM {{user}} ORDER BY id')->queryAll();
     $protected = array_diff(array_keys($before[0]), ['last_login_at', 'latest_activity', 'auth_key']);
-    $app->db->pdo->exec('CREATE TRIGGER reject_login_writes BEFORE UPDATE OF '
-        . implode(', ', $protected) . ' ON user BEGIN SELECT RAISE(ABORT, \'login must not write passwords\'); END');
+    fixtureTrigger($app->db, 'reject_login_writes', 'UPDATE OF ' . implode(', ', $protected), 'user', 'login must not write passwords');
     try {
         $result = $app->runAction('site/' . $action, $params);
-        $after = $app->db->createCommand('SELECT * FROM user ORDER BY id')->queryAll();
+        $after = $app->db->createCommand('SELECT * FROM {{user}} ORDER BY id')->queryAll();
         foreach ($before as &$row) unset($row['last_login_at'], $row['latest_activity'], $row['auth_key']);
         unset($row);
         foreach ($after as &$row) unset($row['last_login_at'], $row['latest_activity'], $row['auth_key']);
@@ -38,7 +38,7 @@ function authWithoutPasswordWrites(Application $app, string $action, array $para
         authResponseCheck($before === $after, 'login preserves passwords and profile data while retaining the existing token flow');
         return $result;
     } finally {
-        $app->db->createCommand('DROP TRIGGER reject_login_writes')->execute();
+        dropFixtureTrigger($app->db, 'reject_login_writes', 'user');
     }
 }
 
@@ -58,7 +58,7 @@ $app = new Application([
         'debug' => false,
     ]],
     'components' => [
-        'db' => ['class' => \yii\db\Connection::class, 'dsn' => 'sqlite::memory:'],
+        'db' => fixtureDatabase(),
         'request' => ['cookieValidationKey' => 'fixture-only', 'scriptFile' => __FILE__, 'scriptUrl' => '/index.php', 'hostInfo' => 'http://test.invalid'],
         'user' => ['identityClass' => User::class, 'enableSession' => false, 'enableAutoLogin' => false],
         'response' => ['class' => FixtureJsonResponse::class, 'format' => \yii\web\Response::FORMAT_JSON],
@@ -73,13 +73,14 @@ $app = new Application([
 $app->request->getHeaders()->set('Accept', 'application/json');
 $db = $app->db;
 try {
-    $db->createCommand('CREATE TABLE user (id INTEGER PRIMARY KEY, username TEXT, email TEXT,
+    $primaryKey = $db->getQueryBuilder()->getColumnType('pk');
+    $db->createCommand('CREATE TABLE {{user}} (id ' . $primaryKey . ', username TEXT, email TEXT,
         password_hash TEXT, auth_key TEXT, created_at INTEGER, updated_at INTEGER,
-        last_login_at INTEGER, latest_activity DATETIME, confirmed_at INTEGER, blocked_at INTEGER)')->execute();
-    $db->createCommand('CREATE TABLE persone (id INTEGER PRIMARY KEY, user_id INTEGER UNIQUE,
+        last_login_at INTEGER, latest_activity TIMESTAMP, confirmed_at INTEGER, blocked_at INTEGER)')->execute();
+    $db->createCommand('CREATE TABLE persone (id ' . $primaryKey . ', user_id INTEGER UNIQUE,
         bonus_count INTEGER DEFAULT 0, refovod INTEGER DEFAULT 0, rating NUMERIC DEFAULT 0,
         balance NUMERIC DEFAULT 0, credit NUMERIC DEFAULT 0)')->execute();
-    $db->createCommand('CREATE TABLE forum_comment_gift (id INTEGER PRIMARY KEY, amount INTEGER NOT NULL DEFAULT 1, comment_id INTEGER, user_id INTEGER, recipient_id INTEGER, created_at INTEGER)')->execute();
+    $db->createCommand('CREATE TABLE forum_comment_gift (id ' . $primaryKey . ', amount INTEGER NOT NULL DEFAULT 1, comment_id INTEGER, user_id INTEGER, recipient_id INTEGER, created_at INTEGER)')->execute();
     $db->createCommand("INSERT INTO forum_comment_gift (id,comment_id,user_id,recipient_id,created_at) VALUES (1,1,1,2,1),(2,2,1,2,2),(3,3,2,1,3)")->execute();
     $db->createCommand()->insert('user', [
         'id' => 1, 'username' => 'FixtureUser', 'email' => 'fixture@example.invalid',
@@ -92,6 +93,8 @@ try {
         'rating' => 1.25, 'balance' => 123.5, 'credit' => 7,
     ])->execute();
 
+    $db->createCommand()->resetSequence('user')->execute();
+    $db->createCommand()->resetSequence('persone')->execute();
     foreach ([false, true] as $hasDescription) {
         $expectedDescription = $hasDescription ? 'Existing profile text' : null;
         if ($hasDescription) {
@@ -103,7 +106,7 @@ try {
         foreach (['login-key', 'login'] as $action) {
             $app->user->setIdentity(null);
             $app->response->setStatusCode(200);
-            $key = $db->createCommand('SELECT auth_key FROM user WHERE id=1')->queryScalar();
+            $key = $db->createCommand('SELECT auth_key FROM {{user}} WHERE id=1')->queryScalar();
             $_SERVER['REQUEST_METHOD'] = $action === 'login' ? 'POST' : 'GET';
             $app->request->setBodyParams(['login' => 'FixtureUser', 'password' => 'fixture-password', 'rememberMe' => 0]);
             $response = authWithoutPasswordWrites($app, $action, $action === 'login-key' ? ['key' => $key] : []);
@@ -116,8 +119,8 @@ try {
                 && (float)$response['user']['person']['credit'] === 7.0, 'owner receives email and account values');
             authResponseCheck($response['user']['person']['forum_credits_sent'] === 2,
                 'profile statistics counts sent gifts and excludes received gifts');
-            authResponseCheck($response['token'] === $db->createCommand('SELECT auth_key FROM user WHERE id=1')->queryScalar(), 'returned token matches persisted credentials');
-            authResponseCheck(\common\services\user\UserActivity::timestamp($db->createCommand('SELECT latest_activity FROM user WHERE id=1')->queryScalar()) >= time() - 5, 'successful login updates persistent activity');
+            authResponseCheck($response['token'] === $db->createCommand('SELECT auth_key FROM {{user}} WHERE id=1')->queryScalar(), 'returned token matches persisted credentials');
+            authResponseCheck(\common\services\user\UserActivity::timestamp($db->createCommand('SELECT latest_activity FROM {{user}} WHERE id=1')->queryScalar()) >= time() - 5, 'successful login updates persistent activity');
             if ($action === 'login-key') authResponseCheck($response['token'] !== $key, 'existing key rotation is preserved');
             else authResponseCheck($response['token'] === $key, 'password login preserves an existing key');
         }
@@ -142,7 +145,7 @@ try {
         $app->request->setBodyParams(['login' => 'FixtureUser', 'password' => 'fixture-password']);
         $response = authWithoutPasswordWrites($app, 'login');
         authResponseCheck(is_string($response['token']) && strlen($response['token']) >= 32
-            && $response['token'] === $db->createCommand('SELECT auth_key FROM user WHERE id=1')->queryScalar(),
+            && $response['token'] === $db->createCommand('SELECT auth_key FROM {{user}} WHERE id=1')->queryScalar(),
             'password login repairs an empty token and persists it before returning');
         authResponseCheck(User::findIdentityByAccessToken($response['token'])->id === 1,
             'issued token authenticates subsequent API requests');
@@ -157,16 +160,16 @@ try {
     }
     authResponseCheck(in_array(1, \common\services\user\PresenceService::todayIds(), true),
         'successful login records activity without a presence table');
-    $db->pdo->exec("CREATE TRIGGER reject_token BEFORE UPDATE OF auth_key ON user BEGIN SELECT RAISE(IGNORE); END");
-    $key = $db->createCommand('SELECT auth_key FROM user WHERE id=1')->queryScalar();
+    fixtureTrigger($db, 'reject_token', 'UPDATE OF auth_key', 'user', null);
+    $key = $db->createCommand('SELECT auth_key FROM {{user}} WHERE id=1')->queryScalar();
     try {
         $app->runAction('site/login-key', ['key' => $key]);
         throw new RuntimeException('An unpersisted token must not be returned');
     } catch (\yii\base\Exception $expected) {
-        authResponseCheck($db->createCommand('SELECT auth_key FROM user WHERE id=1')->queryScalar() === $key,
+        authResponseCheck($db->createCommand('SELECT auth_key FROM {{user}} WHERE id=1')->queryScalar() === $key,
             'failed credential write never returns a new unusable token');
     }
-    $db->pdo->exec('DROP TRIGGER reject_token');
+    dropFixtureTrigger($db, 'reject_token', 'user');
     require __DIR__ . '/legacy-auth-cases.php';
     require __DIR__ . '/auth-algorithm-cases.php';
     require __DIR__ . '/admin-auth-cases.php';

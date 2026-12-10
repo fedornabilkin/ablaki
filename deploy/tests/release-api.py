@@ -25,7 +25,6 @@ class ReleaseApi(unittest.TestCase):
         self.checked_by_http = set()
         if environment['ABLAKIN_HTTP_TEST_DSN']:
             reset = [php, str(fixtures.parent / 'reset-ci-database.php')]
-            subprocess.run(reset, check=True, timeout=60)
             self.addCleanup(subprocess.run, reset, check=True, timeout=60)
         fixture = server(**environment)
         self.port, self.directory = fixture.__enter__()
@@ -188,11 +187,11 @@ class MigrationCoverage(unittest.TestCase):
 
 
 if __name__ == '__main__':
-    if '--database' in sys.argv:
-        sys.argv.remove('--database')
+    if '--database' in sys.argv or os.environ.get('ABL_TEST_DSN'):
+        if '--database' in sys.argv:
+            sys.argv.remove('--database')
         dsn = os.environ.get('ABL_TEST_DSN')
-        if dsn not in ('mysql:host=127.0.0.1;port=3306;dbname=ablakin_ci',
-                       'pgsql:host=127.0.0.1;port=5432;dbname=ablakin_ci'):
+        if dsn != 'pgsql:host=127.0.0.1;port=5432;dbname=ablakin_ci':
             sys.exit('--database requires the dedicated loopback ablakin_ci database')
         environment['ABLAKIN_HTTP_TEST_DSN'] = dsn
     result = unittest.main(verbosity=2, exit=False).result

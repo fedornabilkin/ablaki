@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/fixtures/database.php';
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 require dirname(__DIR__, 2) . '/vendor/yiisoft/yii2/Yii.php';
@@ -7,11 +8,12 @@ Yii::setAlias('@common', dirname(__DIR__, 2) . '/common');
 $app = new \yii\console\Application([
     'id' => 'exchange-refund-test',
     'basePath' => dirname(__DIR__, 2),
-    'components' => ['db' => ['class' => \yii\db\Connection::class, 'dsn' => 'sqlite::memory:']],
+    'components' => ['db' => fixtureDatabase()],
 ]);
 $db = $app->db;
-$db->createCommand('CREATE TABLE persone (id INTEGER PRIMARY KEY, user_id INTEGER)')->execute();
-$db->createCommand('CREATE TABLE credit_exchange (id INTEGER PRIMARY KEY, user_id INTEGER,
+$primaryKey = $db->getQueryBuilder()->getColumnType('pk');
+$db->createCommand('CREATE TABLE persone (id ' . $primaryKey . ', user_id INTEGER)')->execute();
+$db->createCommand('CREATE TABLE credit_exchange (id ' . $primaryKey . ', user_id INTEGER,
     user_buyer INTEGER, credit NUMERIC, amount NUMERIC, type TEXT)')->execute();
 $db->createCommand("INSERT INTO credit_exchange VALUES
     (1, 1, 0, 900, 7, 'sell'), (2, 1, 0, 40, 3, 'buy'),

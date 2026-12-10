@@ -93,11 +93,11 @@ class PromoteTests(unittest.TestCase):
         gate = promote['background_gate']
         runs = {'workflow_runs':[dict(id=10,html_url='test-run')]}
         jobs = {'jobs':[dict(name='Deploy backend to test',conclusion='success'),
-                        dict(name='Extended checks after test deployment / MySQL',conclusion='failure')]}
+                        dict(name='Extended checks after test deployment / PostgreSQL',conclusion='failure')]}
         fix = dict(head_sha='candidate',conclusion='success',event='push',head_branch='feature/recover',
                    head_repository={'full_name':'fedornabilkin/ablaki'}, path='.github/workflows/backend.yml')
         for repair, checks, accepted in [(None, [], False), (20, [], False),
-                (20, [dict(name='Required checks / MySQL',conclusion='success')], True)]:
+                (20, [dict(name='Required checks / PostgreSQL',conclusion='success')], True)]:
             with self.subTest(repair=repair, accepted=accepted), patch.dict(gate.__globals__, {
                     'gh':Mock(side_effect=[runs,jobs,fix,{'jobs':checks}])}):
                 if accepted:

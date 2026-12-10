@@ -3,7 +3,7 @@
 use yii\db\Connection;
 use yii\db\Query;
 
-/** Use the migrated SQLite world supplied by world-domain-regression. */
+/** Use the migrated world fixture supplied by world-domain-regression. */
 function checkNotificationApiCases(Connection $db, string $token): void
 {
     $tx = $db->beginTransaction();

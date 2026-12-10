@@ -1,5 +1,6 @@
 <?php
-// Disposable SQLite only; no application configuration, credentials or live balances.
+require_once __DIR__ . '/fixtures/database.php';
+// Disposable test database; no application configuration, credentials or live balances.
 define('YII_ENABLE_ERROR_HANDLER', false);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 require dirname(__DIR__, 2) . '/vendor/yiisoft/yii2/Yii.php';
@@ -21,7 +22,7 @@ $app = new \yii\console\Application([
     'id' => 'topic68-economy', 'basePath' => dirname(__DIR__, 2),
     'modules' => ['user' => ['class' => \dektrium\user\Module::class]],
     'components' => [
-        'db' => ['class' => \yii\db\Connection::class, 'dsn' => 'sqlite::memory:'],
+        'db' => fixtureDatabase(),
         'request' => ['class' => \yii\web\Request::class, 'cookieValidationKey' => 'test-only', 'scriptFile' => __FILE__, 'scriptUrl' => '/index.php'],
         'user' => ['class' => \yii\web\User::class, 'identityClass' => User::class, 'enableSession' => false],
         'i18n' => ['translations' => ['*' => ['class' => \yii\i18n\PhpMessageSource::class, 'basePath' => '@common/messages']]],
@@ -124,7 +125,7 @@ foreach ([[60,10,null,true], [59.99,10,null,false], [60,10,time()-60,false], [60
 
 $app->user->setIdentity(User::findOne(1));
 $db->createCommand()->update('persone', ['credit'=>20], ['user_id'=>1])->execute();
-$db->pdo->exec("CREATE TRIGGER fail_transfer BEFORE INSERT ON credit_transfer BEGIN SELECT RAISE(ABORT, 'injected transfer failure'); END");
+fixtureTrigger($db, 'fail_transfer', 'INSERT', 'credit_transfer', 'injected transfer failure');
 $before = $count('history_balance');
 try { $service->create(new CreditTransfer(['amount'=>5,'count'=>3])); throw new LogicException('Failure expected'); }
 catch (\yii\db\Exception $expected) {}

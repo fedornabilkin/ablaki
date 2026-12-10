@@ -1,5 +1,5 @@
 <?php
-/** Minimal active casino shared by game dispatch tests in disposable SQLite databases. */
+/** Minimal active casino shared by game dispatch tests in disposable databases. */
 function installCasinoFixture(\yii\db\Connection $db, array $visitors): void
 {
     foreach ([

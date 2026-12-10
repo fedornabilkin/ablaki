@@ -1,5 +1,5 @@
 <?php
-// Included by classic-craft on disposable SQLite, MySQL and PostgreSQL.
+// Included by classic-craft on the disposable test database.
 $repairTx = $db->beginTransaction();
 try {
     $inventory = new \common\modules\world\modules\craft\models\domain\CraftInventory($s);

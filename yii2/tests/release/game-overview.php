@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/fixtures/database.php';
 
 defined('YII_DEBUG') or define('YII_DEBUG', true);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -24,7 +25,7 @@ $app = new \yii\console\Application([
     'timeZone' => 'Europe/Moscow',
     'modules' => ['user' => ['class' => \dektrium\user\Module::class]],
     'components' => [
-        'db' => ['class' => \yii\db\Connection::class, 'dsn' => 'sqlite::memory:'],
+        'db' => fixtureDatabase(),
         'request' => ['class' => \yii\web\Request::class, 'cookieValidationKey' => 'test-only', 'scriptFile' => __FILE__, 'scriptUrl' => '/index.php'],
         'user' => ['class' => \yii\web\User::class, 'identityClass' => \common\models\user\User::class, 'enableSession' => false],
         'i18n' => ['translations' => ['*' => ['class' => \yii\i18n\PhpMessageSource::class, 'basePath' => '@common/messages']]],
@@ -39,17 +40,18 @@ $identity = new class extends \yii\base\BaseObject implements \yii\web\IdentityI
 };
 $app->user->setIdentity($identity);
 $db = $app->db;
-$db->createCommand('CREATE TABLE user (id INTEGER PRIMARY KEY, username TEXT)')->execute();
-$db->createCommand("INSERT INTO user VALUES (1, 'First'), (2, 'Second'), (3, 'Third')")->execute();
-$db->createCommand('CREATE TABLE persone (id INTEGER PRIMARY KEY, user_id INTEGER, rating NUMERIC, bonus_count INTEGER, refovod INTEGER, description TEXT, balance NUMERIC, credit NUMERIC)')->execute();
+$primaryKey = $db->getQueryBuilder()->getColumnType('pk');
+$db->createCommand('CREATE TABLE {{user}} (id ' . $primaryKey . ', username TEXT)')->execute();
+$db->createCommand("INSERT INTO {{user}} VALUES (1, 'First'), (2, 'Second'), (3, 'Third')")->execute();
+$db->createCommand('CREATE TABLE persone (id ' . $primaryKey . ', user_id INTEGER, rating NUMERIC, bonus_count INTEGER, refovod INTEGER, description TEXT, balance NUMERIC, credit NUMERIC)')->execute();
 $db->createCommand("INSERT INTO persone VALUES (1,1,12.3456,4,3,'Public description',999,888),(2,2,54.5,2,1,'Opponent',777,666)")->execute();
-$db->createCommand('CREATE TABLE forum_comment_gift (id INTEGER PRIMARY KEY, amount INTEGER NOT NULL DEFAULT 1, user_id INTEGER)')->execute();
+$db->createCommand('CREATE TABLE forum_comment_gift (id ' . $primaryKey . ', amount INTEGER NOT NULL DEFAULT 1, user_id INTEGER)')->execute();
 $db->createCommand('INSERT INTO forum_comment_gift (id,user_id) VALUES (1,1)')->execute();
-$db->createCommand('CREATE TABLE game_orel (id INTEGER PRIMARY KEY, user_id INTEGER, user_gamer INTEGER,
+$db->createCommand('CREATE TABLE game_orel (id ' . $primaryKey . ', user_id INTEGER, user_gamer INTEGER,
     kon NUMERIC, type INTEGER, hod INTEGER, created_at INTEGER, updated_at INTEGER)')->execute();
-$db->createCommand('CREATE TABLE game_saper (id INTEGER PRIMARY KEY, user_id INTEGER, user_gamer INTEGER,
+$db->createCommand('CREATE TABLE game_saper (id ' . $primaryKey . ', user_id INTEGER, user_gamer INTEGER,
     kon NUMERIC, etap INTEGER, created_at INTEGER, time_over_at INTEGER)')->execute();
-$db->createCommand('CREATE TABLE history_balance (id INTEGER PRIMARY KEY, user_id INTEGER, type TEXT,
+$db->createCommand('CREATE TABLE history_balance (id ' . $primaryKey . ', user_id INTEGER, type TEXT,
     balance_up NUMERIC, credit_up NUMERIC, created_at INTEGER)')->execute();
 $from = (new DateTimeImmutable('2026-09-05 00:00:00', new DateTimeZone('Europe/Moscow')))->getTimestamp();
 $until = $from + 86400;
@@ -115,9 +117,9 @@ $fields = $recent[0]->toArray();
 check($fields['win'] === true && $fields['completed_at'] !== null && !isset($fields['pole1']), 'completed mine DTO contains the outcome and time without exposing mines');
 $own = $saperActions['my']['prepareDataProvider'](null, [])->getModels()[0]->toArray();
 check($own['win'] === null && $own['username_gamer'] === null, 'available game serialization tolerates a missing opponent and does not invent a winner');
-$db->createCommand('CREATE TABLE game_duel (id INTEGER PRIMARY KEY, user_id INTEGER, user_gamer INTEGER,
+$db->createCommand('CREATE TABLE game_duel (id ' . $primaryKey . ', user_id INTEGER, user_gamer INTEGER,
     kon NUMERIC, u1 INTEGER, u2 INTEGER, b1 INTEGER, b2 INTEGER, created_at INTEGER, updated_at INTEGER)')->execute();
-$db->createCommand('CREATE TABLE game_five (id INTEGER PRIMARY KEY, user_id INTEGER, user_gamer INTEGER,
+$db->createCommand('CREATE TABLE game_five (id ' . $primaryKey . ', user_id INTEGER, user_gamer INTEGER,
     kon NUMERIC, status TEXT, user_amount INTEGER, gamer_amount INTEGER, created_at INTEGER, updated_at INTEGER)')->execute();
 foreach (['duel' => \common\modules\games\apiControllers\DuelController::class, 'five' => \common\modules\games\apiControllers\FiveController::class] as $kind => $controllerClass) {
     $defaults = $kind === 'duel' ? ['u1' => 1, 'u2' => 2, 'b1' => 2, 'b2' => 3] : ['status' => 'user', 'user_amount' => 21, 'gamer_amount' => 5];
@@ -150,7 +152,7 @@ foreach (['duel' => \common\modules\games\apiControllers\DuelController::class, 
 }
 // Public objects include real profiles while private identity/account fields stay private.
 foreach (['email', 'auth_key', 'password_hash'] as $column) {
-    $db->createCommand('ALTER TABLE user ADD COLUMN ' . $column . " TEXT DEFAULT 'private-value'")->execute();
+    $db->createCommand('ALTER TABLE {{user}} ADD COLUMN ' . $column . " TEXT DEFAULT 'private-value'")->execute();
 }
 $db->schema->refresh();
 $today = (new DateTimeImmutable('today', new DateTimeZone('Europe/Moscow')))->getTimestamp();
@@ -223,7 +225,7 @@ foreach (['five', 'duel', 'orel', 'saper'] as $kind) {
     unset($game);
     check($cards[$kind] === $legacy, $kind . ' homepage cards preserve participants, results and ordering');
 }
-$db->createCommand('CREATE TABLE period_boundary (id INTEGER PRIMARY KEY, completed_at INTEGER)')->execute();
+$db->createCommand('CREATE TABLE period_boundary (id ' . $primaryKey . ', completed_at INTEGER)')->execute();
 foreach ([0, -1, -86400, -86401, -6*86400, -6*86400-1, -29*86400, -29*86400-1, 86400] as $id => $offset) {
     $db->createCommand()->insert('period_boundary', ['id' => $id, 'completed_at' => $today + $offset])->execute();
 }
@@ -232,4 +234,4 @@ foreach (['today' => [0], 'yesterday' => [1,2], 'week' => [0,1,2,3,4], 'month' =
     \common\modules\games\service\HistoryPeriod::apply($query, 'completed_at', $period, $today + 100);
     check(array_map('intval', $query->column()) === $ids, $period . ' includes lower midnight and excludes upper midnight');
 }
-echo "Read-only checks use SQLite in memory; no live game or account was changed.\n";
+echo "Read-only game overview checks passed.\n";

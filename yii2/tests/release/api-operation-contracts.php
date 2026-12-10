@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/fixtures/database.php';
 use api\filters\Auth;
 use yii\base\ActionEvent;
 use yii\web\HttpException;
@@ -55,10 +56,10 @@ function checkApiOperations($app, array $rows): void
     require_once __DIR__ . '/api-dispatch.php';
     $app->set('user', ['class' => yii\web\User::class, 'identityClass' => ApiContractIdentity::class, 'enableSession' => false]);
     $app->set('response', ['class' => FixtureJsonResponse::class]);
-    $app->set('db', ['class' => yii\db\Connection::class, 'dsn' => 'sqlite::memory:']);
+    $app->set('db', fixtureDatabase());
     $app->setRuntimePath(sys_get_temp_dir() . '/ablakin-api-contracts-' . bin2hex(random_bytes(6)));
     $app->request->setHostInfo('http://fixture.invalid');
-    $app->db->createCommand('CREATE TABLE user (id INTEGER PRIMARY KEY)')->execute();
+    $app->db->createCommand('CREATE TABLE {{user}} (id ' . $app->db->getQueryBuilder()->getColumnType('pk') . ')')->execute();
 
     $inventory = [];
     foreach ($rows as $row) {

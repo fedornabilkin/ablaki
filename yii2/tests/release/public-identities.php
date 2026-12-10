@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/fixtures/database.php';
 // Public owner projection: isolated in-memory database, no application config.
 define('YII_ENABLE_ERROR_HANDLER', false);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -9,7 +10,7 @@ use common\services\user\UserActivity;
 
 $app = new yii\console\Application([
     'id' => 'public-identities-test', 'basePath' => dirname(__DIR__, 2),
-    'components' => ['db' => ['class' => yii\db\Connection::class, 'dsn' => 'sqlite::memory:', 'tablePrefix' => 'identity_test_']],
+    'components' => ['db' => fixtureDatabase() + ['tablePrefix' => 'identity_test_']],
 ]);
 $db = $app->db;
 $db->createCommand()->createTable('{{%user}}', ['id' => 'pk', 'username' => 'string', 'latest_activity' => 'datetime', 'auth_key' => 'string', 'password_hash' => 'string'])->execute();

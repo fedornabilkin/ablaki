@@ -1,6 +1,7 @@
 <?php
+require_once __DIR__ . '/fixtures/database.php';
 
-// Standalone regression checks using a disposable SQLite database, never application .env.
+// Standalone regression checks using a disposable test database, never application .env.
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 require dirname(__DIR__, 2) . '/vendor/yiisoft/yii2/Yii.php';
 Yii::setAlias('@common', dirname(__DIR__, 2) . '/common');
@@ -11,9 +12,9 @@ use yii\db\Connection;
 
 function connection(string $file): Connection
 {
-    $db = new Connection(['dsn' => 'sqlite:' . $file]);
+    $db = \Yii::createObject(fixtureDatabase('sqlite:' . $file));
     $db->open();
-    $db->createCommand('PRAGMA busy_timeout = 15000')->execute();
+    if ($db->driverName === 'sqlite') $db->createCommand('PRAGMA busy_timeout = 15000')->execute();
     return $db;
 }
 
@@ -34,12 +35,13 @@ $file = tempnam(sys_get_temp_dir(), 'ablakin-rewards-');
 $processes = [];
 try {
     $db = connection($file);
-    $db->createCommand('CREATE TABLE persone (id INTEGER PRIMARY KEY, user_id INTEGER UNIQUE,
+    $primaryKey = $db->getQueryBuilder()->getColumnType('pk');
+    $db->createCommand('CREATE TABLE persone (id ' . $primaryKey . ', user_id INTEGER UNIQUE,
         credit NUMERIC NOT NULL, balance NUMERIC NOT NULL, rating NUMERIC NOT NULL)')->execute();
-    $db->createCommand('CREATE TABLE history_balance (id INTEGER PRIMARY KEY, user_id INTEGER,
+    $db->createCommand('CREATE TABLE history_balance (id ' . $primaryKey . ', user_id INTEGER,
         credit NUMERIC, balance NUMERIC, credit_up NUMERIC, balance_up NUMERIC,
         type TEXT, comment TEXT, created_at INTEGER)')->execute();
-    $db->createCommand('CREATE TABLE history_rating (id INTEGER PRIMARY KEY, user_id INTEGER,
+    $db->createCommand('CREATE TABLE history_rating (id ' . $primaryKey . ', user_id INTEGER,
         rating NUMERIC, rating_up NUMERIC, type TEXT, comment TEXT, created_at INTEGER)')->execute();
     $db->createCommand("INSERT INTO persone VALUES (1, 1, 10, 5, 2), (2, 2, 10, 5, 2), (3, 3, 10, 5, 2)")->execute();
     $service = new DailyRewardService($db);
@@ -71,43 +73,30 @@ try {
     check($service->claimCredit(1, 1), 'previous day does not block the next reward');
 
     $db->createCommand("DELETE FROM history_balance WHERE user_id=3")->execute();
-    $db->pdo->exec("CREATE TRIGGER fail_history BEFORE INSERT ON history_balance
-        WHEN NEW.user_id = 3 BEGIN SELECT RAISE(ABORT, 'injected history failure'); END");
+    fixtureTrigger($db, 'fail_history', 'INSERT', 'history_balance', 'injected history failure', 'NEW.user_id = 3');
     try { $service->claimCredit(3, 1); throw new RuntimeException('Expected history failure'); }
     catch (\yii\db\Exception $expected) { /* The failure must escape the transaction. */ }
     check((float)$db->createCommand('SELECT credit FROM persone WHERE id=3')->queryScalar() === 10.0,
         'history failure leaves credit unchanged');
-    $db->createCommand('DROP TRIGGER fail_history')->execute();
+    dropFixtureTrigger($db, 'fail_history', 'history_balance');
 
-    $db->pdo->exec("CREATE TRIGGER fail_credit BEFORE UPDATE OF credit ON persone
-        WHEN NEW.user_id = 3 AND NEW.credit > OLD.credit
-        BEGIN SELECT RAISE(ABORT, 'injected credit failure'); END");
+    fixtureTrigger($db, 'fail_credit', 'UPDATE OF credit', 'persone', 'injected credit failure', 'NEW.user_id = 3 AND NEW.credit > OLD.credit');
     try { $service->claimCredit(3, 1); throw new RuntimeException('Expected credit failure'); }
     catch (\yii\db\Exception $expected) { /* History must be rolled back as well. */ }
     check((int)$db->createCommand('SELECT COUNT(*) FROM history_balance WHERE user_id=3')->queryScalar() === 0,
         'credit failure rolls back the inserted history');
-    $db->createCommand('DROP TRIGGER fail_credit')->execute();
+    dropFixtureTrigger($db, 'fail_credit', 'persone');
     check($service->claimCredit(3, 1), 'failed operation can be retried successfully');
-    $db->pdo->exec("CREATE TRIGGER fail_rating BEFORE UPDATE OF rating ON persone
-        WHEN NEW.user_id = 3 BEGIN SELECT RAISE(ABORT, 'injected rating failure'); END");
+    fixtureTrigger($db, 'fail_rating', 'UPDATE OF rating', 'persone', 'injected rating failure', 'NEW.user_id = 3');
     try { $service->claimRating(3, .01); throw new RuntimeException('Expected rating failure'); }
     catch (\yii\db\Exception $expected) {}
     check((int)$db->createCommand('SELECT COUNT(*) FROM history_rating WHERE user_id=3')->queryScalar() === 0
         && (float)$db->createCommand('SELECT rating FROM persone WHERE id=3')->queryScalar() === 2.0, 'rating failure rolls back its history');
-    $db->createCommand('DROP TRIGGER fail_rating')->execute();
+    dropFixtureTrigger($db, 'fail_rating', 'persone');
 
     $start = microtime(true) + 1;
     for ($i = 0; $i < 8; $i++) {
-        $args = [PHP_BINARY, '-n', '-d', 'extension_dir=' . ini_get('extension_dir')];
-        // -n also disables Ubuntu's modular PHP extensions needed by Yii workers.
-        foreach (['pdo', 'ctype', 'json', 'iconv', 'mbstring'] as $extension) {
-            if (is_file(ini_get('extension_dir') . '/' . $extension . '.so')
-                || is_file(ini_get('extension_dir') . '/php_' . $extension . '.dll')) {
-                $args = array_merge($args, ['-d', 'extension=' . $extension]);
-            }
-        }
-        $args = array_merge($args, ['-d', 'extension=pdo_sqlite', __FILE__, 'worker', $file, (string)$start]);
-        $command = implode(' ', array_map('escapeshellarg', $args));
+        $command = [PHP_BINARY, '-c', php_ini_loaded_file(), __FILE__, 'worker', $file, (string)$start];
         $pipes = [];
         $process = proc_open($command, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
             $pipes, null, null, ['bypass_shell' => PHP_OS_FAMILY === 'Windows']);
@@ -131,7 +120,7 @@ try {
         'concurrent requests create exactly one history row');
     check((float)$db->createCommand('SELECT credit FROM persone WHERE id=2')->queryScalar() === 11.0,
         'concurrent requests change credit exactly once');
-    echo "Daily reward regression checks passed (SQLite). PostgreSQL/MySQL row locking needs its own integration run.\n";
+    echo "Daily reward and concurrent claim checks passed.\n";
 } finally {
     foreach ($processes as [$process, $pipes]) {
         if (is_resource($process)) { proc_terminate($process); proc_close($process); }

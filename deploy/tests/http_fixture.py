@@ -6,7 +6,6 @@ import os
 from pathlib import Path
 import re
 import shutil
-import sqlite3
 import subprocess
 import tempfile
 import time
@@ -53,15 +52,15 @@ def server(**environment):
         raise RuntimeError("Install PHP CLI or set PHP_BINARY to its executable.")
     with tempfile.TemporaryDirectory(prefix="ablakin-http-") as directory:
         fixture = Path(directory)
-        with sqlite3.connect(fixture / "fixture.sqlite") as db:
-            db.execute("CREATE TABLE user (id INTEGER PRIMARY KEY, auth_key TEXT, confirmed_at INTEGER, "
-                       "blocked_at INTEGER, latest_activity DATETIME, last_login_at INTEGER)")
-            db.execute("INSERT INTO user (id, auth_key, confirmed_at) VALUES (1, 'http-fixture-member', 1)")
-        db.close()
+        (fixture / "http-fixture").touch()
+        dsn = environment.get("ABLAKIN_HTTP_TEST_DSN") or os.environ.get("ABL_TEST_DSN", "")
+        env = {**os.environ, **environment, "ABLAKIN_HTTP_FIXTURE": directory, "ABL_TEST_DSN": dsn}
+        if dsn or os.environ.get("GITHUB_ACTIONS"):
+            subprocess.run([php, str(router.parent.parent / "reset-ci-database.php")], env=env, check=True)
+        subprocess.run([php, str(router.parent / "release-api.php"), "http-user"], env=env, check=True)
         with (fixture / "server.log").open("wb") as log:
             process = subprocess.Popen([php, "-S", "127.0.0.1:0", "-t", directory, str(router)],
-                                       env={**os.environ, "ABLAKIN_HTTP_TEST_DSN": "", **environment,
-                                            "ABLAKIN_HTTP_FIXTURE": directory},
+                                       env=env,
                                        stdout=log, stderr=subprocess.STDOUT)
             try:
                 deadline = time.monotonic() + 8

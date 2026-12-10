@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/fixtures/database.php';
 // Exercise the real installer against an isolated database, without application credentials.
 define('YII_ENABLE_ERROR_HANDLER',false);
 require dirname(__DIR__,2).'/vendor/autoload.php';
@@ -7,7 +8,7 @@ Yii::setAlias('@common',dirname(__DIR__,2).'/common');
 Yii::setAlias('@console',dirname(__DIR__,2).'/console');
 error_reporting(E_ALL & ~E_DEPRECATED);
 $app=new \yii\console\Application(['id'=>'craft-install-tests','basePath'=>dirname(__DIR__,2),
-    'components'=>['db'=>['class'=>\yii\db\Connection::class,'dsn'=>'sqlite::memory:']]]);
+    'components'=>['db'=>fixtureDatabase()]]);
 $db=$app->db;
 $db->createCommand()->createTable('user',['id'=>'pk'])->execute();
 $db->createCommand()->insert('user',['id'=>321])->execute();

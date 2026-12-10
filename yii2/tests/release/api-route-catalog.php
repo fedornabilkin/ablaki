@@ -1,5 +1,5 @@
 <?php
-// Enumerate real URL rules. The default CLI run also exercises their contracts on disposable SQLite.
+// Enumerate real URL rules. The default CLI run also exercises their contracts on a disposable database.
 defined('YII_ENABLE_ERROR_HANDLER') || define('YII_ENABLE_ERROR_HANDLER', false);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 require dirname(__DIR__, 2) . '/vendor/yiisoft/yii2/Yii.php';

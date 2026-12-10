@@ -1,8 +1,9 @@
 <?php
+require_once __DIR__ . '/fixtures/database.php';
 /** All setup is confined to the disposable release fixture. */
 if (($argv[1] ?? '') === 'market-worker') {
     $dsn = getenv('ABL_TEST_DSN');
-    if (!is_string($dsn) || !preg_match('/^(mysql|pgsql):host=127\.0\.0\.1;port=(3306|5432|33316);dbname=ablakin_ci$/D', $dsn)) throw new RuntimeException('Isolated market database required.');
+    if ($dsn !== FIXTURE_POSTGRES) throw new RuntimeException('Isolated market database required.');
     define('YII_ENABLE_ERROR_HANDLER', false); $root = dirname(__DIR__, 2);
     require $root . '/vendor/autoload.php'; require $root . '/vendor/yiisoft/yii2/Yii.php'; require __DIR__ . '/worker-barrier.php';
     Yii::setAlias('@common', $root . '/common');

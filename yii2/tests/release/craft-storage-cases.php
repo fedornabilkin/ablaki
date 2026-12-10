@@ -1,6 +1,6 @@
 <?php
 use yii\db\Query;
-// Included in the real engine suite on SQLite and the allowlisted MySQL/PostgreSQL CI database.
+// Included in the real engine suite on the disposable test database.
 $storageTx=$db->beginTransaction();
 $migrationTx=$db->beginTransaction();
 $db->createCommand()->delete('craft_capacity',['user_id'=>9002])->execute();

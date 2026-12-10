@@ -1,0 +1,52 @@
+name: Production database inventory
+on:
+  workflow_dispatch:
+    inputs:
+      world_autonomy:
+        description: Read character states, elixir stock and automation jobs in the active world
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  inventory:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-22.04
+    environment: production-backend
+    timeout-minutes: 8
+    concurrency:
+      group: production-backend
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+      - name: Read database inventories and application connection identities
+        shell: bash
+        env:
+          DEPLOY_HOST: ${{ secrets.BACKEND_DEPLOY_HOST }}
+          DEPLOY_PORT: ${{ secrets.BACKEND_DEPLOY_PORT }}
+          DEPLOY_USER: ${{ secrets.BACKEND_DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.BACKEND_DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.BACKEND_DEPLOY_KNOWN_HOSTS }}
+          WORLD_AUTONOMY: ${{ inputs.world_autonomy }}
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ && "$DEPLOY_USER" =~ ^[a-z_][a-z0-9_-]*$ && "$DEPLOY_PORT" =~ ^[0-9]{1,5}$ ]]
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$DEPLOY_SSH_KEY" | tr -d '\r' > "$HOME/.ssh/deploy_key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" | tr -d '\r' > "$HOME/.ssh/known_hosts"
+          remote=(ssh -i "$HOME/.ssh/deploy_key" -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=yes
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST")
+          mkdir "$RUNNER_TEMP/database-inventory"
+          if [[ "$WORLD_AUTONOMY" == true ]]; then
+            "${remote[@]}" "docker exec -i --user postgres -e PGOPTIONS=-cdefault_transaction_read_only=on ablaki-pg-production sh -ec 'exec psql -X -w -qAt -v ON_ERROR_STOP=1 -U \"\${POSTGRES_USER:-postgres}\" -d ablaki_production'" \
+              < deploy/postgresql/world-autonomy.sql > "$RUNNER_TEMP/database-inventory/world-autonomy.jsonl"
+          else
+            "${remote[@]}" 'python3 -B -' < deploy/postgresql/inventory.py > "$RUNNER_TEMP/database-inventory/instances.json"
+            python3 -m json.tool "$RUNNER_TEMP/database-inventory/instances.json" > /dev/null
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: database-inventory
+          path: ${{ runner.temp }}/database-inventory/
+          retention-days: 7

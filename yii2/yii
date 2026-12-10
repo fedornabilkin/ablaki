@@ -19,6 +19,6 @@ $config = yii\helpers\ArrayHelper::merge(
     getLocalConfig(__DIR__ . '/console/config/main-local.php')
 );
 
-$application = new yii\console\Application($config);
+$application = new yii\console\Application(productionDatabaseConfig($config));
 $exitCode = $application->run();
 exit($exitCode);

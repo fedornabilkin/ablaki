@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/fixtures/database.php';
 
 defined('YII_ENABLE_ERROR_HANDLER') || define('YII_ENABLE_ERROR_HANDLER', false);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -46,7 +47,7 @@ $app = new \yii\web\Application([
     'modules' => array_merge($api['modules'], ['user' => ['class' => \dektrium\user\Module::class],
         'world' => ['class' => \common\modules\world\Module::class, 'flags' => ['world_read' => true]]]), 'container' => $api['container'],
     'components' => [
-        'db' => ['class' => \yii\db\Connection::class, 'dsn' => 'sqlite::memory:'],
+        'db' => fixtureDatabase(),
         'request' => ['class' => \yii\web\Request::class, 'cookieValidationKey' => 'test', 'scriptFile' => __FILE__, 'scriptUrl' => '/index.php'],
         'response' => ['class' => \yii\web\Response::class, 'format' => \yii\web\Response::FORMAT_JSON],
         'user' => ['class' => \yii\web\User::class, 'identityClass' => FiveIdentity::class, 'enableSession' => false],
@@ -56,17 +57,18 @@ $app = new \yii\web\Application([
     ],
 ]);
 $db = $app->db;
+$primaryKey = $db->getQueryBuilder()->getColumnType('pk');
 foreach ([
-    'user' => 'id INTEGER PRIMARY KEY, username TEXT, email TEXT, created_at INTEGER, last_login_at INTEGER',
-    'persone' => 'id INTEGER PRIMARY KEY, user_id INTEGER, credit NUMERIC, balance NUMERIC, rating NUMERIC, bonus_count INTEGER, refovod INTEGER, description TEXT',
-    'game_five' => 'id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, user_gamer INTEGER, kon NUMERIC, status TEXT, user_amount INTEGER, gamer_amount INTEGER, created_at INTEGER, updated_at INTEGER',
-    'game_five_hod' => 'id INTEGER PRIMARY KEY AUTOINCREMENT, game_five_id INTEGER, user_id INTEGER, user_gamer INTEGER, user_ball INTEGER, gamer_ball INTEGER, status TEXT, user_amount INTEGER, gamer_amount INTEGER, created_at INTEGER',
-    'history_balance' => 'id INTEGER PRIMARY KEY, user_id INTEGER, balance NUMERIC, credit NUMERIC, balance_up NUMERIC, credit_up NUMERIC, type TEXT, comment TEXT, created_at INTEGER',
-    'history_rating' => 'id INTEGER PRIMARY KEY, user_id INTEGER, rating NUMERIC, rating_up NUMERIC, type TEXT, comment TEXT, created_at INTEGER',
-    'comission' => 'id INTEGER PRIMARY KEY, type TEXT, amount NUMERIC, created_at INTEGER',
-    'forum_comment_gift' => 'id INTEGER PRIMARY KEY, user_id INTEGER, amount INTEGER NOT NULL DEFAULT 1',
-] as $table => $columns) $db->createCommand('CREATE TABLE ' . $table . ' (' . $columns . ')')->execute();
-$db->createCommand("INSERT INTO user VALUES (1,'Creator','private1',1,1),(2,'Player','private2',1,1),(3,'Other','private3',1,1)")->execute();
+    'user' => 'id ' . $primaryKey . ', username TEXT, email TEXT, created_at INTEGER, last_login_at INTEGER',
+    'persone' => 'id ' . $primaryKey . ', user_id INTEGER, credit NUMERIC, balance NUMERIC, rating NUMERIC, bonus_count INTEGER, refovod INTEGER, description TEXT',
+    'game_five' => 'id ' . $primaryKey . ', user_id INTEGER, user_gamer INTEGER, kon NUMERIC, status TEXT, user_amount INTEGER, gamer_amount INTEGER, created_at INTEGER, updated_at INTEGER',
+    'game_five_hod' => 'id ' . $primaryKey . ', game_five_id INTEGER, user_id INTEGER, user_gamer INTEGER, user_ball INTEGER, gamer_ball INTEGER, status TEXT, user_amount INTEGER, gamer_amount INTEGER, created_at INTEGER',
+    'history_balance' => 'id ' . $primaryKey . ', user_id INTEGER, balance NUMERIC, credit NUMERIC, balance_up NUMERIC, credit_up NUMERIC, type TEXT, comment TEXT, created_at INTEGER',
+    'history_rating' => 'id ' . $primaryKey . ', user_id INTEGER, rating NUMERIC, rating_up NUMERIC, type TEXT, comment TEXT, created_at INTEGER',
+    'comission' => 'id ' . $primaryKey . ', type TEXT, amount NUMERIC, created_at INTEGER',
+    'forum_comment_gift' => 'id ' . $primaryKey . ', user_id INTEGER, amount INTEGER NOT NULL DEFAULT 1',
+] as $table => $columns) $db->createCommand('CREATE TABLE ' . $db->quoteTableName($table) . ' (' . $columns . ')')->execute();
+$db->createCommand("INSERT INTO {{user}} VALUES (1,'Creator','private1',1,1),(2,'Player','private2',1,1),(3,'Other','private3',1,1)")->execute();
 $db->createCommand("INSERT INTO persone VALUES (1,1,100,50,1,0,0,''),(2,2,100,50,1,0,0,''),(3,3,100,50,1,0,0,'')")->execute();
 require_once __DIR__ . '/fixtures/casino.php';
 installCasinoFixture($db, [1, 2, 3]);
@@ -119,7 +121,7 @@ list(, $free) = fiveRequest('POST', '', 1, ['kon'=>5, 'ball'=>2]);
 $cancelId = (int)$free['id'];
 checkFive(fiveRequest('DELETE', '/' . $cancelId, 2)[0] === 403, 'opponent cannot cancel a free game');
 $before1=$balance(1); $before2=$balance(2); $beforeHistory=$count('history_balance');
-$db->pdo->exec("CREATE TRIGGER reject_ledger BEFORE INSERT ON history_balance BEGIN SELECT RAISE(ABORT, 'test ledger failure'); END");
+fixtureTrigger($db, 'reject_ledger', 'INSERT', 'history_balance', 'test ledger failure');
 foreach (['join','cancel'] as $operation) {
     try {
         if ($operation === 'join') fiveRequest('POST', '/play/' . $cancelId, 2, ['ball'=>3, 'round_id'=>$free['last_hod']['id']]);
@@ -129,7 +131,7 @@ foreach (['join','cancel'] as $operation) {
     checkFive($balance(1)===$before1 && $balance(2)===$before2 && $count('history_balance')===$beforeHistory
         && fiveRequest('GET', '/' . $cancelId, 1)[1]['status']==='free', $operation . ' failure rolls back game and account changes');
 }
-$db->createCommand('DROP TRIGGER reject_ledger')->execute();
+dropFixtureTrigger($db, 'reject_ledger', 'history_balance');
 checkFive(fiveRequest('DELETE', '/' . $cancelId, 1)[0] === 204 && $balance(1) === 109.0, 'free game cancellation returns exactly its stake');
 checkFive(fiveRequest('DELETE', '/' . $cancelId, 1)[0] === 404 && $balance(1) === 109.0, 'repeated cancellation cannot refund again');
 for ($i=0; $i<3; $i++) fiveRequest('POST', '', 1, ['kon'=>1, 'ball'=>3]);
@@ -150,13 +152,13 @@ for ($i=0; $i<2; $i++) {
     $opened = fiveRequest('POST', '/play/' . $id2, 1, ['ball'=>5, 'round_id'=>$round2])[1];
     $round2=(int)$opened['game']['last_hod']['id'];
     if ($i===1) {
-        $db->pdo->exec("CREATE TRIGGER reject_commission BEFORE INSERT ON comission BEGIN SELECT RAISE(ABORT, 'test commission failure'); END");
+        fixtureTrigger($db, 'reject_commission', 'INSERT', 'comission', 'test commission failure');
         try { fiveRequest('POST', '/play/' . $id2, 2, ['ball'=>4, 'round_id'=>$round2]); throw new RuntimeException('Failed commission accepted'); }
         catch (\yii\db\Exception $expected) {}
         $unchanged=fiveRequest('GET', '/' . $id2, 2)[1];
         checkFive($unchanged['status']==='play' && $unchanged['gamer_points']===18 && $unchanged['last_hod']['status']==='wait'
             && $balance(2)===$before2-10, 'commission failure rolls back final score, round, rating and payout');
-        $db->createCommand('DROP TRIGGER reject_commission')->execute();
+        dropFixtureTrigger($db, 'reject_commission', 'comission');
     }
     $result=fiveRequest('POST', '/play/' . $id2, 2, ['ball'=>4, 'round_id'=>$round2]);
 }
@@ -203,4 +205,4 @@ checkFive($batchStatus === 201 && $batch['count'] === 2 && $balance(1) === $befo
     'bulk creation reserves the full stake atomically');
 $batchHods = $db->createCommand('SELECT user_ball FROM game_five_hod WHERE game_five_id >= :id ORDER BY id DESC LIMIT 2', [':id'=>$batch['game']['id']])->queryColumn();
 checkFive(count($batchHods) === 2 && min($batchHods) >= 1 && max($batchHods) <= 5, 'bulk first moves use valid random choices');
-echo "Five game REST cycle passed on disposable SQLite; PostgreSQL/MySQL locks require target-engine validation.\n";
+echo "Five game REST cycle passed.\n";

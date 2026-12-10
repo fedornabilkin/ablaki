@@ -78,7 +78,7 @@ if [[ "$target" = production ]]; then options+=(--no-dev); fi
 # Prepare the complete vendor in a private mount while the old application runs.
 docker-compose run --rm --no-deps -T -v "$staged_mount" -e COMPOSER_ALLOW_SUPERUSER=1 --entrypoint composer php "${options[@]}"
 docker-compose run --rm --no-deps -T -v "$staged_mount" --entrypoint composer php check-platform-reqs
-docker-compose run --rm --no-deps -T -v "$staged_mount" --entrypoint php php -r 'require "/web/yii2/vendor/autoload.php"; if (PHP_VERSION !== "8.3.36" || ini_get("session.upload_progress.enabled") !== "0") exit(1); foreach (["pdo_mysql","pdo_pgsql","intl","gd","mbstring","zip"] as $extension) if (!extension_loaded($extension)) exit(1);'
+docker-compose run --rm --no-deps -T -v "$staged_mount" --entrypoint php php -r 'require "/web/yii2/vendor/autoload.php"; if (PHP_VERSION !== "8.3.36" || ini_get("session.upload_progress.enabled") !== "0") exit(1); foreach (["pdo_pgsql","intl","gd","mbstring","zip"] as $extension) if (!extension_loaded($extension)) exit(1);'
 writers_stopped=true
 if [[ "$worker_running" = true ]]; then docker stop --time 60 "$worker"; fi
 docker-compose stop -t 60 nginx php composer

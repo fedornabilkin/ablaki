@@ -1,8 +1,9 @@
 <?php
+require_once __DIR__ . '/fixtures/database.php';
 // Disposable world fixture only; never loads the site's connection configuration.
 if (($argv[1] ?? '') === 'reward-worker') {
     $dsn = getenv('ABL_TEST_DSN');
-    if (!is_string($dsn) || !preg_match('/^(mysql|pgsql):host=127\.0\.0\.1;port=(3306|5432|33316);dbname=ablakin_ci$/D', $dsn)) throw new RuntimeException('Isolated reward database required.');
+    if ($dsn !== FIXTURE_POSTGRES) throw new RuntimeException('Isolated reward database required.');
     define('YII_ENABLE_ERROR_HANDLER', false);
     $root = dirname(__DIR__, 2);
     require $root . '/vendor/autoload.php'; require $root . '/vendor/yiisoft/yii2/Yii.php';

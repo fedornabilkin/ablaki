@@ -8,7 +8,7 @@ RUN apt-get update \
 && apt-get autoremove -y \
 && rm -rf /var/lib/apt/lists/* \
 && docker-php-ext-configure gd --with-jpeg --with-freetype \
-&& docker-php-ext-install -j"$(nproc)" pdo_pgsql pdo_mysql intl gd zip opcache \
+&& docker-php-ext-install -j"$(nproc)" pdo_pgsql intl gd zip opcache \
 && docker-php-ext-enable gd
 
 #ARG ENV

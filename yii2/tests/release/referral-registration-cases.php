@@ -3,8 +3,7 @@
 use common\services\referral\Invitations;
 use yii\db\Query;
 
-$db->createCommand()->createTable('game_operation',['id'=>'varchar(32) PRIMARY KEY','user_id'=>'integer','type'=>'varchar(80)','created_at'=>'integer'],
-    $db->driverName === 'mysql' ? 'ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci' : null)->execute();
+$db->createCommand()->createTable('game_operation',['id'=>'varchar(32) PRIMARY KEY','user_id'=>'integer','type'=>'varchar(80)','created_at'=>'integer'])->execute();
 $db->createCommand()->createTable('world_membership',['user_id'=>'integer'])->execute();
 $db->createCommand()->createTable('game_actor',['user_id'=>'integer','kind'=>'varchar(16)'])->execute();
 require_once dirname(__DIR__,2).'/console/world-migrations/m261204_090000_referral_program.php';

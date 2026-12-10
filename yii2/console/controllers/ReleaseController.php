@@ -156,16 +156,25 @@ class ReleaseController extends \yii\console\Controller
             if (!$probe || flock($probe, LOCK_SH | LOCK_NB)) throw new \RuntimeException('External exclusive writer lease is required.');
             fclose($probe);
             $db = Yii::$app->db;
-            if ($db->driverName !== 'mysql' || $db->createCommand('SELECT DATABASE()')->queryScalar() !== 'ablaki') {
+            if ($db->driverName === 'pgsql' &&
+                $db->createCommand('SELECT current_database()')->queryScalar() === 'ablaki_production' &&
+                $db->createCommand('SELECT completed FROM ablaki_cutover.receipt WHERE id=1')->queryScalar()) {
+                $db->createCommand("SET lock_timeout='60s'")->execute();
+                $locked = $db->createCommand('SELECT pg_try_advisory_lock(7260927, 120402)')->queryScalar();
+                $unlock = 'SELECT pg_advisory_unlock(7260927, 120402)';
+            } elseif ($db->driverName === 'mysql' && $db->createCommand('SELECT DATABASE()')->queryScalar() === 'ablaki') {
+                $db->createCommand('SET SESSION lock_wait_timeout=60')->execute();
+                $db->createCommand('SET SESSION innodb_lock_wait_timeout=60')->execute();
+                $locked = $db->createCommand("SELECT GET_LOCK('ablaki.world.release', 0)")->queryScalar();
+                $unlock = "SELECT RELEASE_LOCK('ablaki.world.release')";
+            } else {
                 throw new \RuntimeException('Unexpected production database.');
             }
-            $db->createCommand('SET SESSION lock_wait_timeout=60')->execute();
-            $db->createCommand('SET SESSION innodb_lock_wait_timeout=60')->execute();
-            if ((int)$db->createCommand("SELECT GET_LOCK('ablaki.world.release', 0)")->queryScalar() !== 1) {
+            if (!in_array($locked, [true, 't', '1', 1], true)) {
                 throw new \RuntimeException('Another world release is still running.');
             }
-            register_shutdown_function(static function () use ($db): void {
-                try { $db->createCommand("SELECT RELEASE_LOCK('ablaki.world.release')")->queryScalar(); } catch (\Throwable $ignored) {}
+            register_shutdown_function(static function () use ($db, $unlock): void {
+                try { $db->createCommand($unlock)->queryScalar(); } catch (\Throwable $ignored) {}
             });
         }
         if (!in_array($publishProfile, [0, 1], true)) throw new \InvalidArgumentException('Use 0 or 1.');
