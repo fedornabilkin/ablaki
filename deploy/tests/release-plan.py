@@ -56,6 +56,10 @@ class ReleasePlanTests(unittest.TestCase):
         runner = 'deploy/backend-checks.sh'
         self.assertEqual({key for key, enabled in plan.classify([runner]).items() if enabled},
                          {'checks', 'database', 'portable'})
+        for path in ('.github/workflows/backend-full.yml', 'deploy/tests/http_fixture.py', 'deploy/tests/release-api.py'):
+            self.assertEqual(plan.classify([path]), plan.classify([runner]), path)
+        for path in ('deploy/tests/pipeline.sh', 'deploy/tests/production-release.sh', 'deploy/tests/world-socket-route.py'):
+            self.assertEqual({key for key, enabled in plan.classify([path]).items() if enabled}, {'checks'}, path)
         mixed = plan.classify([runner, 'docker/nginx/add/php.conf'])
         self.assertTrue(mixed['publish'] and mixed['runtime'] and mixed['database'] and mixed['portable'])
 
