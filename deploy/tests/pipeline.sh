@@ -4,6 +4,32 @@ set -Eeuo pipefail
 source_root=$(cd "$(dirname "$0")/../.." && pwd)
 test_root=$(mktemp -d)
 trap 'rm -rf -- "$test_root"' EXIT
+# Trace the runner without a database. The complete PG11 workflow must cover the
+# standalone suites exactly once, including all minimum checks in local isolated runs.
+(
+  mkdir "$test_root/trace-bin"
+  cat > "$test_root/trace-bin/php" <<'TRACE'
+#!/usr/bin/env bash
+for arg in "$@"; do
+  case "$arg" in
+    */reset-ci-database.php) ;;
+    *.php|*.py) printf '%s\n' "${arg##*/}" ;;
+  esac
+done
+TRACE
+  chmod +x "$test_root/trace-bin/php"
+  ln -s php "$test_root/trace-bin/python3"
+  export PATH="$test_root/trace-bin:$PATH" CORE_CHECKED=false
+  export ABL_TEST_DSN='pgsql:host=127.0.0.1;port=5432;dbname=ablakin_ci'
+  runner="$source_root/deploy/backend-checks.sh"
+  bash "$runner" isolated > "$test_root/standalone"
+  bash "$runner" minimum > "$test_root/minimum"
+  test -z "$(comm -23 <(sort "$test_root/minimum") <(sort "$test_root/standalone"))"
+  bash "$runner" database >> "$test_root/standalone"
+  for group in core regression database-suites; do bash "$runner" "$group"; done > "$test_root/pg11"
+  diff -u <(sort -u "$test_root/standalone") <(sort "$test_root/pg11")
+)
+printf 'PASS complete PostgreSQL 11 suite selection without duplicate runs\n'
 # Real Git regression: a historical CRLF blob with newer eol=lf attributes
 # remains dirty after stash. The target blob must be staged before fast-forward.
 (
