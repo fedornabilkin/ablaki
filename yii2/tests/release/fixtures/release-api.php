@@ -27,6 +27,20 @@ switch ($argv[1] ?? '') {
             $db->createCommand()->createTable('user', ['id' => 'integer NOT NULL PRIMARY KEY'])->execute();
         }
         break;
+    case 'square-world':
+        require __DIR__ . '/city-square.php';
+        break;
+    case 'hide-square-city':
+        $db->createCommand()->update('world_node', ['visibility' => 'private'], ['code' => 'north-city'])->execute();
+        break;
+    case 'square-placements':
+        $template = common\modules\world\models\NodeTemplate::requireOne(['code' => 'city-square']);
+        $result = [];
+        foreach (common\modules\world\models\Node::find()->where(['node_type' => ['SETTLEMENT', 'PLOT']])->orderBy('id')->all() as $node) {
+            $result[$node->code] = ['id' => (int)$node->id, 'permitted' => $template->permits($node)];
+        }
+        echo json_encode($result, JSON_THROW_ON_ERROR);
+        break;
     case 'contest-admin':
         // Minimal pre-upgrade catalog and contest columns read by the admin page.
         $db->createCommand()->createTable('craft_item', ['code' => 'varchar(80)', 'name' => 'varchar(80)',

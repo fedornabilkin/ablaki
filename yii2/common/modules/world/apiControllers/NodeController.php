@@ -9,6 +9,13 @@ use Yii;
 
 class NodeController extends LegacyController
 {
+    public function authExceptAction(): array { return [...parent::authExceptAction(), 'square']; }
+
+    public function actionSquare($id = null): array
+    {
+        return \common\modules\world\models\domain\CitySquare::publicLocation(Yii::$app->db, $id === null ? null : $this->id($id));
+    }
+
     public function actionCasino(): array
     {
         $this->flags()->requireFlag('world_read');

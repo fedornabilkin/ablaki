@@ -329,6 +329,7 @@ world	POST	v1/world/professions/publish	422	object code:string message:string de
 world	POST	v1/world/professions/publish-preview	422	object code:string message:string details:object	INVALID_PROFESSION
 world	GET	v1/world/start	200	object node:object funding:null starter_funding:null	-
 world	POST	v1/world/start	422	object code:string message:string details:object	INVALID_ID
+world	GET	v1/world/square	200	object id:integer name:string city_id:integer city_name:string	-
 world	GET	v1/world/storage/<id:\d+>	200	object storage:object items:list slots:list container:null location:object _meta:object server_time:integer writable:boolean	-
 world	POST	v1/world/storage/chest-repair	422	object code:string message:string details:object	INVALID_ID
 world	POST	v1/world/storage/chest-repair-preview	422	object code:string message:string details:object	INVALID_ID

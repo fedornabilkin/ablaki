@@ -359,6 +359,7 @@ POST	v1/world/professions/publish	world/api-profession/profession-publish	*	bear
 POST	v1/world/professions/publish-preview	world/api-profession/profession-publish-preview	*	bearer
 GET	v1/world/start	world/start-api/index	GET	bearer
 POST	v1/world/start	world/start-api/create	POST	bearer
+GET	v1/world/square	world/api-node/square	GET	public
 GET	v1/world/storage/<id:\d+>	world/api-storage/storage	GET	bearer
 POST	v1/world/storage/chest-repair	world/api-storage/chest-repair	*	bearer
 POST	v1/world/storage/chest-repair-preview	world/api-storage/chest-repair-preview	*	bearer

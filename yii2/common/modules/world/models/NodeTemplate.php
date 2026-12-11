@@ -111,6 +111,7 @@ class NodeTemplate extends LockedRecord
     }
     public function permits(?Node $parent): bool
     {
+        if ($this->code === domain\CitySquare::TEMPLATE && (!$parent || $parent->node_type !== 'SETTLEMENT' || $parent->settlement_kind !== 'city')) return false;
         if (!$parent) return (int)$this->hierarchy_level === 1;
         if (!(new domain\CommonNodePolicy())->permitsChild($parent->getAttributes())) return false;
         if (str_starts_with($this->code, 'mini-storage-level-') && !domain\MiniStorage::permitsParent($parent)) return false;
