@@ -33,9 +33,14 @@ class WorldSeeder
             ];
             foreach ($nodes as $position => $spec) {
                 $existing = (new Query())->from('world_node')->where(['code' => $spec[0]])->one($this->db);
-                if (!$existing) $existing = $tree->create(['code' => $spec[0], 'slug' => $spec[0], 'parent_id' => $spec[1] ? $ids[$spec[1]] : null,
-                    'node_type' => $spec[2], 'name' => $spec[3], 'position_x' => $spec[4], 'position_y' => $spec[5], 'position' => $position], $spec[6]);
-                elseif ($existing['node_type'] !== $spec[2]) throw new \RuntimeException('Seed code is occupied by another node type: ' . $spec[0]);
+                if (!$existing) {
+                    $existing = $tree->create(['code' => $spec[0], 'slug' => $spec[0], 'parent_id' => $spec[1] ? $ids[$spec[1]] : null,
+                        'node_type' => $spec[2], 'name' => $spec[3], 'position_x' => $spec[4], 'position_y' => $spec[5], 'position' => $position], $spec[6]);
+                    // On the unified schema both villages and cities start from the city template.
+                    if (isset($spec[6]['settlement_kind'], $existing['settlement_kind']) && $existing['settlement_kind'] !== $spec[6]['settlement_kind']) {
+                        $this->db->createCommand()->update('world_node', ['settlement_kind' => $spec[6]['settlement_kind']], ['id' => $existing['id']])->execute();
+                    }
+                } elseif ($existing['node_type'] !== $spec[2]) throw new \RuntimeException('Seed code is occupied by another node type: ' . $spec[0]);
                 $ids[$spec[0]] = (int)$existing['id'];
             }
             foreach (require dirname(__DIR__, 2) . '/data/templates.php' as $template) {
@@ -45,7 +50,10 @@ class WorldSeeder
                 $this->db->createCommand()->insert('world_template_revision', ['template_id' => (int)$this->db->getLastInsertID(), 'version' => 1, 'status' => 'published', 'config_json' => CanonicalJson::encode($template['config']), 'published_at' => time()])->execute();
             }
             $this->db->createCommand()->update('world_registry', ['active_world_id' => $ids['ablaki']], ['id' => 1, 'active_world_id' => null])->execute();
-            if (isset($this->db->schema->getTableSchema('world_node')->columns['hierarchy_level'])) (new \common\modules\world\models\migration\SimpleWorldSeed($this->db))->run();
+            if (isset($this->db->schema->getTableSchema('world_node')->columns['hierarchy_level'])) {
+                (new \common\modules\world\models\migration\SimpleWorldSeed($this->db))->run();
+                CitySquare::install($this->db);
+            }
             return $ids;
         });
     }

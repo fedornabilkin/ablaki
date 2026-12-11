@@ -80,6 +80,32 @@ class ReleaseApi(unittest.TestCase):
         self.cli('migrate', 'm261106_120000_telegram_settings')
         self.assertEqual(config(), {'telegram': {'enabled': True}})
 
+    def test_m261211_120000_city_square(self):
+        path = '/v1/world/square'
+        self.cli('migrate', 'm260927_100000_world_foundation', 'm260927_101000_game_commands',
+                 'm260928_004000_world_map_cells')
+        self.cli('square-world')
+        self.http('GET', path, 404, error_code='SQUARE_NOT_FOUND')
+        migration = 'm261211_120000_city_square'
+        self.cli('migrate', migration)
+        first = self.http('GET', path, 200)
+        placements = json.loads(self.cli('square-placements'))
+        self.assertEqual(first['city_name'], 'north-city')
+        self.assertEqual(first['name'], 'Площадь')
+        cities = {code for code, row in placements.items() if row['permitted']}
+        self.assertEqual(cities, {'north-city', 'south-city'})
+        squares = [row['id'] for code, row in placements.items() if code.startswith('city-square-')]
+        self.assertEqual(len(squares), 2)
+        self.assertEqual([self.http('GET', f'{path}?id={node}', 200)['city_name'] for node in squares],
+                         ['north-city', 'south-city'])
+        self.http('GET', f"{path}?id={first['city_id']}", 404, error_code='SQUARE_NOT_FOUND')
+        self.cli('migrate', migration)
+        self.assertEqual(self.http('GET', path, 200), first)
+        self.assertEqual(json.loads(self.cli('square-placements')), placements)
+        self.cli('hide-square-city')
+        self.http('GET', f"{path}?id={first['id']}", 404, error_code='SQUARE_NOT_FOUND')
+        self.assertEqual(self.http('GET', path, 200)['city_name'], 'south-city')
+
     def test_m261204_180000_referral_weekly_schedule(self):
         migration = 'm261204_180000_referral_weekly_schedule'
         self.cli('contest-admin')
