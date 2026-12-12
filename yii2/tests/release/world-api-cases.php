@@ -30,6 +30,27 @@ try {
     require_once __DIR__ . '/object-rename-api-cases.php';
     checkObjectRenameApiCases($db, 'craft-test');
     checkNotificationApiCases($db, 'craft-test');
+    (new m261202_050000_unified_object_budget(['db' => $db, 'compact' => true]))->up();
+    $branch = "v1/world/nodes/$siteId";
+    [$status, , $hidden] = fixtureApiRequest('GET', "$branch/economy", 'craft-test', ['include' => 'grant_targets']);
+    economyCheck($status === 200 && $hidden->child_balances === null, 'the finance API hides descendant balances from visitors');
+    [$status] = fixtureApiRequest('POST', "$branch/budget-collect-preview", 'craft-test', [], ['level' => 'all']);
+    economyCheck($status === 403, 'the finance API denies a visitor a collection quote');
+    $db->createCommand()->update('world_node', ['owner_user_id' => 9001], ['id' => [$siteId, $forestId]])->execute();
+    [$status] = fixtureApiRequest('POST', "v1/world/nodes/$forestId/invest", 'craft-test', [], [
+        'amount' => '1', 'purpose' => 'Проверка сбора', 'request_key' => 'fixture-collection-fund',
+    ]);
+    economyCheck($status === 200, 'the child receives the test contribution');
+    [$status, , $visible] = fixtureApiRequest('GET', "$branch/economy", 'craft-test', ['include' => 'grant_targets']);
+    economyCheck($status === 200 && in_array(1, $visible->child_balances->levels, true), 'the owner sees collection levels in the finance tab');
+    [$status, , $quote] = fixtureApiRequest('POST', "$branch/budget-collect-preview", 'craft-test', [], ['level' => 'all']);
+    economyCheck($status === 200 && $quote->terms->amount === $visible->child_balances->available, 'quote matches the free portion');
+    [$status, , $receipt] = fixtureApiRequest('POST', "$branch/budget-collect", 'craft-test', [], [
+        'level' => 'all', 'request_key' => 'fixture-collection-pay', 'quote_id' => $quote->quote_id,
+        'expected_revisions' => (array)$quote->expected_revisions,
+    ]);
+    economyCheck($status === 200 && $receipt->amount === $quote->terms->amount && in_array($forestId, $receipt->changed_node_ids, true),
+        'the finance API transfers quoted funds to the parent');
 } finally {
     Yii::$app = $app;
 }

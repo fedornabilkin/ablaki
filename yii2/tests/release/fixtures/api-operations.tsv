@@ -214,6 +214,8 @@ GET	v1/world/nodes/<id:\d+>	world/api-node/node	GET	bearer
 GET	v1/world/nodes/<id:\d+>/actions	world/api-node/actions	GET	bearer
 POST	v1/world/nodes/<id:\d+>/archive	world/api-node/archive	POST	bearer
 POST	v1/world/nodes/<id:\d+>/archive-preview	world/api-node/archive-preview	POST	bearer
+POST	v1/world/nodes/<id:\d+>/budget-collect	world/api-budget/budget-collect	*	bearer
+POST	v1/world/nodes/<id:\d+>/budget-collect-preview	world/api-budget/budget-collect-preview	*	bearer
 POST	v1/world/nodes/<id:\d+>/budget-grant	world/api-budget/budget-grant	*	bearer
 POST	v1/world/nodes/<id:\d+>/budget-grant-preview	world/api-budget/budget-grant-preview	*	bearer
 GET	v1/world/nodes/<id:\d+>/building-operation	world/api-building/building-operation	*	bearer

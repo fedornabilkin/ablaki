@@ -1,6 +1,7 @@
 <?php
 namespace common\modules\world\apiControllers;
 
+use common\modules\world\modules\economy\models\domain\BudgetCollection;
 use common\modules\world\support\GameError;
 use Yii;
 
@@ -57,4 +58,21 @@ class BudgetController extends LegacyController
     }
     public function actionBudgetGrantPreview($id): array { return $this->budgetGrant($id, true); }
     public function actionBudgetGrant($id): array { return $this->budgetGrant($id, false); }
+
+    private function budgetCollect($id, bool $preview): array
+    {
+        if (!Yii::$app->request->isPost) throw new \yii\web\MethodNotAllowedHttpException('Используйте POST.');
+        $body = Yii::$app->request->bodyParams;
+        $input = BudgetCollection::input($this->id($id), $body['level'] ?? null);
+        $service = new BudgetCollection(Yii::$app->db, $this->flags());
+        $user = (int)Yii::$app->user->id;
+        if ($preview) return $service->preview($user, $input);
+        if (!is_string($body['request_key'] ?? null) || !is_string($body['quote_id'] ?? null) || !is_array($body['expected_revisions'] ?? null)) {
+            throw new GameError('INVALID_COMMAND', 'Требуется подтверждённый расчёт.', 422);
+        }
+        return $service->execute($user, $body['request_key'], $input, $body['quote_id'], $body['expected_revisions']);
+    }
+
+    public function actionBudgetCollectPreview($id): array { return $this->budgetCollect($id, true); }
+    public function actionBudgetCollect($id): array { return $this->budgetCollect($id, false); }
 }
