@@ -35,36 +35,70 @@ final class WorldPresence
         return $current;
     }
 
-    public function occupancy(): Query
+    /** A single source for counters and the list opened from a counter. */
+    private function locations(): Query
     {
         $now = time();
-        $locations = (new Query())->select('node_id')->from('world_presence');
+        $locations = (new Query())->select(['node_id', 'user_id'])->from('world_presence');
         if ($this->timed()) {
             $locations->andWhere(['or', ['walk_arrives_at' => null], ['<=', 'walk_arrives_at', $now]]);
             // Until the first visit a member occupies their campsite, just as in current().
             if ($this->db->getTableSchema('world_membership')) {
-                $initial = (new Query())->select('m.starter_site_id')->from(['m' => 'world_membership'])
+                $initial = (new Query())->select(['m.starter_site_id', 'm.user_id'])->from(['m' => 'world_membership'])
                     ->innerJoin(['r' => 'world_registry'], 'r.id=1 AND r.active_world_id=m.world_id')
                     ->leftJoin(['p' => 'world_presence'], 'p.user_id=m.user_id')->where(['p.user_id' => null]);
                 $locations->union($initial, true);
             }
         }
-        return (new Query())->select(['node_id', 'count' => new Expression('COUNT(*)')])->from(['locations' => $locations])
+        return $locations;
+    }
+
+    public function occupancy(): Query
+    {
+        return (new Query())->select(['node_id', 'count' => new Expression('COUNT(*)')])->from(['locations' => $this->locations()])
             ->groupBy('node_id')->orderBy('node_id');
+    }
+
+    private function visibleBranch(array $ids, WorldAccessPolicy $policy): Query
+    {
+        $descendants = (new Query())->select('descendant_id')->from('world_node_closure')->where(['ancestor_id' => $ids]);
+        return $policy->filter((new Query())->from(['n' => 'world_node']))->andWhere(['n.id' => $descendants]);
     }
 
     public function counts(array $ids, WorldAccessPolicy $policy): array
     {
         if (!$ids || !$this->ready()) return [];
-        $descendants = (new Query())->select('descendant_id')->from('world_node_closure')->where(['ancestor_id' => $ids]);
-        $rows = $policy->filter((new Query())->select(['n.id', 'n.parent_id', 'direct_count' => 'p.count'])
-            ->from(['n' => 'world_node'])->leftJoin(['p' => $this->occupancy()], 'p.node_id=n.id'))
-            ->andWhere(['n.id' => $descendants])->all($this->db);
+        $rows = $this->visibleBranch($ids, $policy)->select(['n.id', 'n.parent_id', 'direct_count' => 'p.count'])
+            ->leftJoin(['p' => $this->occupancy()], 'p.node_id=n.id')->all($this->db);
         $roots = array_intersect($ids, array_column($rows, 'id'));
         $visitor = new CharacterCountVisitor();
         $result = [];
         foreach (WorldComposite::trees($rows, $roots) as $id => $tree) $result[$id] = $tree->accept($visitor)['count'];
         return $result;
+    }
+
+    public function users(int $user, int $node, int $page, string $search): array
+    {
+        $policy = new WorldAccessPolicy($user);
+        (new WorldQuery($this->db, $policy))->record($node);
+        if ($page < 1 || $page > 1000000) throw new GameError('INVALID_PAGINATION', 'Некорректная страница.', 422);
+        $size = 20;
+        $total = 0;
+        $items = [];
+        if ($this->ready()) {
+            $query = $this->visibleBranch([$node], $policy)
+                ->innerJoin(['p' => $this->locations()], 'p.node_id=n.id')
+                ->innerJoin(['u' => 'user'], 'u.id=p.user_id');
+            if ($search !== '') $query->andWhere(['like', 'LOWER([[u.username]])', mb_strtolower($search, 'UTF-8')]);
+            $total = (int)(clone $query)->count('*', $this->db);
+            $page = min($page, max(1, (int)ceil($total / $size)));
+            $rows = $query->select(['u.id', 'u.username'])->orderBy(['u.id' => SORT_DESC])
+                ->offset(($page - 1) * $size)->limit($size)->all($this->db);
+            foreach ($rows as $row) $items[] = ['id' => (int)$row['id'], 'username' => $row['username']];
+        }
+        return ['node_id' => $node, 'items' => $items, '_meta' => [
+            'totalCount' => $total, 'pageCount' => (int)ceil($total / $size), 'currentPage' => $page, 'perPage' => $size,
+        ]];
     }
 
     public function state(int $user, int $node): array

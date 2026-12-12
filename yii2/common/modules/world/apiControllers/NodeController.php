@@ -56,7 +56,12 @@ class NodeController extends LegacyController
         $this->flags()->requireFlag('world_read');
         $node = $this->id($id); $user = (int)Yii::$app->user->id;
         $service = new \common\modules\world\models\domain\WorldPresence(Yii::$app->db);
-        if (Yii::$app->request->isGet) return $service->state($user, $node);
+        if (Yii::$app->request->isGet) {
+            if (Yii::$app->request->get('view') === 'users') {
+                return $service->users($user, $node, $this->id(Yii::$app->request->get('page', 1)), $this->orderSearch());
+            }
+            return $service->state($user, $node);
+        }
         if (!Yii::$app->request->isPost) throw new \yii\web\MethodNotAllowedHttpException('Используйте GET или POST.');
         $input = Yii::$app->request->bodyParams;
         if (!is_array($input) || !is_int($input['revision'] ?? null) || $input['revision'] < 0
