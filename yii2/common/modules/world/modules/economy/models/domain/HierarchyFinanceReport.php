@@ -23,9 +23,9 @@ class HierarchyFinanceReport
         $outgoing = "$source AND NOT ($destination)";
         $internal = "$source AND $destination";
         $conditions = ['external_in' => $incoming, 'external_out' => $outgoing, 'internal_transfers' => $internal,
-            'internal_collections' => "$internal AND [[kind]]='treasury_collection'",
+            'internal_collections' => "$internal AND [[kind]] IN ('treasury_collection','budget_collection')",
             'internal_parent_payments' => "$internal AND [[kind]]='parent_payment'",
-            'internal_other' => "$internal AND [[kind]] NOT IN ('treasury_collection','parent_payment')",
+            'internal_other' => "$internal AND [[kind]] NOT IN ('treasury_collection','budget_collection','parent_payment')",
             'external_losses' => "$outgoing AND [[kind]]='treasury_loss'",
             'external_parent_payments' => "$outgoing AND [[kind]]='parent_payment'",
             'external_personal_investments' => "$incoming AND [[kind]]='personal_investment' AND [[source_account_id]] IS NULL AND [[source_user_id]] IS NOT NULL"];

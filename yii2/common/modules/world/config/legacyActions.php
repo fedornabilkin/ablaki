@@ -39,6 +39,8 @@ return [
     'invest' => 'budget',
     'budget-grant-preview' => 'budget',
     'budget-grant' => 'budget',
+    'budget-collect-preview' => 'budget',
+    'budget-collect' => 'budget',
     'obligations' => 'finance',
     'treasury-receipts' => 'finance',
     'finance-report' => 'finance',

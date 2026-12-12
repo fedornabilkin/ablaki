@@ -15,7 +15,7 @@ use yii\db\Query;
 class NodeFinanceReport
 {
     private const PAYMENTS = ['order_payment', 'crop_purchase', 'meal_purchase', 'elixir_purchase', 'premises_purchase', 'garden_purchase', 'garden_expansion', 'equipment_expansion', 'building_repair'];
-    private const KINDS = ['personal_investment', 'budget_grant', 'treasury_collection', 'parent_payment', 'treasury_loss', 'order_payment', 'crop_purchase', 'meal_purchase', 'elixir_purchase', 'premises_purchase', 'garden_purchase', 'garden_expansion', 'equipment_expansion', 'building_repair'];
+    private const KINDS = ['personal_investment', 'budget_grant', 'budget_collection', 'treasury_collection', 'parent_payment', 'treasury_loss', 'order_payment', 'crop_purchase', 'meal_purchase', 'elixir_purchase', 'premises_purchase', 'garden_purchase', 'garden_expansion', 'equipment_expansion', 'building_repair'];
     private $db;
     private $flags;
     public function __construct(Connection $db, WorldFlags $flags) { $this->db = $db; $this->flags = $flags; }

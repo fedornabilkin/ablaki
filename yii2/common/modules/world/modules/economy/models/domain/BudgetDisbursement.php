@@ -79,7 +79,7 @@ final class BudgetDisbursement
             'kind' => $kind,
             'source_account_id' => $account,
             'destination_account_id' => $target,
-            'destination_user_id' => $user,
+            ...($user === null ? [] : ['destination_user_id' => $user]),
             'amount' => $amount->decimal(),
             'source_after' => $after->decimal(),
             'destination_after' => $destination,

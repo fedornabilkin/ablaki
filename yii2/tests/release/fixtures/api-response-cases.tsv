@@ -184,6 +184,8 @@ world	GET	v1/world/nodes/<id:\d+>	200	object id:integer type:string parent_id:nu
 world	GET	v1/world/nodes/<id:\d+>/actions	200	object items:list	-
 world	POST	v1/world/nodes/<id:\d+>/archive	403	object code:string message:string details:object	FORBIDDEN
 world	POST	v1/world/nodes/<id:\d+>/archive-preview	403	object code:string message:string details:object	FORBIDDEN
+world	POST	v1/world/nodes/<id:\d+>/budget-collect	422	object code:string message:string details:object	INVALID_COLLECTION_LEVEL
+world	POST	v1/world/nodes/<id:\d+>/budget-collect-preview	422	object code:string message:string details:object	INVALID_COLLECTION_LEVEL
 world	POST	v1/world/nodes/<id:\d+>/budget-grant	422	object code:string message:string details:object	INVALID_GRANT
 world	POST	v1/world/nodes/<id:\d+>/budget-grant-preview	422	object code:string message:string details:object	INVALID_GRANT
 world	GET	v1/world/nodes/<id:\d+>/building-operation	403	object code:string message:string details:object	BUILDING_OWNER_REQUIRED

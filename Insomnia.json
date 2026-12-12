@@ -2155,6 +2155,41 @@
       "_type": "request"
     },
     {
+      "_id": "req_2af058c2d18e44c6bbd151728005f4e1",
+      "parentId": "fld_55494f52a84f1f41c1f0c34f6e09e6b3",
+      "modified": 1797090183425,
+      "created": 1797090183425,
+      "url": "{{ _.baseUrl }}/v1/world/nodes/{{ _.world_node_id }}/budget-collect-preview",
+      "name": "POST /world/nodes/{id}/budget-collect-preview",
+      "description": "Укажите номер уровня от 1 до 32 или «all» для всех уровней. Сбор перечисляет свободные средства в бюджет родителя.",
+      "method": "POST",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"level\": 1\n}"
+      },
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.bearer }}",
+        "disabled": false
+      },
+      "metaSortKey": 68.1,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
+    },
+    {
       "_id": "req_568f3b26209ebf6a73bc4b88b644ec87",
       "parentId": "fld_55494f52a84f1f41c1f0c34f6e09e6b3",
       "modified": 1791009594237,
@@ -2180,6 +2215,41 @@
         "disabled": false
       },
       "metaSortKey": 68,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
+    },
+    {
+      "_id": "req_d9edbd9c389d4f97a7160d3085a67e77",
+      "parentId": "fld_55494f52a84f1f41c1f0c34f6e09e6b3",
+      "modified": 1797090183428,
+      "created": 1797090183428,
+      "url": "{{ _.baseUrl }}/v1/world/nodes/{{ _.world_node_id }}/budget-collect",
+      "name": "POST /world/nodes/{id}/budget-collect",
+      "description": "Повторите уровень расчёта и перенесите quote_id и expected_revisions. При повторной отправке сохраните ключ и тело запроса.",
+      "method": "POST",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"level\": 1,\n  \"request_key\": \"{{ _.world_request_key }}\",\n  \"quote_id\": \"{{ _.world_quote_id }}\",\n  \"expected_revisions\": {{ _.world_expected_revisions }}\n}"
+      },
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.bearer }}",
+        "disabled": false
+      },
+      "metaSortKey": 69.1,
       "isPrivate": false,
       "settingStoreCookies": true,
       "settingSendCookies": true,
@@ -3187,13 +3257,18 @@
       "created": 1791009594237,
       "url": "{{ _.baseUrl }}/v1/world/nodes/{{ _.world_node_id }}/economy",
       "name": "GET /world/nodes/{id}/economy",
-      "description": "2026-10-31: У структурного листа has_finances=false, treasury_enabled=false, balances=null, финансовые действия запрещены; finance_node_id указывает родителя.",
+      "description": "У владельца include=grant_targets запрашивает получателей перевода и балансы дочерних объектов child_balances. Лист использует бюджет родителя finance_node_id.",
       "method": "GET",
       "body": {},
       "parameters": [
         {
           "name": "page",
           "value": "1",
+          "disabled": false
+        },
+        {
+          "name": "include",
+          "value": "grant_targets",
           "disabled": false
         }
       ],

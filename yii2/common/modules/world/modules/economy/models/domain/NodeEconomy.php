@@ -31,6 +31,14 @@ class NodeEconomy
     /** No GET side effect: absent accounts are represented as zero until a domain command creates them. */
     public function view(int $user, int $node, int $page = 1, bool $includeTargets = false): array
     {
+        if ($includeTargets && !$this->db->getTransaction()) {
+            return (new FinanceReadSnapshot($this->db))->run(fn() => $this->read($user, $node, $page, true));
+        }
+        return $this->read($user, $node, $page, $includeTargets);
+    }
+
+    private function read(int $user, int $node, int $page, bool $includeTargets): array
+    {
         $place = $this->node($user, $node); $owner = $place['permissions']['storage'] && $place['has_finances'];
         if ($page < 1 || $page > 1000000) throw new GameError('INVALID_PAGINATION', 'Некорректная страница.', 422);
         $accounts = $owner ? $this->accounts($node) : []; $balances = null; $entries = []; $total = 0;
@@ -53,9 +61,13 @@ class NodeEconomy
         if ($childPolicy !== null) $childPolicy['world'] = $node === $place['root_id'];
         $catchingUp = !$unified && $owner && isset($accounts['treasury']) && (new TreasuryLedger($this->db))->catchingUp((int)$accounts['treasury']['id'], time());
         $canGrant = $writable && $owner && $balances !== null && !Money::parse($balances['available'])->isZero();
+        $children = $includeTargets && $owner && $unified
+            ? (new BudgetCollection($this->db, $this->flags))->summary($user, $place)
+            : null;
         return ['node_id' => $node, 'finance_node_id' => (new EconomyHierarchy($this->db))->financialNode($node), 'has_finances' => $place['has_finances'], 'currency' => 'Cr', 'balances' => $balances, 'can_view_finances' => $owner, 'collection_rule' => $rule,
             'unified_budget' => $unified, 'child_policy' => $childPolicy, 'treasury_enabled' => !$unified && $place['treasury_enabled'], 'can_invest' => $writable,
             'can_grant' => $canGrant,
+            'child_balances' => $children,
             'grant_targets' => $includeTargets && $canGrant ? (new BudgetGrants($this->db, $this->flags))->targets($user, $node) : [],
             'grant_preview' => '/v1/world/nodes/' . $node . '/budget-grant-preview', 'grant_execute' => '/v1/world/nodes/' . $node . '/budget-grant',
             'wallet_ready' => WalletSchema::ready($this->db), 'treasury_catching_up' => $catchingUp, 'collect_available' => !$unified && $writable && !$catchingUp && $owner && $rule && $rule['status'] === 'published' && $rule['loss_policy'] !== null && $balances['treasury'] !== '0.0000',
