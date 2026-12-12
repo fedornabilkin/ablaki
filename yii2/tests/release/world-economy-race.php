@@ -31,7 +31,11 @@ if (($argv[1] ?? '') === 'economy-worker') {
     try {
         $user = (int)($payload['user_id'] ?? 9004);
         if ($action === 'slots') $result = (new common\modules\world\models\domain\EconomyStorage($app->db, new common\modules\world\models\domain\WorldFlags($app->db, $app->getModule('world'))))->execute($user, $payload['storage_id'], $payload['code'], $key, $payload['quote_id'], $payload['expected_revisions']);
-        else $result = common\modules\world\models\Command::run($user, $key, 'fixture.race.' . $action, $payload, function ($op) use ($app, $action, $payload, $user) {
+        elseif ($action === 'budget-collect') {
+            $flags = new common\modules\world\models\domain\WorldFlags($app->db, $app->getModule('world'));
+            $collection = new common\modules\world\modules\economy\models\domain\BudgetCollection($app->db, $flags);
+            $result = $collection->execute($user, $key, $payload['input'], $payload['quote_id'], $payload['expected_revisions']);
+        } else $result = common\modules\world\models\Command::run($user, $key, 'fixture.race.' . $action, $payload, function ($op) use ($app, $action, $payload, $user) {
             if ($action === 'paid-start') return common\modules\world\models\Mining::start($payload['mining_node_id'], $user, $op, 'mine-stone');
             if ($action === 'paid-delivery') return common\modules\world\models\Mining::heartbeat($payload['mining_node_id'], $user, $op);
             if ($action === 'starter-reserve') return (new common\modules\world\models\domain\StarterReserve($app->db))->configure($user, $payload['node_id'], $payload['payout_cr'], $payload['add_amount_cr'], $op, true);
@@ -279,6 +283,21 @@ economyCheck($payCount === 2 && count(array_filter($results, static function ($r
     && $jointBuild->result() === $receipt && $creditTotal() === $beforeJoint
     && (int)(new Query())->from('economy_transfer')->where(['kind' => 'construction_wage', 'purpose' => 'Строительство #' . $jointBuild->id])->count('*', $db) === 2,
     'six new late completion commands return the original receipts without minting credits or paying twice');
+
+(new m261202_050000_unified_object_budget(['db' => $db, 'compact' => true]))->up();
+$collectionFlags = new common\modules\world\models\domain\WorldFlags($db, $app->getModule('world'));
+$economy = new common\modules\world\modules\economy\models\domain\NodeEconomy($db, $collectionFlags);
+$collection = new common\modules\world\modules\economy\models\domain\BudgetCollection($db, $collectionFlags);
+$economy->invest($freshUser, bin2hex(random_bytes(16)), ['node_id' => $forestId, 'amount' => '1.0000', 'purpose' => 'Collection race']);
+$input = $collection::input($siteId, 'all');
+$quote = $collection->preview($freshUser, $input);
+$beforeCollection = $creditTotal();
+$results = economyRace('budget-collect', false, ['user_id' => $freshUser, 'input' => $input,
+    'quote_id' => $quote['quote_id'], 'expected_revisions' => $quote['expected_revisions']]);
+economyCheck(count(array_filter($results, static fn($result) => $result['status'] === 'ok')) === 1
+    && $creditTotal() === $beforeCollection
+    && $economy->view($freshUser, $siteId, 1, true)['child_balances']['available'] === '0.0000',
+    'six competing confirmations collect the same child budgets once');
 
 echo 'Economy concurrency checks passed.' . PHP_EOL;
 

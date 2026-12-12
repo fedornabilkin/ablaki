@@ -97,6 +97,8 @@ return [
     'POST v1/world/nodes/<id:\d+>/invest' => 'world/api-budget/invest',
     'POST v1/world/nodes/<id:\d+>/budget-grant-preview' => 'world/api-budget/budget-grant-preview',
     'POST v1/world/nodes/<id:\d+>/budget-grant' => 'world/api-budget/budget-grant',
+    'POST v1/world/nodes/<id:\d+>/budget-collect-preview' => 'world/api-budget/budget-collect-preview',
+    'POST v1/world/nodes/<id:\d+>/budget-collect' => 'world/api-budget/budget-collect',
     'POST v1/world/nodes/<id:\d+>/supplies-<operation:starter|gather>-preview' => 'world/api-workspace/supplies-preview',
     'POST v1/world/nodes/<id:\d+>/supplies-<operation:starter|gather>' => 'world/api-workspace/supplies-execute',
     'GET v1/world/workspace' => 'world/api-workspace/workspace',

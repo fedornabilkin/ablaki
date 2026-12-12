@@ -3,7 +3,7 @@
 require __DIR__ . '/world-forum80.php';
 
 use common\modules\world\models\domain\WorldAccessPolicy;
-use common\modules\world\modules\economy\models\domain\{BudgetRules, BudgetSpending, CollectionPolicy, EconomyHierarchy, TreasuryLedger};
+use common\modules\world\modules\economy\models\domain\{BudgetCollection, BudgetRules, BudgetSpending, CollectionPolicy, EconomyHierarchy, HierarchyFinanceReport, NodeFinanceReport, TreasuryLedger};
 use common\modules\world\modules\economy\value\Money;
 use common\modules\world\support\GameError;
 use yii\db\Query;
@@ -117,4 +117,88 @@ try {
     $grants->execute(9001, bin2hex(random_bytes(16)), array_merge($grant, ['amount' => '900000.0000']));
     throw new RuntimeException('Overspending was accepted');
 } catch (GameError $e) { checkCraft($e->reason === 'INSUFFICIENT_BUDGET', 'one-click grant still verifies available funds'); }
+
+$collection = new BudgetCollection($db, $flags);
+$child = (int)$nested['id'];
+$fund = fn(int $id, string $value) => $economy->invest(9002, bin2hex(random_bytes(16)),
+    ['node_id' => $id, 'amount' => $value, 'purpose' => 'На развитие']);
+$fund($child, '1.2345');
+$childBudget = (int)$hierarchy->accounts($child)['budget']['id'];
+$db->transaction(fn() => $spending->reserve($childBudget, Money::parse('0.25'), 'Стройка', $operationId()));
+$summary = fn(int $id) => $economy->view(9001, $id, 1, true)['child_balances'];
+checkCraft($summary($node) === ['budget' => '1.2345', 'available' => '0.9845', 'levels' => [1]]
+    && $summary($child) === null, 'only a parent shows the descendant total and the free portion, excluding itself');
+checkCraft($economy->view(9002, $parent, 1, true)['child_balances'] === null, 'no disclosure of another owner’s child balances');
+foreach ([null, 0, -1, 33, '2', true] as $invalid) {
+    try {
+        BudgetCollection::input($parent, $invalid);
+        throw new RuntimeException('Invalid collection depth accepted');
+    } catch (GameError $e) { checkCraft($e->status === 422, 'invalid depth never falls back to all'); }
+}
+$all = BudgetCollection::input($parent, 'all');
+try {
+    $collection->preview(9002, $all);
+    throw new RuntimeException('Foreign owner was allowed to collect');
+} catch (GameError $e) { checkCraft($e->status === 403, 'only the owner can collect'); }
+$confirm = fn(array $payload, array $quote, string $key) => $collection->execute(
+    9001, $key, $payload, $quote['quote_id'], (array)$quote['expected_revisions']
+);
+$second = BudgetCollection::input($parent, 2);
+$quote = $collection->preview(9001, $second);
+$db->createCommand()->update('world_node', ['owner_user_id' => 9002], ['id' => $node])->execute();
+checkCraft(!in_array(2, $summary($parent)['levels'], true), 'a foreign intermediate node hides its entire branch');
+try {
+    $confirm($second, $quote, bin2hex(random_bytes(16)));
+    throw new RuntimeException('Collection after change of ownership succeeded');
+} catch (GameError $e) { checkCraft($e->reason === 'NO_COLLECTIBLE_FUNDS', 'ownership rechecked at confirmation'); }
+$db->createCommand()->update('world_node', ['owner_user_id' => 9001], ['id' => $node])->execute();
+$quote = $collection->preview(9001, $second);
+$fund($child, '1.0000');
+try {
+    $confirm($second, $quote, bin2hex(random_bytes(16)));
+    throw new RuntimeException('Collection amount changed without consent');
+} catch (GameError $e) { checkCraft($e->reason === 'COLLECTION_CHANGED', 'new income requires a fresh calculation'); }
+$quote = $collection->preview(9001, $second);
+$key = bin2hex(random_bytes(16));
+$before = $total();
+$oldParent = $balance($parent);
+$oldDirect = $balance($node);
+$branchTotals = fn() => (new HierarchyFinanceReport($db, $flags))->view(9001, $parent, 1, '')['totals'];
+$beforeCollection = $branchTotals();
+$paid = $confirm($second, $quote, $key);
+checkCraft($paid['amount'] === '1.9845' && $paid['changed_node_ids'] === [$parent, $child]
+    && $balance($node)->compare($oldDirect) === 0 && $balance($child)->decimal() === '0.2500'
+    && $balance($parent)->compare($oldParent->add(Money::parse('1.9845'))) === 0 && $before === $total(),
+    'one exact level credits the parent, preserves reserves and skips the intermediate account');
+checkCraft($confirm($second, $quote, $key) === $paid && $summary($node)['available'] === '0.0000',
+    'retry returns the same receipt and does not drain a reserve');
+$received = (new NodeFinanceReport($db, $flags))->view(9001, $parent, 1, '', 'budget_collection', 'incoming');
+$afterCollection = $branchTotals();
+checkCraft(array_column($received['items'], 'amount') === [$paid['amount']]
+    && $afterCollection['internal_collections'] === Money::parse($beforeCollection['internal_collections'])->add(Money::parse($paid['amount']))->decimal()
+    && $afterCollection['ledger_balance'] === $beforeCollection['ledger_balance'],
+    'reports show the incoming transfer once and preserve the consolidated balance');
+$fund($child, '0.0001');
+$quote = $collection->preview(9001, $all);
+$before = $total();
+$oldParent = $balance($parent);
+$available = $summary($parent)['available'];
+$key = bin2hex(random_bytes(16));
+fixtureTrigger($db, 'reject_collection', 'INSERT', 'economy_transfer', null, "NEW.kind = 'budget_collection' AND NEW.source_account_id = $childBudget");
+try {
+    $confirm($all, $quote, $key);
+    throw new RuntimeException('Ignored collection transfer was accepted');
+} catch (RuntimeException $e) {
+    checkCraft($e->getMessage() === 'Budget transfer write failed.' && $balance($parent)->compare($oldParent) === 0
+        && $balance($node)->compare($oldDirect) === 0 && $summary($parent)['available'] === $available,
+        'failure of the last transfer rolls back the entire collection');
+} finally {
+    dropFixtureTrigger($db, 'reject_collection', 'economy_transfer');
+}
+$paid = $confirm($all, $quote, $key);
+checkCraft($paid['amount'] === $available && $before === $total() && $summary($parent)['available'] === '0.0000'
+    && $balance($parent)->compare($oldParent->add(Money::parse($available))) === 0
+    && $balance($child)->decimal() === '0.2500' && $balance($gardenId)->decimal() === '0.5000'
+    && (int)(new Query())->from('economy_transfer')->where(['operation_id' => $paid['operation_id'], 'kind' => 'budget_collection'])->count('*', $db) === $paid['count'],
+    'all levels move once with exact amounts, ledger history and intact holds');
 echo "Unified budget checks passed.\n";
