@@ -12597,6 +12597,38 @@
       "_type": "request"
     },
     {
+      "_id": "req_world_presence_users",
+      "parentId": "fld_ea15edb61c8ffcbe49e62c342cd39e5c",
+      "modified": 1797076800000,
+      "created": 1797076800000,
+      "url": "{{ _.baseUrl }}/v1/world/nodes/{{ _.world_node_id }}/presence",
+      "name": "GET /world/nodes/{id}/presence · пользователи",
+      "description": "Список пользователей по счётчику персонажей в объекте и его видимых потомках. Для поиска укажите часть имени в q.",
+      "method": "GET",
+      "body": {},
+      "parameters": [
+        { "name": "view", "value": "users" },
+        { "name": "envelope", "value": "1" },
+        { "name": "page", "value": "1" },
+        { "name": "q", "value": "", "disabled": true }
+      ],
+      "headers": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.bearer }}",
+        "disabled": false
+      },
+      "metaSortKey": 215.5,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
+    },
+    {
       "_id": "req_world_presence_enter",
       "parentId": "fld_ea15edb61c8ffcbe49e62c342cd39e5c",
       "modified": 1793398681253,
