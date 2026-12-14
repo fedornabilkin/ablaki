@@ -10,6 +10,7 @@ use common\modules\world\modules\economy\models\domain\FinanceReadSnapshot;
 use common\modules\world\support\CanonicalJson;
 use common\modules\world\support\CommandBus;
 use common\modules\world\support\GameError;
+use common\modules\world\support\ListPage;
 use yii\db\Connection;
 use yii\db\Expression;
 use yii\db\Query;
@@ -98,13 +99,14 @@ class WorldCultivation
             $query = (new Query())->select(['r.*', 'c.code', 'c.name'])->from(['r' => 'world_crop_revision'])->innerJoin(['c' => 'world_crop'], '[[c.id]]=[[r.crop_id]]')->where(['r.status' => 'published']);
             if ($user > 0 && IntroCropPolicy::used($this->db, $user) >= (EconomyRuntime::current($this->db)['profile']['intro_crop']['sow_limit'] ?? PHP_INT_MAX)) $query->andWhere(['<>', 'c.code', 'starter-carrot']);
             if ($search !== '') $query->andWhere(['or', ['like', 'c.name', $search], ['like', 'c.code', $search]]);
+            $pagination = new ListPage($page);
             $total = (int)(clone $query)->count('*', $this->db); $items = [];
-            foreach ($query->orderBy(['r.id' => SORT_DESC])->offset(($page - 1) * 20)->limit(20)->all($this->db) as $row) {
+            foreach ($query->orderBy(['r.id' => SORT_DESC])->offset($pagination->offset())->limit(ListPage::SIZE)->all($this->db) as $row) {
                 $item = ['code' => $row['code'], 'name' => $row['name']];
                 foreach (['id', 'crop_id', 'version', 'seed_item_id', 'yield_item_id', 'water_item_id', 'seed_quantity', 'yield_quantity', 'grow_seconds', 'water_quantity', 'water_interval_seconds', 'water_window_seconds', 'harvest_window_seconds'] as $key) $item[$key] = $row[$key] === null ? null : (int)$row[$key];
                 $items[] = $item;
             }
-            return ['items' => $items, '_meta' => ['totalCount' => $total, 'pageCount' => (int)ceil($total / 20), 'currentPage' => $page, 'perPage' => 20]];
+            return ['items' => $items, '_meta' => $pagination->metadata($total)];
         });
     }
     public function state(int $user, int $bed): array

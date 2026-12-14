@@ -174,7 +174,11 @@ checkCraft(count($engine->state(9002)['inventory'])===1,'disabled legacy invento
 $db->createCommand()->update('craft_item',['active'=>1],['id'=>$log])->execute();
 // HTTP filters actually run; caller cannot choose another account or use GET mutations.
 function craftDispatch($method, $path, $auth, $body = []) {
-    return fixtureApiRequest($method, $path, $auth ? 'craft-test' : null, ['envelope' => '1'], $body);
+    $result = fixtureApiRequest($method, $path, $auth ? 'craft-test' : null, ['envelope' => '1'], $body);
+    if ($result[0] === 200 && Yii::$app->response->headers->get('Deprecation') !== 'true') {
+        throw new RuntimeException("Missing Deprecation on $method $path");
+    }
+    return $result;
 }
 checkCraft(craftDispatch('GET','v1/craft',false)[0]===401,'API requires authentication');
 checkCraft(craftDispatch('GET','v1/craft/command',true)[0]===404,'GET cannot mutate craft state');
@@ -182,7 +186,14 @@ checkCraft(craftDispatch('HEAD', 'v1/craft', false)[0] === 401, 'HEAD uses the s
 checkCraft(craftDispatch('HEAD', 'v1/craft', true)[0] === 200, 'authenticated HEAD resolves the craft state');
 checkCraft(craftDispatch('POST', 'v1/craft', true)[0] === 405, 'unsupported method cannot return a successful preflight');
 list($status,$state)=craftDispatch('GET','v1/craft',true);checkCraft($status===200&&$state['slots_used']===100&&$state['slot_limit']===50&&$state['active_slots']===20&&count($state['inventory_slots'])===100,'API returns 100 real occupied slots for authenticated owner');
-list($status,$history)=craftDispatch('GET','v1/craft/history',true);checkCraft($status===200&&isset($history['items'],$history['_meta']),'API history envelope dispatch');
+[$status, $history, $envelope] = craftDispatch('GET', 'v1/craft/history', true);
+checkCraft($status === 200 && isset($envelope->items, $envelope->_meta), 'API history envelope dispatch');
+[$plainStatus, , $plain] = fixtureApiRequest('GET', 'v1/craft/history', 'craft-test');
+checkCraft($plainStatus === 200 && is_array($plain) && count($plain) > 0
+    && json_encode($plain) === json_encode($envelope->items)
+    && Yii::$app->response->headers->get('Deprecation') === 'true'
+    && (int)Yii::$app->response->headers->get('X-Pagination-Total-Count') === $envelope->_meta->totalCount,
+    'legacy craft list and envelope carry the same history and pagination');
 foreach($history['items'] as $entry)checkCraft((int)$entry['user_id']===9001,'history owner enforced');
 list($status,$result)=craftDispatch('POST','v1/craft/command',true,['action'=>'discard','id'=>$log,'quantity'=>1,'user_id'=>9002,'request_key'=>'http-command-test']);
 checkCraft($status===200&&isset($result['state'])&&$s->quantities(9002)[$old]===7,'POST command ignores supplied owner and returns real state');
