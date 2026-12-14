@@ -49,11 +49,26 @@ class WorldQuery
     {
         $node = $this->node($id);
         $rows = $this->visible()->andWhere(['n.parent_id' => $id])->orderBy(['n.id' => SORT_ASC])->all($this->db);
-        $cells = (new Query())->select(['x', 'y', 'state'])->from('world_map_cell')->where(['parent_id' => $id])->orderBy(['x' => SORT_ASC, 'y' => SORT_ASC])->all($this->db);
-        $exploration = (new MapExploration($this->db))->state(['id' => $node['id'], 'node_type' => $node['type'], 'owner_user_id' => $node['owned_by_me'] ? $this->policy->userId() : null, 'status' => $node['status']], $this->policy->userId());
-        return ['node_id' => $id, 'bounds' => $node['map'], 'equipment_cells' => (new PlacementProvisioner($this->db))->equipmentCells($id, $this->policy->userId()), 'items' => $this->present($rows), 'cells' => array_map(static function (array $cell): array {
-            return ['x' => (int)$cell['x'], 'y' => (int)$cell['y'], 'state' => $cell['state']];
-        }, $cells), 'can_expand' => $exploration['allowed'], 'exploration' => $exploration, 'pricing' => WorldMapCells::pricing($this->db, $id)];
+        return $this->mapFor($node, $rows, $this->present(...));
+    }
+    /** A navigation page can reuse its batch of cards instead of loading the children twice. */
+    private function mapFor(array $node, array $children, callable $cards): array
+    {
+        $id = $node['id'];
+        $user = $this->policy->userId();
+        $cells = (new Query())->select(['x', 'y', 'state'])->from('world_map_cell')->where(['parent_id' => $id])
+            ->orderBy(['x' => SORT_ASC, 'y' => SORT_ASC])->all($this->db);
+        $exploration = (new MapExploration($this->db))->state([
+            'id' => $id, 'node_type' => $node['type'], 'owner_user_id' => $node['owned_by_me'] ? $user : null,
+            'status' => $node['status'],
+        ], $user);
+        return [
+            'node_id' => $id, 'bounds' => $node['map'],
+            'equipment_cells' => (new PlacementProvisioner($this->db))->equipmentCells($id, $user),
+            'items' => $cards($children), 'cells' => array_map(NodeCardView::cell(...), $cells),
+            'can_expand' => $exploration['allowed'], 'exploration' => $exploration,
+            'pricing' => WorldMapCells::pricing($this->db, $id),
+        ];
     }
     public function navigation(int $id): array
     {
@@ -87,13 +102,9 @@ class WorldQuery
         $presented = array_column($this->present(array_values($rows)), null, 'id');
         $select = static function (array $rows) use ($presented): array { return array_map(static function (array $row) use ($presented): array { return $presented[$row['id']]; }, $rows); };
         $node = $presented[$id];
-        $cells = (new Query())->select(['x', 'y', 'state'])->from('world_map_cell')->where(['parent_id' => $id])->orderBy(['x' => SORT_ASC, 'y' => SORT_ASC])->all($this->db);
-        $exploration = (new MapExploration($this->db))->state(['id' => $node['id'], 'node_type' => $node['type'], 'owner_user_id' => $node['owned_by_me'] ? $this->policy->userId() : null, 'status' => $node['status']], $this->policy->userId());
         return ['navigation' => ['node' => $node, 'breadcrumbs' => $select($breadcrumbs), 'parent_id' => $node['parent_id'],
             'siblings' => ['items' => $select($siblings), '_meta' => ['totalCount' => $total, 'pageCount' => (int)ceil($total / 20), 'currentPage' => 1, 'perPage' => 20]]],
-            'map' => ['node_id' => $id, 'bounds' => $node['map'], 'equipment_cells' => (new PlacementProvisioner($this->db))->equipmentCells($id, $this->policy->userId()), 'items' => $select($children), 'cells' => array_map(static function (array $cell): array {
-                return ['x' => (int)$cell['x'], 'y' => (int)$cell['y'], 'state' => $cell['state']];
-            }, $cells), 'can_expand' => $exploration['allowed'], 'exploration' => $exploration, 'pricing' => WorldMapCells::pricing($this->db, $id)]];
+            'map' => $this->mapFor($node, $children, $select)];
     }
     private function present(array $rows): array
     {
@@ -187,16 +198,12 @@ class WorldQuery
             if (isset($lastBuilds[$row['id']])) $detail['last_build_id'] = (int)$lastBuilds[$row['id']]['id'];
             unset($detail['node_id']);
             foreach (['template_revision_id', 'level', 'condition', 'max_condition', 'area', 'fertility', 'ordinal', 'unlocked', 'population', 'plot_limit', 'allow_building', 'garden_node_id', 'active_project_id'] as $field) if (isset($detail[$field])) $detail[$field] = (int)$detail[$field];
-            $label = ($row['label'] ?? '') ?: $row['name'];
-            // Legacy purchases named their single room after the house, which
-            // made the correctly nested room look like another house on maps.
-            if ($row['node_type'] === 'ROOM' && isset($purchasedRooms[$row['id']]) && $label === $purchasedRooms[$row['id']]['building_name']) $label = 'Комната';
-            $dto = ['id' => (int)$row['id'], 'type' => $row['node_type'], 'parent_id' => $row['parent_id'] === null ? null : (int)$row['parent_id'],
-                'root_id' => (int)$row['root_id'], 'code' => $row['code'], 'name' => $row['name'], 'label' => $label, 'status' => $row['status'], 'visibility' => $row['visibility'], 'revision' => (int)$row['revision'], 'portable' => (bool)$row['portable'],
-                'map' => ['width' => (int)$row['map_width'], 'height' => (int)$row['map_height'], 'x' => (int)$row['map_origin_x'], 'y' => (int)$row['map_origin_y']],
+            $dto = [
+                ...NodeCardView::identity($row, $purchasedRooms[$row['id']]['building_name'] ?? null),
+                'status' => $row['status'], 'visibility' => $row['visibility'], 'revision' => (int)$row['revision'], 'portable' => (bool)$row['portable'],
+                'map' => NodeCardView::bounds($row),
                 'has_finances' => !empty($row['template_id']) || (!in_array($row['node_type'], ['ROOM', 'BED'], true) && ($detail['building_kind'] ?? '') !== 'warehouse' && !isset($shelters[$row['id']])),
-                'coordinates' => ['x' => (int)$row['position_x'], 'y' => (int)$row['position_y']],
-                'footprint' => $row['footprint_json'] === null ? null : json_decode($row['footprint_json'], true, 512, JSON_THROW_ON_ERROR),
+                ...NodeCardView::geometry($row),
                 'child_count' => (int)($descendants[$row['id']]['children'] ?? 0),
                 'treasury_enabled' => $treasuries[$row['id']] ?? false,
                 'presence_count' => $present[$row['id']] ?? 0, 'is_here' => $location['node_id'] === (int)$row['id'],
