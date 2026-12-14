@@ -61,14 +61,17 @@ class NodeEconomy
         if ($childPolicy !== null) $childPolicy['world'] = $node === $place['root_id'];
         $catchingUp = !$unified && $owner && isset($accounts['treasury']) && (new TreasuryLedger($this->db))->catchingUp((int)$accounts['treasury']['id'], time());
         $canGrant = $writable && $owner && $balances !== null && !Money::parse($balances['available'])->isZero();
-        $children = $includeTargets && $owner && $unified
-            ? (new BudgetCollection($this->db, $this->flags))->summary($user, $place)
-            : null;
+        $tree = $includeTargets && $owner && ($unified || $canGrant)
+            ? BudgetTree::load($this->db, $user, $place, $canGrant) : null;
+        $view = new BudgetViewVisitor();
+        $branch = $tree?->root?->accept($view);
+        $children = $unified && $branch ? (new BudgetCollection($this->db, $this->flags))->summary($tree->root) : null;
         return ['node_id' => $node, 'finance_node_id' => (new EconomyHierarchy($this->db))->financialNode($node), 'has_finances' => $place['has_finances'], 'currency' => 'Cr', 'balances' => $balances, 'can_view_finances' => $owner, 'collection_rule' => $rule,
             'unified_budget' => $unified, 'child_policy' => $childPolicy, 'treasury_enabled' => !$unified && $place['treasury_enabled'], 'can_invest' => $writable,
             'can_grant' => $canGrant,
             'child_balances' => $children,
-            'grant_targets' => $includeTargets && $canGrant ? (new BudgetGrants($this->db, $this->flags))->targets($user, $node) : [],
+            ...($includeTargets ? ['budget_tree' => $unified ? $branch : null] : []),
+            'grant_targets' => $canGrant && $tree ? array_merge($view->targets, $tree->otherRecipients) : [],
             'grant_preview' => '/v1/world/nodes/' . $node . '/budget-grant-preview', 'grant_execute' => '/v1/world/nodes/' . $node . '/budget-grant',
             'wallet_ready' => WalletSchema::ready($this->db), 'treasury_catching_up' => $catchingUp, 'collect_available' => !$unified && $writable && !$catchingUp && $owner && $rule && $rule['status'] === 'published' && $rule['loss_policy'] !== null && $balances['treasury'] !== '0.0000',
             'can_pay' => !$unified && $writable && $owner, 'entries' => ['items' => $entries, '_meta' => ['totalCount' => $total, 'pageCount' => (int)ceil($total / 50), 'currentPage' => $page, 'perPage' => 50]], 'server_time' => time()];

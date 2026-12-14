@@ -2161,7 +2161,7 @@
       "created": 1797090183425,
       "url": "{{ _.baseUrl }}/v1/world/nodes/{{ _.world_node_id }}/budget-collect-preview",
       "name": "POST /world/nodes/{id}/budget-collect-preview",
-      "description": "Укажите номер уровня от 1 до 32 или «all» для всех уровней. Сбор перечисляет свободные средства в бюджет родителя.",
+      "description": "Укажите 1 для детей, «first_two» для детей и внуков или «all» для всех потомков. Число от 1 до 32 выбирает один точный уровень. Сбор перечисляет свободные средства в бюджет родителя.",
       "method": "POST",
       "body": {
         "mimeType": "application/json",
@@ -3257,7 +3257,7 @@
       "created": 1791009594237,
       "url": "{{ _.baseUrl }}/v1/world/nodes/{{ _.world_node_id }}/economy",
       "name": "GET /world/nodes/{id}/economy",
-      "description": "У владельца include=grant_targets запрашивает получателей перевода и балансы дочерних объектов child_balances. Лист использует бюджет родителя finance_node_id.",
+      "description": "У владельца include=grant_targets запрашивает дерево budget_tree с собственным budget, свободным available и массивом children каждого узла. Суммы child_balances исключают корень. Получатели переводов перечислены в grant_targets.",
       "method": "GET",
       "body": {},
       "parameters": [

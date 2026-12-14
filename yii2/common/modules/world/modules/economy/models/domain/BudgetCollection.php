@@ -23,39 +23,26 @@ final class BudgetCollection
 
     public static function input(int $node, mixed $level): array
     {
-        if ($level !== 'all' && (!is_int($level) || $level < 1 || $level > OwnedFinanceHierarchy::MAX_DEPTH)) {
+        if ($level !== 'all' && $level !== 'first_two' && (!is_int($level) || $level < 1 || $level > OwnedFinanceHierarchy::MAX_DEPTH)) {
             throw new GameError('INVALID_COLLECTION_LEVEL', 'Выберите уровень дочерних объектов или все уровни.', 422);
         }
         return ['node_id' => $node, 'level' => $level];
     }
 
-    private function descendants(int $user, array $place, int|string $level = 'all'): array
+    public function summary(?BudgetNode $root): ?array
     {
-        $depth = $level === 'all' ? OwnedFinanceHierarchy::MAX_DEPTH : $level;
-        $nodes = (new OwnedFinanceHierarchy($this->db))->branch($user, $place, $depth);
-        unset($nodes[$place['id']]);
-        return $level === 'all' ? $nodes : array_filter($nodes, static fn(array $node) => $node['depth'] === $level);
-    }
-
-    private function budgets(array $nodes): Query
-    {
-        return (new Query())->from(['a' => 'economy_account'])
-            ->innerJoin(['s' => 'economy_subject'], '[[s.id]] = [[a.subject_id]]')
-            ->where(['s.node_id' => array_keys($nodes), 'a.role' => 'budget', 'a.currency' => 'Cr']);
-    }
-
-    public function summary(int $user, array $place): ?array
-    {
-        $nodes = $this->descendants($user, $place);
-        if (!$nodes) return null;
-        $totals = $this->budgets($nodes)->select([
-            'budget' => new Expression('SUM([[a.amount]])'),
-            'available' => new Expression('SUM([[a.amount]] - [[a.reserved]])'),
+        $sources = new BudgetSourcesVisitor();
+        $root?->accept($sources);
+        if (!$sources->depth) return null;
+        // A combined balance can exceed the limit of one wallet. Keep SQL decimal precision.
+        $totals = (new Query())->from('economy_account')->where(['id' => $sources->accountIds])->select([
+            'budget' => new Expression('SUM([[amount]])'),
+            'available' => new Expression('SUM([[amount]] - [[reserved]])'),
         ])->one($this->db);
         return [
             'budget' => ReportAmount::decimal($totals['budget']),
             'available' => ReportAmount::decimal($totals['available']),
-            'levels' => array_values(array_unique(array_column($nodes, 'depth'))),
+            'levels' => range(1, $sources->depth),
         ];
     }
 
@@ -67,8 +54,11 @@ final class BudgetCollection
             throw new GameError('ECONOMY_NOT_READY', 'Сбор доступен после перехода на единый бюджет.');
         }
         $place = (new WorldQuery($this->db, new WorldAccessPolicy($user)))->node($input['node_id']);
-        $nodes = $this->descendants($user, $place, $input['level']);
-        $sources = $this->budgets($nodes)
+        $selected = new BudgetSourcesVisitor($input['level']);
+        BudgetTree::load($this->db, $user, $place)->root?->accept($selected);
+        $sources = (new Query())->from(['a' => 'economy_account'])
+            ->innerJoin(['s' => 'economy_subject'], '[[s.id]] = [[a.subject_id]]')
+            ->where(['a.id' => $selected->accountIds])
             ->select(['s.node_id', 'a.id', 'a.amount', 'a.reserved', 'a.revision'])
             ->andWhere('[[a.amount]] > [[a.reserved]]')
             ->orderBy(['a.id' => SORT_ASC])->all($this->db);

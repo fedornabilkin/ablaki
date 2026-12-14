@@ -111,7 +111,7 @@ checkCraft($paid === $grants->execute(9001, $key, $grant) && $balance($node)->co
 $nested = $db->transaction(fn() => $tree->create(['code' => 'grant-fixture-house', 'slug' => 'grant-fixture-house', 'name' => 'Nested house',
     'node_type' => 'BUILDING', 'parent_id' => $node, 'owner_user_id' => 9001, 'visibility' => 'private'], ['building_kind' => 'house', 'operational_status' => 'active']));
 $db->transaction(fn() => $hierarchy->provision((int)$nested['id'], $operationId()));
-$targets = array_column($grants->targets(9001, $parent), null, 'id');
+$targets = array_column($economy->view(9001, $parent, 1, true)['grant_targets'], null, 'id');
 checkCraft($targets[$nested['id']]['parent_id'] === $node, 'eligible nested budget is attached to its own branch');
 try {
     $grants->execute(9001, bin2hex(random_bytes(16)), array_merge($grant, ['amount' => '900000.0000']));
@@ -129,6 +129,22 @@ $summary = fn(int $id) => $economy->view(9001, $id, 1, true)['child_balances'];
 checkCraft($summary($node) === ['budget' => '1.2345', 'available' => '0.9845', 'levels' => [1]]
     && $summary($child) === null, 'only a parent shows the descendant total and the free portion, excluding itself');
 checkCraft($economy->view(9002, $parent, 1, true)['child_balances'] === null, 'no disclosure of another owner’s child balances');
+$tx = $db->beginTransaction();
+try {
+    // The levy recipient can differ from the physical parent. It must not move this budget.
+    $subject = fn(int $id) => (new Query())->select('id')->from('economy_subject')->where(['node_id' => $id])->scalar($db);
+    $db->createCommand()->update('economy_parent_history', ['parent_subject_id' => $subject($parent)],
+        ['subject_id' => $subject($child), 'effective_to' => null])->execute();
+    checkCraft($summary($node) === ['budget' => '1.2345', 'available' => '0.9845', 'levels' => [1]],
+        'a different levy recipient must not hide a physical child from the balance');
+    $view = $economy->view(9001, $parent, 1, true);
+    $branch = array_column($view['budget_tree']['children'], null, 'id')[$node];
+    checkCraft($branch['budget'] === $balance($node)->decimal() && $branch['children'][0]['id'] === $child
+        && $branch['children'][0]['budget'] === '1.2345' && $branch['children'][0]['available'] === '0.9845',
+        'the API returns own amounts at each depth without double counting a nested budget');
+} finally {
+    $tx->rollBack();
+}
 foreach ([null, 0, -1, 33, '2', true] as $invalid) {
     try {
         BudgetCollection::input($parent, $invalid);
@@ -144,9 +160,19 @@ $confirm = fn(array $payload, array $quote, string $key) => $collection->execute
     9001, $key, $payload, $quote['quote_id'], (array)$quote['expected_revisions']
 );
 $second = BudgetCollection::input($parent, 2);
+$gardenFree = $balance($gardenId)->subtract(Money::parse('0.5'));
+checkCraft($collection->preview(9001, $second)['terms']['amount'] === $gardenFree->add(Money::parse('0.9845'))->decimal(),
+    'a garden below an estate without its own account is a second-level budget');
+$gardenBudget = (int)$hierarchy->accounts($gardenId)['budget']['id'];
+$gardenHold = $db->transaction(fn() => $spending->reserve($gardenBudget, $gardenFree, 'Работы в огороде', $operationId()));
 $quote = $collection->preview(9001, $second);
 $db->createCommand()->update('world_node', ['owner_user_id' => 9002], ['id' => $node])->execute();
-checkCraft(!in_array(2, $summary($parent)['levels'], true), 'a foreign intermediate node hides its entire branch');
+$hiddenBranch = $economy->view(9001, $parent, 1, true);
+checkCraft($hiddenBranch['child_balances']['budget'] === $balance($gardenId)->decimal()
+    && $hiddenBranch['child_balances']['available'] === '0.0000'
+    && !in_array($node, array_column($hiddenBranch['budget_tree']['children'], 'id'), true)
+    && !in_array($child, array_column($hiddenBranch['grant_targets'], 'id'), true),
+    'a foreign intermediate node hides its entire branch without hiding an unrelated garden');
 try {
     $confirm($second, $quote, bin2hex(random_bytes(16)));
     throw new RuntimeException('Collection after change of ownership succeeded');
@@ -178,6 +204,7 @@ checkCraft(array_column($received['items'], 'amount') === [$paid['amount']]
     && $afterCollection['internal_collections'] === Money::parse($beforeCollection['internal_collections'])->add(Money::parse($paid['amount']))->decimal()
     && $afterCollection['ledger_balance'] === $beforeCollection['ledger_balance'],
     'reports show the incoming transfer once and preserve the consolidated balance');
+$db->transaction(fn() => $spending->release($gardenHold));
 $fund($child, '0.0001');
 $quote = $collection->preview(9001, $all);
 $before = $total();
@@ -201,4 +228,21 @@ checkCraft($paid['amount'] === $available && $before === $total() && $summary($p
     && $balance($child)->decimal() === '0.2500' && $balance($gardenId)->decimal() === '0.5000'
     && (int)(new Query())->from('economy_transfer')->where(['operation_id' => $paid['operation_id'], 'kind' => 'budget_collection'])->count('*', $db) === $paid['count'],
     'all levels move once with exact amounts, ledger history and intact holds');
+$plot = $db->transaction(fn() => $tree->create(['code' => 'collection-plot', 'slug' => 'collection-plot', 'name' => 'Third level',
+    'node_type' => 'PLOT', 'parent_id' => $child, 'owner_user_id' => 9001, 'visibility' => 'private'], ['plot_kind' => 'garden', 'area' => 1]));
+$deep = (int)$plot['id'];
+$db->transaction(fn() => $hierarchy->provision($deep, $operationId()));
+$fund($node, '1.0001');
+$fund($child, '2.0002');
+$fund($deep, '4.0004');
+$two = BudgetCollection::input($parent, 'first_two');
+$quote = $collection->preview(9001, $two);
+checkCraft($summary($parent)['available'] === '7.0007'
+    && $collection->preview(9001, BudgetCollection::input($parent, 1))['terms']['amount'] === '1.0001'
+    && $quote['terms']['amount'] === '3.0003' && $quote['terms']['count'] === 2,
+    'one, first two and all levels use the same physical branch and ignore reserves');
+$paid = $confirm($two, $quote, bin2hex(random_bytes(16)));
+checkCraft($paid['amount'] === '3.0003' && $balance($child)->decimal() === '0.2500'
+    && $balance($deep)->decimal() === '4.0004' && $summary($parent)['available'] === '4.0004',
+    'first two levels collect children and grandchildren without touching deeper accounts');
 echo "Unified budget checks passed.\n";
