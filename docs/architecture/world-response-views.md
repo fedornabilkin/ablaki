@@ -21,9 +21,12 @@
 | owner.id, owner.user | int? и объект? | Читатель узла при наличии владельца и профиля | WorldQuery, PublicProfile |
 | owner.owned_by_me, owner.has_finances | bool, каждый признак отдельно | Читатель узла | WorldQuery |
 | permissions.manage, permissions.storage, permissions.administer | bool | Для запрашивающего игрока | WorldAccessPolicy и WorldQuery |
-| details.condition, details.max_condition | int, прочность | Читатель узла | NodePresentationVisitor |
-| details.area, details.exposure_class | int?, площадь и string?, класс среды | Управляющий | NodePresentationVisitor |
-| details.settings_json | string JSON, если доступно | Управляющий | WorldQuery |
+| details.condition, details.max_condition, details.repair_active | int, int, bool | Читатель узла | NodeDetailsView, BuildStrength |
+| details.area, details.exposure_class | int?, площадь и string?, класс среды | Управляющий | NodeDetailsView |
+| details.settings_json | string JSON, если доступно | Управляющий | NodeDetailsView |
+| details.last_build_id | int, последний проект с участием читателя | Владелец проекта или его помощник, включая завершившего работу | WorldQuery, NodeDetailsView |
+| details.production_enabled, details.field_kitchen, details.storage_capacity | bool, bool, int | Читатель узла | NodeDetailsView |
+| campsite.node, campsite.actions | Карточка с общими действиями и отдельный список команд стартовой стоянки | Владелец действующей стартовой стоянки | WorldCampsite, WorldQuery |
 | Присутствие items[].node_id, items[].count | int, ID и число персонажей | Доступная ветвь с учётом видимости | WorldPresence |
 | current.node_id, current.node_name | int?, string? | Своя позиция, имя только для видимой цели | WorldReference, WorldPresence и WorldAccessPolicy |
 | current.revision, ttl | int, версия и секунды обновления | Запрашивающий игрок | WorldPresence |
