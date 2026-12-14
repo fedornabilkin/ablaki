@@ -136,8 +136,7 @@ class WorldQuery
             ->groupBy('path.ancestor_id')->indexBy('ancestor_id')->all($this->db);
         $details = [];
         if ($commonModel) {
-            $fields = ['climate', 'settlement_kind', 'population', 'plot_limit', 'building_kind', 'level', 'condition', 'max_condition', 'area', 'exposure_class', 'plot_kind', 'fertility', 'allow_building', 'unlocked', 'ordinal', 'garden_node_id', 'operational_status'];
-            foreach ($rows as $row) $details[$row['id']] = array_intersect_key($row, array_flip($fields));
+            foreach ($rows as $row) $details[$row['id']] = NodeDetailsView::attributes($row);
         } else foreach ($byType as $type => $typeIds) {
             if (in_array($type, ['WORLD', 'CHEST', 'PLACE'], true)) continue;
             $details += (new Query())->from('world_' . strtolower($type))->where(['node_id' => $typeIds])->indexBy('node_id')->all($this->db);
@@ -170,34 +169,14 @@ class WorldQuery
         $presence = new WorldPresence($this->db);
         $present = $presence->counts($ids, $this->policy);
         $location = $presence->current($this->policy->userId());
+        $view = new NodeDetailsView($commonModel, $lodging['node_id'] ?? null, $builds, $liveWork, $lastBuilds);
         $result = [];
         foreach ($rows as $row) {
-            $owned = $this->policy->owns($row); $detail = $details[$row['id']] ?? [];
-            $detail['is_lodging'] = $lodging !== null && $lodging['node_id'] === (int)$row['id'];
-            if ($owned) {
-                $fields = ['climate', 'settlement_kind', 'population', 'plot_limit', 'building_kind', 'level', 'condition', 'max_condition', 'area', 'exposure_class', 'plot_kind', 'fertility', 'allow_building', 'unlocked', 'operational_status'];
-                $detail = array_merge(array_intersect_key($row, array_flip($fields)), $detail);
-                if (isset($row['settings_json'])) $detail['settings_json'] = $row['settings_json'];
-            }
-            if (!$owned) $detail = array_intersect_key($detail, array_flip(['building_kind', 'settlement_kind', 'population', 'climate', 'plot_kind', 'ordinal', 'unlocked']));
-            $settings = json_decode($row['settings_json'] ?? '{}', true) ?: [];
-            if (($settings['npc_role'] ?? null) === 'inn' && (new NpcInfrastructure($this->db))->managed($row,['inn'])) {
-                $detail['inn_capacity'] = PublicInn::CAPACITY;
-                $detail['inn_price_cr'] = PublicInn::PRICE;
-            }
-            $detail['production_enabled'] = ($settings['production_enabled'] ?? false) === true;
-            $detail['field_kitchen'] = ($settings['field_kitchen'] ?? false) === true;
-            $detail['storage_capacity'] = (int)($settings['storage_capacity'] ?? 0);
-            if (isset($builds[$row['id']])) {
-                $build = $builds[$row['id']]; $worked = (int)$build->worked_seconds;
-                $worked += $liveWork[$build->id] ?? 0;
-                $detail['condition'] = \common\modules\world\models\BuildStrength::forProject($build, $worked);
-                $detail['max_condition'] = (int)$row['max_condition'];
-                $detail['repair_active'] = $build->isRepair();
-            }
-            if (isset($lastBuilds[$row['id']])) $detail['last_build_id'] = (int)$lastBuilds[$row['id']]['id'];
-            unset($detail['node_id']);
-            foreach (['template_revision_id', 'level', 'condition', 'max_condition', 'area', 'fertility', 'ordinal', 'unlocked', 'population', 'plot_limit', 'allow_building', 'garden_node_id', 'active_project_id'] as $field) if (isset($detail[$field])) $detail[$field] = (int)$detail[$field];
+            $owned = $this->policy->owns($row);
+            $settings = json_decode($row['settings_json'] ?? '{}', true);
+            if (!is_array($settings)) $settings = [];
+            $publicInn = ($settings['npc_role'] ?? null) === 'inn' && (new NpcInfrastructure($this->db))->managed($row, ['inn']);
+            $detail = $view->forNode($row, $details[$row['id']] ?? [], $owned, $settings, $publicInn);
             $dto = [
                 ...NodeCardView::identity($row, $purchasedRooms[$row['id']]['building_name'] ?? null),
                 'status' => $row['status'], 'visibility' => $row['visibility'], 'revision' => (int)$row['revision'], 'portable' => (bool)$row['portable'],

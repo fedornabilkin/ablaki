@@ -86,13 +86,35 @@ function checkWorldPublicFields(Connection $db, string $token, int $site): void
             && is_int($item->count) && $item->count > 0, 'only type and count are public in statistics');
     }
 
+    [$status, , $refusal] = fixtureApiRequest('GET', "v1/world/nodes/$site/campsite", $token);
+    economyCheck($status === 403 && $refusal->code === 'CAMPSITE_OWNER_REQUIRED'
+        && !array_intersect(['node', 'wallet_credit', 'supplies', 'storages', 'actions', 'links'], array_keys((array)$refusal)),
+        'a visitor cannot read the private starter campsite summary');
     foreach ([$token, 'fresh-member'] as $member) {
         $actions = worldRead("nodes/$site/actions", $member);
+        $card = worldRead("nodes/$site", $member);
         $owner = $member === 'fresh-member';
         $keys = $owner ? ['node_id', 'items', 'server_time'] : ['items'];
         economyCheck(array_keys((array)$actions) === $keys && $actions->items
             && (!$owner || ($actions->node_id === $site && is_int($actions->server_time)))
-            && json_encode($actions->items) === json_encode(worldRead("nodes/$site", $member)->actions), 'actions agree with the same player’s card');
+            && json_encode($actions->items) === json_encode($card->actions), 'actions agree with the same player’s card');
+        if ($owner) {
+            $summary = worldRead("nodes/$site/campsite", $member);
+            checkApiJsonSchema($summary, 'object node:object links:object actions:list', 'campsite');
+            $reference = (array)$summary->node;
+            unset($reference['actions']);
+            $expected = (array)$card;
+            unset($expected['actions']);
+            economyCheck(json_encode($reference) === json_encode($expected) && $card->id === $site
+                && $summary->links->shelter === "/v1/world/nodes/$site/shelter"
+                && json_encode($summary->actions) === json_encode($card->actions)
+                && in_array('supplies.gather', array_column($card->actions, 'code'), true)
+                && !in_array('supplies.gather', array_column($summary->node->actions, 'code'), true),
+                'the starter site reference matches the card but only the owner action list offers supplies');
+        } else {
+            economyCheck(!in_array('supplies.gather', array_column($card->actions, 'code'), true),
+                'a public card does not offer starter supplies');
+        }
         foreach ($actions->items as $action) {
             $fields = ['code', 'allowed', 'reasons'];
             if ($owner && $action->code !== 'open') {
@@ -107,7 +129,7 @@ function checkWorldPublicFields(Connection $db, string $token, int $site): void
         }
     }
 
-    foreach (['campsite' => 'node:object links:object', 'garden' => 'settlement_id:integer',
+    foreach (['garden' => 'settlement_id:integer',
         'nights' => 'enabled:boolean', 'shelter' => 'claimed:boolean'] as $path => $fields) {
         checkApiJsonSchema(worldRead("nodes/$site/$path", 'fresh-member'), "object $fields", $path);
     }
