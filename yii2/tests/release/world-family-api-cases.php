@@ -25,6 +25,8 @@ function checkWorldFamilyReads(Connection $db, int $site, int $forest): void
         && (array)array_column($users->items, null, 'id')[$owner->id] === ['id' => $owner->id, 'username' => $owner->username],
         'membership, current place and public owner agree without exposing private profile fields');
 
+    checkWorldBuildDetails($db, $site, $forest);
+
     $templates = worldRead('templates', $member, ['parent_id' => $site, 'catalog' => '1', 'per-page' => 100]);
     economyCheck(count($templates->items) > 0 && array_keys((array)$templates->items[0]) === [
         'id', 'code', 'kind', 'name', 'hierarchy_level', 'build_seconds', 'enabled', 'player_buildable',
@@ -91,6 +93,63 @@ function checkWorldFamilyReads(Connection $db, int $site, int $forest): void
     economyCheck($ground->items === [] && $ground->next_after === null
         && fixtureApiRequest('GET', "v1/world/nodes/$site/ground", 'craft-test')[0] === 409,
         'empty ground ends pagination and cannot be searched from another site');
+}
+
+/** Reuse the same reader before and after hiring. No change of owner or permissions. */
+function checkWorldBuildDetails(Connection $db, int $site, int $forest): void
+{
+    $tx = $db->beginTransaction();
+    try {
+        $build = Build::requireOne(['node_id' => $forest]);
+        $id = (int)$build->id;
+        $db->createCommand()->update('world_build', [
+            'status' => 'building', 'job_kind' => 'repair', 'initial_condition' => 1000,
+            'worked_seconds' => 15, 'required_seconds' => 150,
+        ], ['id' => $id])->execute();
+        $db->createCommand()->update('world_node', ['condition' => 1000, 'max_condition' => 10000],
+            ['id' => $forest])->execute();
+        $path = "nodes/$forest";
+        $visitor = worldRead($path, 'craft-test');
+        economyCheck($visitor->details->condition === 1900 && $visitor->details->repair_active
+            && !property_exists($visitor->details, 'last_build_id'), 'a visitor sees repair progress without a project link');
+
+        BuildWork::start(Build::requireOne($id), 9001);
+        // A stopped heartbeat contributes exactly its last minute on every read.
+        $past = time() - 180;
+        $db->createCommand()->update('world_build_work', [
+            'started_at' => $past, 'last_seen_at' => $past, 'accounted_at' => $past,
+        ], ['build_id' => $id, 'user_id' => 9001])->execute();
+        $helper = worldRead($path, 'craft-test');
+        $owner = worldRead($path, 'fresh-member');
+        $map = worldRead("nodes/$site/map", 'craft-test');
+        $mapped = array_column($map->items, null, 'id')[$forest];
+        economyCheck($helper->details->last_build_id === $id && $owner->details->last_build_id === $id
+            && $helper->details->condition === 5500 && $owner->details->condition === 5500
+            && $helper->details->max_condition === 10000 && $helper->details->repair_active === true
+            && json_encode($mapped->details) === json_encode($helper->details),
+            'helper and owner retain the project link and capped live repair progress on the card and map');
+        $private = array_flip(['settings_json', 'area', 'exposure_class', 'is_lodging', 'active_project_id', 'work', 'labor_budget']);
+        foreach ([$visitor, $helper, $mapped] as $node) {
+            if ($node->permissions->manage || $node->permissions->storage || array_intersect_key((array)$node->details, $private)) {
+                throw new RuntimeException('A public repair disclosed private fields or granted management.');
+            }
+        }
+        economyCheck($owner->permissions->manage && is_string($owner->details->settings_json)
+            && $owner->details->production_enabled && $helper->details->production_enabled,
+            'only the owner gets the settings while public production flags agree');
+        $db->createCommand()->update('world_build_work', ['ended_at' => $past + 60],
+            ['build_id' => $id, 'user_id' => 9001])->execute();
+        $former = worldRead($path, 'craft-test')->details;
+        economyCheck($former->last_build_id === $id && $former->condition === 1900 && !property_exists($former, 'settings_json'),
+            'a former helper keeps the last project link without live work or settings');
+        $db->createCommand()->update('world_build', ['job_kind' => 'construction', 'initial_condition' => 0],
+            ['id' => $id])->execute();
+        $construction = worldRead($path, 'craft-test')->details;
+        economyCheck($construction->condition === 1000 && $construction->repair_active === false
+            && $construction->last_build_id === $id, 'ordinary construction starts at zero strength');
+    } finally {
+        $tx->rollBack();
+    }
 }
 
 function checkWorldBalanceReads(string $token, int $node): void
