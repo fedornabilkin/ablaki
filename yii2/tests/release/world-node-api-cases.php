@@ -15,6 +15,7 @@ final class FixtureNavigationVisitor implements WorldVisitor
     public function visit(WorldComponent $component): array
     {
         $record = $component->record();
+        $record['childIds'] = array_map(static fn(WorldComponent $child) => $child->record()['id'], $component->children());
         $result = [$record['id'] => (object)$record];
         foreach ($component->children() as $child) {
             $branch = $child->accept($this);
@@ -33,6 +34,25 @@ function checkWorldNodeViews(string $token, int $site, int $forest, bool $owner)
     $rows = FixtureNavigationVisitor::branch($navigation->world)->accept(new FixtureNavigationVisitor());
     economyCheck($navigation->focus_id === $site && $rows[$site]->children_loaded && $rows[$forest]->parent_id === $site,
         'the requested site and its child are linked in the navigation tree');
+    $page = worldRead("nodes/$site/navigation", $token, ['include' => 'map']);
+    $focus = $rows[$site];
+    economyCheck($focus->childIds === array_column($page->map->items, 'id')
+        && $focus->map->cells == $page->map->cells && $focus->map->equipment_cells == $page->map->equipment_cells
+        && $focus->map->can_expand === $page->map->can_expand && $focus->map->pricing == $page->map->pricing
+        && !property_exists($rows[$forest]->map, 'cells') && !property_exists($navigation->world->map, 'cells'),
+        'the map and navigation agree on ordered visible children and only the focus receives cells');
+    if (!$owner) {
+        [$status, , $home] = fixtureApiRequest('GET', 'v1/world', $token, ['view' => 'home', 'include' => 'tree']);
+        economyCheck($status === 200 && $home->tree_version === 1 && $home->contract_version === 1,
+            'the home screen exposes the same tree contract');
+        $homeNodes = FixtureNavigationVisitor::branch($home->world)->accept(new FixtureNavigationVisitor());
+        economyCheck($homeNodes[$home->focus_id]->children_loaded && isset($homeNodes[$home->focus_id]->map->cells),
+            'the home focus is reachable and includes a loaded map');
+        $private = \common\modules\world\models\Node::requireOne(['code' => 'fixture-room']);
+        [$status, , $error] = fixtureApiRequest('GET', "v1/world/nodes/$private->id/navigation", 'fresh-member', ['include' => 'tree']);
+        economyCheck($status === 404 && $error->code === 'NODE_NOT_FOUND' && !property_exists($error, 'world'),
+            'requesting a private focus does not expose its navigation branch');
+    }
     foreach ([$site, $forest] as $id) {
         $object = worldRead("objects/$id", $token);
         $node = worldRead("nodes/$id", $token);
