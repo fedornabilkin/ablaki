@@ -5,6 +5,7 @@ use common\modules\world\models\domain\WorldAccessPolicy;
 use common\modules\world\models\domain\WorldFlags;
 use common\modules\world\models\domain\WorldQuery;
 use common\modules\world\support\GameError;
+use common\modules\world\support\ListPage;
 use yii\db\Connection;
 use yii\db\Query;
 
@@ -62,14 +63,15 @@ class EquipmentWearHistory
             foreach (self::LABELS as $code => $label) if (mb_stripos($label, $search, 0, 'UTF-8') !== false) $kinds[] = $code;
             $query->andWhere(['kind' => $kinds]);
         }
+        $pagination = new ListPage($page);
         $total = (int)(clone $query)->count('*', $this->db); $items = [];
-        foreach ($query->orderBy(['id' => SORT_DESC])->offset(($page - 1) * 20)->limit(20)->all($this->db) as $row) {
+        foreach ($query->orderBy(['id' => SORT_DESC])->offset($pagination->offset())->limit(ListPage::SIZE)->all($this->db) as $row) {
             unset($row['owner_user_id'], $row['instance_id']);
             foreach ($row as $key => $value) if (!in_array($key, ['kind', 'class_before', 'class_after'], true)) $row[$key] = (int)$value;
             $items[] = $row;
         }
         return ['instance_id' => $id, 'name' => $unit['name'], 'storage_id' => (int)$storage['id'], 'storage_kind' => $storage['kind'], 'return_node_id' => $returnNode,
             'durability' => (int)$projected['durability'], 'max_durability' => (int)$unit['max_durability'], 'exposure_class' => $projected['exposure_class'], 'daily_wear' => (int)($exposure['daily_wear'] ?? 0),
-            'items' => $items, '_meta' => ['totalCount' => $total, 'pageCount' => (int)ceil($total / 20), 'currentPage' => $page, 'perPage' => 20], 'server_time' => $now];
+            'items' => $items, '_meta' => $pagination->metadata($total), 'server_time' => $now];
     }
 }

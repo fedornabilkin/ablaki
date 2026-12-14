@@ -1,6 +1,20 @@
 <?php
 // The enclosing suite supplies a fully migrated disposable world with fixture member 9001.
 require_once __DIR__ . '/api-response-contracts.php';
+// The same campsite can be read by its member and by a visitor without changing its owner.
+final class WorldFixtureIdentity extends CraftIdentity
+{
+    public function __construct(private readonly int $id) {}
+    public static function findIdentityByAccessToken($token, $type = null)
+    {
+        return match ($token) {
+            'craft-test' => new self(9001),
+            'fresh-member' => new self(9004),
+            default => null,
+        };
+    }
+    public function getId(): int { return $this->id; }
+}
 new yii\web\Application([
     'id' => 'api', 'basePath' => $yiiRoot . '/api', 'runtimePath' => $app->runtimePath,
     'vendorPath' => $yiiRoot . '/vendor', 'controllerNamespace' => 'api\\controllers',
@@ -13,7 +27,7 @@ new yii\web\Application([
         ],
     ],
     'components' => [
-        'user' => ['class' => yii\web\User::class, 'identityClass' => CraftIdentity::class, 'enableSession' => false],
+        'user' => ['class' => yii\web\User::class, 'identityClass' => WorldFixtureIdentity::class, 'enableSession' => false],
         'db' => $db, 'authManager' => $app->authManager,
         'request' => ['cookieValidationKey' => 'fixture', 'scriptFile' => __FILE__, 'scriptUrl' => '/index.php', 'hostInfo' => 'http://fixture.invalid'],
         'response' => ['class' => FixtureJsonResponse::class],
@@ -26,6 +40,8 @@ try {
     [$status, , $activity] = fixtureApiRequest('GET', 'v1/world/activity', 'craft-test', ['scope' => 'personal']);
     if ($status !== 200) throw new RuntimeException("Personal activity returned $status");
     checkApiJsonSchema($activity, 'object items:list cursor:integer', 'Personal activity');
+    require_once __DIR__ . '/world-read-api-cases.php';
+    require_once __DIR__ . '/world-node-api-cases.php';
     require_once __DIR__ . '/notification-api-cases.php';
     require_once __DIR__ . '/object-rename-api-cases.php';
     require_once __DIR__ . '/presence-api-cases.php';
@@ -33,6 +49,8 @@ try {
     checkObjectRenameApiCases($db, 'craft-test');
     checkNotificationApiCases($db, 'craft-test');
     (new m261202_050000_unified_object_budget(['db' => $db, 'compact' => true]))->up();
+    checkWorldNodeViews('craft-test', $siteId, $forestId, false);
+    checkWorldPublicFields($db, 'craft-test', $siteId);
     $branch = "v1/world/nodes/$siteId";
     [$status, , $hidden] = fixtureApiRequest('GET', "$branch/economy", 'craft-test', ['include' => 'grant_targets']);
     economyCheck($status === 200 && $hidden->child_balances === null && $hidden->budget_tree === null,
@@ -40,6 +58,9 @@ try {
     [$status] = fixtureApiRequest('POST', "$branch/budget-collect-preview", 'craft-test', [], ['level' => 'all']);
     economyCheck($status === 403, 'the finance API denies a visitor a collection quote');
     $db->createCommand()->update('world_node', ['owner_user_id' => 9001], ['id' => [$siteId, $forestId]])->execute();
+    checkWorldNodeViews('craft-test', $siteId, $forestId, true);
+    checkWorldMemberReads($db, 'craft-test', $siteId);
+    checkWorldListPages($db, 'craft-test', $siteId);
     [$status] = fixtureApiRequest('POST', "v1/world/nodes/$forestId/invest", 'craft-test', [], [
         'amount' => '1', 'purpose' => 'Проверка сбора', 'request_key' => 'fixture-collection-fund',
     ]);

@@ -7,6 +7,7 @@ use common\modules\world\models\domain\WorldFlags;
 use common\modules\world\support\CanonicalJson;
 use common\modules\world\support\CommandBus;
 use common\modules\world\support\GameError;
+use common\modules\world\support\ListPage;
 use common\modules\world\support\Locks;
 use yii\db\Connection;
 use yii\db\Expression;
@@ -34,9 +35,10 @@ class WorldAchievements
             if ($search !== '') $query->andWhere(['or', ['like', 'a.code', $search], ['like', 'a.name', $search]]);
             if ($status === 'earned') $query->andWhere(['not', ['e.earned_at' => null]]);
             if ($status === 'missing') $query->andWhere(['e.earned_at' => null]);
+            $pagination = new ListPage($page);
             $total = (int)(clone $query)->count('*', $this->db); $items = [];
-            foreach ($query->orderBy(['a.id' => SORT_DESC])->offset(($page - 1) * 20)->limit(20)->all($this->db) as $row) $items[] = ['id' => (int)$row['id'], 'code' => $row['code'], 'name' => $row['name'], 'earned' => $row['earned_at'] !== null, 'earned_at' => $row['earned_at'] === null ? null : (int)$row['earned_at']];
-            return ['items' => $items, '_meta' => ['totalCount' => $total, 'pageCount' => (int)ceil($total / 20), 'currentPage' => $page, 'perPage' => 20]];
+            foreach ($query->orderBy(['a.id' => SORT_DESC])->offset($pagination->offset())->limit(ListPage::SIZE)->all($this->db) as $row) $items[] = ['id' => (int)$row['id'], 'code' => $row['code'], 'name' => $row['name'], 'earned' => $row['earned_at'] !== null, 'earned_at' => $row['earned_at'] === null ? null : (int)$row['earned_at']];
+            return ['items' => $items, '_meta' => $pagination->metadata($total)];
         });
     }
     private function prepare(array $input): array

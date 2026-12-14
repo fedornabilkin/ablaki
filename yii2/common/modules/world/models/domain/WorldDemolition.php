@@ -4,6 +4,7 @@ namespace common\modules\world\models\domain;
 use common\modules\world\support\CanonicalJson;
 use common\modules\world\support\CommandBus;
 use common\modules\world\support\GameError;
+use common\modules\world\support\ListPage;
 use yii\db\Connection;
 use yii\db\Expression;
 use yii\db\Query;
@@ -119,8 +120,9 @@ class WorldDemolition
         if ($page < 1 || $page > 1000000 || mb_strlen($search, 'UTF-8') > 120) throw new GameError('INVALID_FILTER', 'Некорректные параметры истории сноса.', 422);
         $query = (new Query())->from(['d' => 'world_building_demolition'])->where(['d.plot_id' => $plot, 'd.user_id' => $user]);
         if ($search !== '') $query->andWhere(['like', 'd.name', $search]);
+        $pagination = new ListPage($page);
         $total = (int)(clone $query)->count('*', $this->db); $items = [];
-        foreach ($query->orderBy(['d.id' => SORT_DESC])->offset(($page - 1) * 20)->limit(20)->all($this->db) as $row) $items[] = ['id' => (int)$row['id'], 'building_id' => (int)$row['building_id'], 'name' => $row['name'], 'area' => (int)$row['area'], 'created_at' => (int)$row['created_at'], 'refund' => '0.0000'];
-        return ['node_id' => $plot, 'items' => $items, '_meta' => ['totalCount' => $total, 'pageCount' => (int)ceil($total / 20), 'currentPage' => $page, 'perPage' => 20]];
+        foreach ($query->orderBy(['d.id' => SORT_DESC])->offset($pagination->offset())->limit(ListPage::SIZE)->all($this->db) as $row) $items[] = ['id' => (int)$row['id'], 'building_id' => (int)$row['building_id'], 'name' => $row['name'], 'area' => (int)$row['area'], 'created_at' => (int)$row['created_at'], 'refund' => '0.0000'];
+        return ['node_id' => $plot, 'items' => $items, '_meta' => $pagination->metadata($total)];
     }
 }

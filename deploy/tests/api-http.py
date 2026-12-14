@@ -8,7 +8,10 @@ with server() as (port, _):
         raise RuntimeError("Unexpected public provider configuration")
     request(port, "GET", "/v1/craft", 401)
     request(port, "HEAD", "/v1/craft", 401)
-    request(port, "OPTIONS", "/v1/craft", 204)
+    for path in ("/v1/craft", "/v1/craft/1,2", "/v1/craft/command", "/v1/craft/history"):
+        request(port, "OPTIONS", path, 204)
+    request(port, "GET", "/v1/craft/history", 401)
+    request(port, "POST", "/v1/craft/command", 401)
     request(port, "POST", "/v1/craft", 405)
     request(port, "PUT", "/auth/telegram/config", 405)
     request(port, "PATCH", "/missing", 404)
@@ -21,4 +24,4 @@ with server() as (port, _):
     if request(port, "POST", "/logout", 200, token="http-fixture-member") is not True:
         raise RuntimeError("Valid member logout did not return true")
     request(port, "POST", "/logout", 401, token="http-fixture-member")
-print("15 loopback API HTTP cases passed.")
+print("20 loopback API HTTP cases passed.")

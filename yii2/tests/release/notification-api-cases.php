@@ -6,6 +6,12 @@ use yii\db\Query;
 /** Use the migrated world fixture supplied by world-domain-regression. */
 function checkNotificationApiCases(Connection $db, string $token): void
 {
+    // The legacy listing opens its own financial read snapshot.
+    $inbox = 'v1/notifications';
+    [$status, , $legacyPage] = fixtureApiRequest('GET', 'v1/world/notifications', $token);
+    [$badgeStatus, , $badge] = fixtureApiRequest('GET', "$inbox/unread-count", $token);
+    economyCheck($status === 200 && $badgeStatus === 200 && (array)$badge === ['unread_count' => $legacyPage->unread_count],
+        'the legacy page agrees with the single-field unread badge');
     $tx = $db->beginTransaction();
     try {
         $request = static function (string $method, string $path, int $expected, array $body = [], array $headers = []) use ($token) {
@@ -25,8 +31,7 @@ function checkNotificationApiCases(Connection $db, string $token): void
             return (int)$db->getLastInsertID();
         };
 
-        $inbox = 'v1/notifications';
-        $before = $request('GET', "$inbox/unread-count", 200)->unread_count;
+        $before = $badge->unread_count;
         $first = $insertNotice(9001);
         $second = $insertNotice(9001);
         $batch = $insertNotice(9001);
@@ -34,6 +39,8 @@ function checkNotificationApiCases(Connection $db, string $token): void
         $page = $request('GET', $inbox, 200);
         economyCheck(array_slice(array_column($page->items, 'id'), 0, 3) === [$batch, $second, $first]
             && $page->unread_count === $before + 3, 'inbox lists new notices in order and counts only the current player');
+        $badge = $request('GET', "$inbox/unread-count", 200);
+        economyCheck((array)$badge === ['unread_count' => $page->unread_count], 'the cursor page agrees with the badge after delivery');
         $read = $request('POST', "$inbox/$first/read", 200);
         checkApiJsonSchema($read->item, 'object id:integer type:string title:string body:string created_at:integer read_at:integer target:null', 'read notification');
         economyCheck($read->item->id === $first && $read->unread_count === $before + 2, 'reading one notice decrements the unread badge');

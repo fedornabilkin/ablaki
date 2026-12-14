@@ -9,6 +9,7 @@ use common\modules\world\modules\economy\models\domain\FinanceReadSnapshot;
 use common\modules\world\support\CanonicalJson;
 use common\modules\world\support\CommandBus;
 use common\modules\world\support\GameError;
+use common\modules\world\support\ListPage;
 use yii\db\Connection;
 use yii\db\Expression;
 use yii\db\Query;
@@ -89,13 +90,14 @@ class WorldProgression
             $this->flags->requireFlag('world_read'); $actor = $this->actor($user);
             $query = (new Query())->select(['p.*', 'current_revision_id' => 'c.revision_id'])->from(['p' => 'profession'])->innerJoin(['c' => 'profession_current'], '[[c.profession_id]]=[[p.id]]')->where(['p.status' => 'published']);
             if ($search !== '') $query->andWhere(['or', ['like', 'p.name', $search], ['like', 'p.code', $search]]);
+            $pagination = new ListPage($page);
             $total = (int)(clone $query)->count('*', $this->db); $items = [];
-            foreach ($query->orderBy(['p.id' => SORT_DESC])->offset(($page - 1) * 20)->limit(20)->all($this->db) as $row) {
+            foreach ($query->orderBy(['p.id' => SORT_DESC])->offset($pagination->offset())->limit(ListPage::SIZE)->all($this->db) as $row) {
                 $track = $actor ? $this->one('actor_profession', ['actor_id' => $actor['id'], 'profession_id' => $row['id']]) : null;
                 $state = $track ?: ['profession_id' => (int)$row['id'], 'level' => 1, 'xp' => 0, 'rules_revision_id' => $row['current_revision_id']];
                 $items[] = ['id' => (int)$row['id'], 'code' => $row['code'], 'name' => $row['name'], 'enrolled' => $track !== null, 'level' => (int)$state['level'], 'xp' => (int)$state['xp'], 'rules_revision_id' => (int)$state['rules_revision_id'], 'published_revision_id' => (int)$row['current_revision_id']] + $this->level($user, $state, $actor);
             }
-            return ['items' => $items, '_meta' => ['totalCount' => $total, 'pageCount' => (int)ceil($total / 20), 'currentPage' => $page, 'perPage' => 20], 'server_time' => time()];
+            return ['items' => $items, '_meta' => $pagination->metadata($total), 'server_time' => time()];
         });
     }
     private function prepare(int $user, string $action, array $input): array
