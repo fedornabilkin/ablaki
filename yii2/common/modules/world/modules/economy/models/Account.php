@@ -2,6 +2,7 @@
 namespace common\modules\world\modules\economy\models;
 
 use common\modules\world\models\Node;
+use common\modules\world\modules\economy\models\domain\AccountBalanceView;
 use common\modules\world\models\Record;
 use common\modules\world\modules\economy\models\domain\EconomyHierarchy;
 use common\modules\world\modules\economy\models\domain\BudgetFunding;
@@ -13,9 +14,8 @@ class Account extends Record
     public static function state(int $node, int $user): array
     {
         self::financialOwner($node, $user);
-        $accounts = (new EconomyHierarchy(self::getDb()))->accounts($node); $budget = $accounts['budget'] ?? ['amount' => '0', 'reserved' => '0'];
-        $amount = Money::parse((string)$budget['amount']); $reserved = Money::parse((string)$budget['reserved']);
-        return ['amount' => $amount->decimal(), 'reserved' => $reserved->decimal(), 'available' => $amount->subtract($reserved)->decimal()];
+        $accounts = (new EconomyHierarchy(self::getDb()))->accounts($node);
+        return AccountBalanceView::fromRow($accounts['budget'] ?? null)->fields();
     }
     public static function fund(int $node, int $user, string $amount, string $operation): array
     {

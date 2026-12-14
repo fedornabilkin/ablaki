@@ -83,7 +83,7 @@ class WorldEquipmentExpansion
                 || ($open && $locked) || $open !== ($slot['entitlement_id'] !== null) || ($open && ((int)$slot['policy_id'] !== (int)$policy['id'] || (int)$slot['ordinal'] !== $i + 1))) throw new GameError('EXPANSION_STATE_INVALID', 'Последовательность купленных мест требует сверки.');
             if ($open) $unlocked++; else $locked = true;
             $ordinal = $i + 1; $extra = $ordinal <= (int)$policy['initial_open'] ? '0.0000' : (new ExpansionPolicy())->quote((int)$policy['initial_open'], $ordinal - 1, (int)$policy['place_limit'], (string)$policy['base_price'], 1, (string)$policy['curve'])['unit_prices'][0]['price'];
-            $items[] = ['position' => $ordinal, 'unlocked' => $open, 'price' => $extra];
+            $items[] = ['position' => $ordinal] + NodeStateView::slot($open, $extra);
         }
         if ($unlocked < (int)$policy['initial_open'] || $unlocked !== (int)$storage['capacity']) throw new GameError('EXPANSION_STATE_INVALID', 'Вместимость не соответствует купленным правам.');
         // A locked position must not silently legitimise misplaced items when bought.
@@ -94,7 +94,9 @@ class WorldEquipmentExpansion
     {
         $c = $this->context($user, $node); $accounts = (new EconomyHierarchy($this->db))->accounts($node);
         $policy = $c['policy'];
-        return ['node_id' => $node, 'supported' => $policy !== null, 'writable' => $policy !== null && $c['active'] && $this->flags->capabilities()['world_write'] && $this->flags->capabilities()['storage_v2'] && WalletSchema::ready($this->db),
+        $writable = $policy !== null && $c['active'] && $this->flags->capabilities()['world_write']
+            && $this->flags->capabilities()['storage_v2'] && WalletSchema::ready($this->db);
+        return NodeStateView::capability($node, $policy !== null, $writable) + [
             'expansion' => $policy ? ['initial_open' => (int)$policy['initial_open'], 'unlocked' => $c['unlocked'], 'limit' => (int)$policy['place_limit'], 'base_price' => Money::parse((string)$policy['base_price'])->decimal(), 'places' => $c['items'], 'storage_id' => (int)$c['storage']['id'], 'exposure_class' => $c['room']['details']['exposure_class']] : null,
             'available_budget' => isset($accounts['budget']) ? (new BudgetSpending($this->db))->available((int)$accounts['budget']['id'])->decimal() : '0.0000', 'server_time' => time()];
     }

@@ -4,6 +4,7 @@ namespace common\modules\world\models\domain;
 use yii\db\Query;
 use yii\db\Connection;
 use common\modules\world\support\GameError;
+use common\modules\world\support\ListPage;
 
 /** Read-side copy for the private inbox. Older notices may have their own wording. */
 final class WorldNotificationView
@@ -52,10 +53,16 @@ final class WorldNotificationView
         if ($status === 'unread') $query->andWhere(['n.read_at' => null]);
         if ($status === 'read') $query->andWhere(['not', ['n.read_at' => null]]);
         if ($type !== '') $query->andWhere(['n.notification_type' => $type]);
+        $pagination = new ListPage($page);
         $total = (int)(clone $query)->count('*', $db);
-        $rows = $query->orderBy(['n.id' => SORT_DESC])->offset(($page - 1) * 20)->limit(20)->all($db);
-        return ['items' => array_map($present, $rows), 'unread_count' => (int)(new Query())->from('game_notification')->where(['user_id' => $user, 'read_at' => null])->count('*', $db),
-            '_meta' => ['totalCount' => $total, 'pageCount' => (int)ceil($total / 20), 'currentPage' => $page, 'perPage' => 20], 'server_time' => time()];
+        $rows = $query->orderBy(['n.id' => SORT_DESC])->offset($pagination->offset())->limit(ListPage::SIZE)->all($db);
+        return ['items' => array_map($present, $rows), 'unread_count' => self::unreadCount($db, $user),
+            '_meta' => $pagination->metadata($total), 'server_time' => time()];
+    }
+
+    public static function unreadCount(Connection $db, int $user): int
+    {
+        return (int)(new Query())->from('game_notification')->where(['user_id' => $user, 'read_at' => null])->count('*', $db);
     }
 
     public static function present(array $row): array

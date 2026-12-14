@@ -1,7 +1,8 @@
 <?php
 namespace common\modules\world\models\domain;
 
-use common\modules\world\support\{GameError, JobQueue, Locks, RealtimeWake};
+use common\modules\world\support\{GameError, JobQueue, ListPage, Locks, RealtimeWake};
+use common\services\user\PublicProfile;
 use yii\db\{Connection, Expression, Query};
 
 /** A character's physical location persists after the player's socket disconnects. */
@@ -16,7 +17,7 @@ final class WorldPresence
     public function current(int $user, ?int $now = null): array
     {
         $row = $this->ready() && $user > 0 ? (new Query())->from('world_presence')->where(['user_id' => $user])->one($this->db) : null;
-        if (!$this->timed()) return ['node_id' => $row ? (int)$row['node_id'] : null, 'revision' => $row ? (int)$row['revision'] : 0];
+        if (!$this->timed()) return WorldReference::location($row ? (int)$row['node_id'] : null, (int)($row['revision'] ?? 0));
         $initial = null;
         if (!$row && $user > 0) {
             $initial = (new Query())->select(new Expression('COALESCE(m.starter_site_id, r.active_world_id)'))->from(['r' => 'world_registry'])
@@ -82,7 +83,7 @@ final class WorldPresence
         $policy = new WorldAccessPolicy($user);
         (new WorldQuery($this->db, $policy))->record($node);
         if ($page < 1 || $page > 1000000) throw new GameError('INVALID_PAGINATION', 'Некорректная страница.', 422);
-        $size = 20;
+        $size = ListPage::SIZE;
         $total = 0;
         $items = [];
         if ($this->ready()) {
@@ -94,11 +95,9 @@ final class WorldPresence
             $page = min($page, max(1, (int)ceil($total / $size)));
             $rows = $query->select(['u.id', 'u.username'])->orderBy(['u.id' => SORT_DESC])
                 ->offset(($page - 1) * $size)->limit($size)->all($this->db);
-            foreach ($rows as $row) $items[] = ['id' => (int)$row['id'], 'username' => $row['username']];
+            foreach ($rows as $row) $items[] = PublicProfile::reference((int)$row['id'], $row['username']);
         }
-        return ['node_id' => $node, 'items' => $items, '_meta' => [
-            'totalCount' => $total, 'pageCount' => (int)ceil($total / $size), 'currentPage' => $page, 'perPage' => $size,
-        ]];
+        return ['node_id' => $node, 'items' => $items, '_meta' => (new ListPage($page))->metadata($total)];
     }
 
     public function state(int $user, int $node): array

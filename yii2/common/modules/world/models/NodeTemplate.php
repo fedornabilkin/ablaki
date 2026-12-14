@@ -8,6 +8,15 @@ class NodeTemplate extends LockedRecord
     public $parentIds;
     public $minimumBuildBudget;
     public static function tableName() { return 'world_template'; }
+    /** Keep future administrative attributes out of the player catalogue. */
+    public function catalogAttributes(): array
+    {
+        return $this->getAttributes([
+            'id', 'code', 'kind', 'name', 'hierarchy_level', 'build_seconds', 'enabled',
+            'player_buildable', 'materials_json', 'defaults_json',
+        ]);
+    }
+
     public function beforeValidate()
     {
         if (!parent::beforeValidate()) return false;

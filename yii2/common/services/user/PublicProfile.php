@@ -10,6 +10,11 @@ use yii\db\Query;
 /** Explicit public profile contract; never serialize the underlying identity attributes. */
 class PublicProfile
 {
+    public static function reference(int $id, string $username): array
+    {
+        return ['id' => $id, 'username' => $username];
+    }
+
     /** Small public identities for map owners; one batch, no identity attributes. */
     public static function identities(Connection $db, array $ids): array
     {
@@ -21,7 +26,7 @@ class PublicProfile
         $result = [];
         foreach ($rows as $row) {
             $id = (int)$row['id'];
-            $result[$id] = ['id' => $id, 'username' => $row['username'], 'is_online' => isset($online[$id])];
+            $result[$id] = self::reference($id, $row['username']) + ['is_online' => isset($online[$id])];
         }
         return $result;
     }

@@ -69,7 +69,10 @@ final class WorldSources
             return $names ? 'Нужен исправный инструмент в рюкзаке: ' . implode(', ', $names) . '.' : null;
         };
         $choices = []; foreach ($options as $code => $row) {
-            $output = []; foreach ($row['output'] as $item => $quantity) $output[] = ['code' => $item, 'name' => $items[$item]['name'] ?? $item, 'quantity' => $quantity];
+            $output = [];
+            foreach ($row['output'] as $item => $quantity) {
+                $output[] = ['code' => $item] + ResourceView::lot($items[$item]['name'] ?? $item, $quantity);
+            }
             $toolNames = []; foreach ($row['tools'] as $tool) $toolNames[] = $items[$tool]['name'] ?? $tool;
             $availableAt = 0;
             if ($row['cooldown_seconds']) $availableAt = (int)(new Query())->select('completed_at')->from('world_source_work')

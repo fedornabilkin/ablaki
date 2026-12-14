@@ -32,7 +32,7 @@ class WorldActivity
             if ($ancestor['visibility'] === 'private') $owners[(int)$ancestor['owner_user_id']] = true;
         }
         // A private path with multiple owners has no common player audience.
-        return ['node_id' => $id, 'world_id' => (int)$node['root_id'], 'node_name' => (string)$node['name'],
+        return WorldReference::eventNode($id, (int)$node['root_id'], (string)$node['name']) + [
             'display_mode' => $displayMode, 'owner_user_id' => $node['owner_user_id'] === null ? null : (int)$node['owner_user_id'],
             'source_parent' => $path[1]['id'] ?? null, 'source_grandparent' => $path[2]['id'] ?? null,
             'audience_user_id' => $owners ? (count($owners) === 1 ? array_key_first($owners) : 0) : null];
@@ -80,10 +80,9 @@ class WorldActivity
         }
         $type = $event['event_type'];
         $materials = in_array($type, ['world.source.completed', 'world.mining.completed', 'world.dump.scavenged', 'world.market.restocked', 'world.market.bought', 'world.market.sold'], true) ? ($payload['items'] ?? []) : [];
-        $data = ['version' => 1, 'type' => $type, 'server_time' => (int)$event['created_at'],
-            'node_id' => (int)$context['node_id'], 'world_id' => (int)$context['world_id'],
-            'node_name' => (string)$context['node_name'],
-            'actor' => in_array($type, ['world.source.completed', 'world.dump.scavenged', 'world.market.bought', 'world.market.sold', 'world.character.arrived', 'world.character.departed', 'world.character.activity', 'world.supply.gathered',
+        $data = ['version' => 1, 'type' => $type, 'server_time' => (int)$event['created_at']]
+            + WorldReference::eventNode((int)$context['node_id'], (int)$context['world_id'], (string)$context['node_name'])
+            + ['actor' => in_array($type, ['world.source.completed', 'world.dump.scavenged', 'world.market.bought', 'world.market.sold', 'world.character.arrived', 'world.character.departed', 'world.character.activity', 'world.supply.gathered',
                 'world.crop.dig', 'world.crop.sow', 'world.crop.harvested'], true) && isset($payload['actor'])
                 ? array_intersect_key($payload['actor'], ['id' => true, 'name' => true]) : null,
             'items' => array_map(static fn(array $item) => array_intersect_key($item, ['code' => true, 'name' => true, 'quantity' => true]), $materials)];
@@ -161,7 +160,7 @@ class WorldActivity
         $data = json_decode($row['payload_json'],true,512,JSON_THROW_ON_ERROR);
         if (isset($row['event_rank'])) $data['rank'] = (int)$row['event_rank'];
         if ($row['scope'] === 'object') $data['display_mode'] = $row['display_mode'] ?? 'ranked';
-        $data['id'] = $row['source_id'].':'.$row['scope'];
+        $data['id'] = WorldReference::eventId($row['source_id'], $row['scope']);
         $data['cursor'] = (int)$row['id'];
         return $data;
     }

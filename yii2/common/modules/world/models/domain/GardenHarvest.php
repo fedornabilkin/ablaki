@@ -81,11 +81,12 @@ class GardenHarvest
                 }
                 if ($row['harvested_at'] === null) { $row['harvested_at'] = 2147483647 - self::FRESH_SECONDS; $row['spoiled_at'] = $now; }
                 $lost = self::spoiled($row, (int)$row['item_quantity'], $now);
-                $items[] = ['inventory_id' => (int)$row['id'], 'position' => (int)$row['slot'], 'name' => $row['name'], 'icon' => $row['icon'], 'quantity' => (int)$row['item_quantity'] - $lost,
-                    'harvested_at' => (int)$row['harvested_at'], 'fresh_until' => $npc ? 2147483647 : (int)$row['harvested_at'] + self::FRESH_SECONDS, 'spoiled' => !$npc && ($row['spoiled_at'] !== null || $now >= (int)$row['harvested_at'] + self::FRESH_SECONDS),
-                    'price' => $row['price'] === null ? null : Money::parse((string)$row['price'])->decimal()];
+                $items[] = ['inventory_id' => (int)$row['id'], 'position' => (int)$row['slot']]
+                    + ResourceView::stock($row, (int)$row['item_quantity'] - $lost)
+                    + ['harvested_at' => (int)$row['harvested_at'], 'fresh_until' => $npc ? 2147483647 : (int)$row['harvested_at'] + self::FRESH_SECONDS, 'spoiled' => !$npc && ($row['spoiled_at'] !== null || $now >= (int)$row['harvested_at'] + self::FRESH_SECONDS),
+                    'price' => $row['price'] === null ? null : ResourceView::price((string)$row['price'])];
             }
-            return ['node_id' => $garden, 'name' => $c['node']['name'], 'capacity' => (int)$c['storage']['capacity'], 'slot_limit' => MiniStorage::slotLimit($this->db, $c['storage']), 'npc_supply' => $npc, 'allow_sales' => $c['allowSales'], 'owned_by_me' => $owner, 'items' => $items, 'destinations' => $owner ? $this->destinations($user, $garden) : [], 'writable' => $this->flags->capabilities()['world_write'], 'server_time' => $now];
+            return WorldReference::namedNode($garden, $c['node']['name']) + ['capacity' => (int)$c['storage']['capacity'], 'slot_limit' => MiniStorage::slotLimit($this->db, $c['storage']), 'npc_supply' => $npc, 'allow_sales' => $c['allowSales'], 'owned_by_me' => $owner, 'items' => $items, 'destinations' => $owner ? $this->destinations($user, $garden) : [], 'writable' => $this->flags->capabilities()['world_write'], 'server_time' => $now];
         });
     }
     private function destinations(int $user, int $garden): array
@@ -99,7 +100,7 @@ class GardenHarvest
             if (!in_array($header['kind'], ['backpack', 'chest', 'stockpile'], true)) continue;
             try { (new StorageAccessPolicy($this->db))->storage($user, $header['id'], true); }
             catch (\yii\web\HttpException $error) { continue; } catch (GameError $error) { continue; }
-            $items[] = ['id' => $header['id'], 'name' => $header['name'], 'kind' => $header['kind']];
+            $items[] = ResourceView::storage($header['id'], $header['name'], $header['kind']);
         }
         return $items;
     }

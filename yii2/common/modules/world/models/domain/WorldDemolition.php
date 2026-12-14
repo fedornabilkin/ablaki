@@ -72,9 +72,10 @@ class WorldDemolition
     public function state(int $user, int $id): array
     {
         $c = $this->context($user, $id);
-        return ['node_id' => $id, 'name' => $c['node']['name'], 'plot_id' => $c['plot'] ? (int)$c['plot']['id'] : null,
-            'area' => $c['purchase'] ? (int)$c['purchase']['area'] : 0, 'available' => !$c['reasons'], 'reasons' => $c['reasons'],
-            'writable' => $this->flags->capabilities()['world_write'], 'price' => '0.0000', 'refund' => '0.0000', 'server_time' => time()];
+        return WorldReference::namedNode($id, $c['node']['name']) + ['plot_id' => $c['plot'] ? (int)$c['plot']['id'] : null,
+            'area' => $c['purchase'] ? (int)$c['purchase']['area'] : 0]
+            + NodeStateView::availability($c['reasons'])
+            + ['writable' => $this->flags->capabilities()['world_write'], 'price' => '0.0000', 'refund' => '0.0000', 'server_time' => time()];
     }
     private function prepare(int $user, array $input): array
     {

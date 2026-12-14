@@ -30,7 +30,7 @@ class TemplateApiController extends CoreController
             $worldSeconds = $template->worldWorkSeconds($level, $boosted);
             $defaults = $template->defaults(); $parts = [];
             foreach ($template->materials() + ($defaults['build_tools'] ?? []) + ($defaults['build_stations'] ?? []) as $code => $quantity) $parts[] = ($names[$code]['name'] ?? $code) . ': ' . $quantity;
-            $item = $template->getAttributes() + ['economy' => \common\modules\world\models\domain\EconomyConstruction::catalogTerms($template, $economy),
+            $item = $template->catalogAttributes() + ['economy' => \common\modules\world\models\domain\EconomyConstruction::catalogTerms($template, $economy),
                 'description' => $defaults['description'] ?? '',
                 'world_time_rate' => $rate, 'world_build_seconds' => $worldSeconds, 'builder_elixir_used' => $boosted, 'material_summary' => implode(', ', $parts)];
             $item['build_seconds'] = \common\modules\world\models\WorldTime::realSeconds($worldSeconds, $rate);

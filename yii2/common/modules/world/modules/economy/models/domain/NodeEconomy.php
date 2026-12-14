@@ -43,8 +43,8 @@ class NodeEconomy
         if ($page < 1 || $page > 1000000) throw new GameError('INVALID_PAGINATION', 'Некорректная страница.', 422);
         $accounts = $owner ? $this->accounts($node) : []; $balances = null; $entries = []; $total = 0;
         if ($owner) {
-            $budget = Money::parse((string)($accounts['budget']['amount'] ?? '0')); $reserved = Money::parse((string)($accounts['budget']['reserved'] ?? '0'));
-            $balances = ['budget' => $budget->decimal(), 'reserved' => $reserved->decimal(), 'available' => $budget->subtract($reserved)->decimal(), 'treasury' => Money::parse((string)($accounts['treasury']['amount'] ?? '0'))->decimal()];
+            $budget = AccountBalanceView::fromRow($accounts['budget'] ?? null);
+            $balances = $budget->withTreasury(Money::parse((string)($accounts['treasury']['amount'] ?? '0')));
             $ids = array_column(array_intersect_key($accounts, array_flip(['budget', 'treasury'])), 'id');
             if ($ids) {
                 $query = (new Query())->from('economy_transfer')->where(['or', ['source_account_id' => $ids], ['destination_account_id' => $ids]]);

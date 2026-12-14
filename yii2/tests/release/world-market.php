@@ -19,6 +19,8 @@ if (($argv[1] ?? '') === 'market-worker') {
     } catch (common\modules\world\support\GameError | yii\web\ConflictHttpException $error) { echo 'unavailable'; }
     exit;
 }
+require_once dirname(__DIR__, 2) . '/vendor/autoload.php';
+$apiConfig = require dirname(__DIR__, 2) . '/api/config/main.php';
 require __DIR__ . '/world-balance.php';
 set_exception_handler(static function (Throwable $error): void { fwrite(STDERR, (string)$error . PHP_EOL); exit(1); });
 
@@ -96,6 +98,22 @@ $shop = new GardenHarvest($db, $flags);
 $shopState = $shop->state($freshUser, $mini);
 $localStone = array_values(array_filter($shopState['items'], static fn($r) => $r['name'] === $stone['name']))[0];
 $marketStone = array_values(array_filter($service->listing($city, $freshUser)['buy']['items'], static fn($r) => $r['item_id'] === (int)$stone['id']))[0];
+// Use the stocked market fixture for both public route aliases and the local offer.
+try {
+    require __DIR__ . '/world-api-application.php';
+    require_once __DIR__ . '/world-read-api-cases.php';
+    $byCity = worldRead("markets/$city", 'fresh-member');
+    $byNode = worldRead("markets/{$byCity->market->node_id}", 'fresh-member');
+    $local = worldRead("nodes/$mini/harvest", 'fresh-member');
+    $offer = array_column($byNode->buy->items, null, 'inventory_id')[$marketStone['inventory_id']];
+    $lot = array_column($local->items, null, 'inventory_id')[$localStone['inventory_id']];
+    economyCheck($byCity->buy->items == $byNode->buy->items && $byCity->market->city_id === $city
+        && $offer->name === $lot->name && $offer->icon === $lot->icon && $lot->price === $localStone['price']
+        && $offer->prices->buy_cr === $marketStone['prices']['buy_cr'] && $local->destinations === [],
+        'city and market links agree and the visitor sees the local offer without private destinations');
+} finally {
+    Yii::$app = $app;
+}
 economyCheck($shopState['npc_supply'] && $shopState['allow_sales'] && Money::parse($localStone['price'])->compare(Money::parse($marketStone['prices']['buy_cr'])) < 0,
     'an untagged bot mini-store offers a new stack immediately at the cheaper local price');
 $buy = ['inventory_id' => $localStone['inventory_id'], 'quantity' => 1];

@@ -9,6 +9,7 @@ use common\modules\world\modules\economy\value\Money;
 use common\modules\world\support\CanonicalJson;
 use common\modules\world\support\CommandBus;
 use common\modules\world\support\GameError;
+use common\modules\world\support\ListPage;
 use common\modules\world\support\JobQueue;
 use yii\db\Connection;
 use yii\db\Expression;
@@ -74,8 +75,9 @@ class WorldConstruction
             ->where(['c.owner_user_id' => $user])->andWhere(['or', ['s.plot_id' => $nodeId], ['c.node_id' => $nodeId]]);
         if ($q !== '') $query->andWhere(['like', 'n.name', $q]);
         if ($status !== '') $query->andWhere(['c.status' => $status]);
+        $pagination = new ListPage($page);
         $total = (int)(clone $query)->count('*', $this->db); $items = []; $now = time();
-        foreach ($query->orderBy(['c.id' => SORT_DESC])->offset(($page - 1) * 20)->limit(20)->all($this->db) as $row) {
+        foreach ($query->orderBy(['c.id' => SORT_DESC])->offset($pagination->offset())->limit(ListPage::SIZE)->all($this->db) as $row) {
             $terms = json_decode($row['terms_json'], true, 512, JSON_THROW_ON_ERROR);
             $items[] = ['id' => (int)$row['id'], 'node_id' => (int)$row['node_id'], 'plot_id' => (int)$row['plot_id'], 'name' => $row['name'],
                 'status' => $row['status'], 'demolished' => $row['demolition_id'] !== null, 'revision' => (int)$row['revision'], 'started_at' => (int)$row['started_at'], 'finish_at' => (int)$row['finish_at'],
@@ -83,7 +85,7 @@ class WorldConstruction
                 'room_id' => $row['room_id'] === null ? null : (int)$row['room_id'], 'price' => $terms['config']['price'], 'materials' => $terms['config']['materials']];
         }
         return ['node_id' => $node['id'], 'items' => $items, 'writable' => $this->flags->capabilities()['world_write'], 'server_time' => $now,
-            '_meta' => ['totalCount' => $total, 'pageCount' => (int)ceil($total / 20), 'currentPage' => $page, 'perPage' => 20]];
+            '_meta' => $pagination->metadata($total)];
     }
     private function prepare(int $user, array $input, string $action): array
     {

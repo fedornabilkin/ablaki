@@ -69,8 +69,9 @@ final class NpcMarket
                 $available = (int)$row['item_quantity'] - $reservations->quantity((int)$row['id']);
                 if ($available < 1) continue;
                 $item = $items[$row['item_id']];
-                $dto = ['inventory_id' => (int)$row['id'], 'item_id' => (int)$item['id'], 'name' => $item['name'], 'icon' => $item['icon'], 'quantity' => $available,
-                    'prices' => MarketPricing::unit($revision['profile']['items'][$item['code']]['reference_price_cr'], $policy)];
+                $dto = ['inventory_id' => (int)$row['id'], 'item_id' => (int)$item['id']]
+                    + ResourceView::stock($item, $available)
+                    + ['prices' => MarketPricing::unit($revision['profile']['items'][$item['code']]['reference_price_cr'], $policy)];
                 if ((int)$row['storage_id'] === (int)$market['storage_id']) $stock[] = $dto; else $backpack[] = $dto;
             }
             $wallet = Money::parse((string)(new Query())->select('credit')->from('persone')->where(['user_id' => $market['bot_user_id']])->scalar($this->db));

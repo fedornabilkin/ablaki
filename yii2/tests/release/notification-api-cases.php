@@ -41,6 +41,10 @@ function checkNotificationApiCases(Connection $db, string $token): void
             && $page->unread_count === $before + 3, 'inbox lists new notices in order and counts only the current player');
         $badge = $request('GET', "$inbox/unread-count", 200);
         economyCheck((array)$badge === ['unread_count' => $page->unread_count], 'the cursor page agrees with the badge after delivery');
+        [$code, , $previous] = fixtureApiRequest('GET', $inbox, $token, ['cursor' => "$batch:$second"]);
+        economyCheck($code === 200 && $previous->items[0]->id === $first && $previous->next_cursor === null
+            && fixtureApiRequest('GET', $inbox, $token, ['cursor' => "$batch:$second", 'page' => 1])[0] === 422,
+            'the inbox cursor excludes the boundary and cannot be combined with numbered pages');
         $read = $request('POST', "$inbox/$first/read", 200);
         checkApiJsonSchema($read->item, 'object id:integer type:string title:string body:string created_at:integer read_at:integer target:null', 'read notification');
         economyCheck($read->item->id === $first && $read->unread_count === $before + 2, 'reading one notice decrements the unread badge');
