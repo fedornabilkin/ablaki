@@ -23,8 +23,8 @@ class WorldOnboarding
         $membership = (new Query())->from('world_membership')->where(['user_id' => $user, 'world_id' => $registry['active_world_id']])->one($this->db);
         $nightPolicy = (new WorldNights($this->db, $this->flags))->policy((int)$registry['active_world_id']);
         $grace = $membership ? ($nightPolicy ? max((int)$membership['joined_at'], (int)$nightPolicy['activated_at']) + (int)$nightPolicy['day_seconds'] : (int)$membership['grace_until']) : null;
-        return ['world_id' => (int)$registry['active_world_id'], 'joined' => (bool)$membership, 'starter_site_id' => $membership ? (int)$membership['starter_site_id'] : null,
-            'joined_at' => $membership ? (int)$membership['joined_at'] : null, 'grace_until' => $grace,
+        return WorldReference::membership((int)$registry['active_world_id'], $membership ?: null)
+            + ['grace_until' => $grace,
             'server_time' => time(), 'join_available' => !$membership && $this->flags->capabilities()['world_write']];
     }
     public function preview(int $user, int $settlement): array

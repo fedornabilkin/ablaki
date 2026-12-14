@@ -63,8 +63,10 @@ class WorldBuildingRepair
     public function state(int $user, int $node): array
     {
         $c = $this->context($user, $node);
-        return ['node_id' => $node, 'supported' => $c['rule'] !== null, 'writable' => $this->flags->capabilities()['world_write'] && WalletSchema::ready($this->db),
-            'available' => !$c['reasons'], 'reasons' => $c['reasons'], 'repair' => $c['cost'], 'available_budget' => $c['available'], 'server_time' => time()];
+        $writable = $this->flags->capabilities()['world_write'] && WalletSchema::ready($this->db);
+        return NodeStateView::capability($node, $c['rule'] !== null, $writable)
+            + NodeStateView::availability($c['reasons'])
+            + ['repair' => $c['cost'], 'available_budget' => $c['available'], 'server_time' => time()];
     }
     private function prepare(int $user, array $input): array
     {

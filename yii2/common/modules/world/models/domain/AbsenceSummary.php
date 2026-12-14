@@ -186,13 +186,13 @@ final class AbsenceSummary
                 if (isset($data['items'])) {
                     $item['items'] = [];
                     foreach ($data['items'] as $code => $quantity) {
-                        $item['items'][] = ['code' => $code, 'name' => $data['item_names'][$code] ?? $code, 'quantity' => (int)$quantity];
+                        $item['items'][] = ['code' => $code] + ResourceView::lot($data['item_names'][$code] ?? $code, (int)$quantity);
                     }
                 }
             } else {
                 // A personal find survives loss of access. Never replay a hidden place name or link.
                 $item['event'] = array_intersect_key($data, array_flip(['type', 'items', 'actor', 'resource', 'labor_budget', 'unit_price', 'meal_code', 'starts_at', 'ends_at']));
-                $item['event'] += ['version' => 1, 'server_time' => $item['at'], 'id' => $row['source'].':'.($row['section'] === 'personal' ? 'personal' : 'object'), 'cursor' => (int)$row['id']];
+                $item['event'] += ['version' => 1, 'server_time' => $item['at'], 'id' => WorldReference::eventId($row['source'], $row['section'] === 'personal' ? 'personal' : 'object'), 'cursor' => (int)$row['id']];
                 if ($node !== null) $item['event'] += ['node_id' => $node, 'node_name' => $row['place'], 'world_id' => (int)$p['world_id']];
             }
             $items[] = $item;

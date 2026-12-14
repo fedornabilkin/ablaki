@@ -55,7 +55,7 @@ class WorldHousing
         return ['node_id' => $node, 'supported' => (bool)$c['place'], 'active' => $c['active'],
             'writable' => (bool)$c['place'] && $flags['world_write'] && $flags['storage_v2'],
             'place' => $c['place'] ? ['id' => (int)$c['place']['id'], 'plot_id' => (int)$c['place']['plot_id'], 'created_at' => (int)$c['place']['created_at']] : null,
-            'lodging' => $c['lodging'] ? ['id' => (int)$c['lodging']['id'], 'assigned_at' => (int)$c['lodging']['started_at'], 'protects_now' => $c['active']] : null,
+            'lodging' => $c['lodging'] ? ['id' => (int)$c['lodging']['id']] + NodeStateView::lodging($c['lodging'], $c['active']) : null,
             'current_assignment' => $c['current'], 'night_resolution_enabled' => (new WorldNights($this->db, $this->flags))->policy($c['room']['root_id']) !== null, 'server_time' => time()];
     }
     private function prepare(int $user, array $input, string $action): array

@@ -14,7 +14,7 @@ class NotificationCenter
     public function __construct(private readonly Connection $db) {}
     public function count(int $user): array
     {
-        return ['unread_count' => (int)(new Query())->from('game_notification')->where(['user_id' => $user, 'read_at' => null])->count('*', $this->db)];
+        return ['unread_count' => WorldNotificationView::unreadCount($this->db, $user)];
     }
     public function listing(int $user, ?string $cursor): array
     {

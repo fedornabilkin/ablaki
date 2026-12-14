@@ -102,7 +102,8 @@ class WorldGarden
             $quote = $i === 0 ? null : ($rings
                 ? WorldMapCells::purchasePricing(['base_price' => (string)$policy['base_price'], 'bulk_minimum' => 3, 'discount_bps' => 500], [['x' => (int)$row['position_x'], 'y' => (int)$row['position_y']]])
                 : (new ExpansionPolicy())->quote(1, $i, 10, (string)$policy['base_price'], 1, $policy['curve']));
-            $items[] = ['node_id' => (int)$row['node_id'], 'ordinal' => $i + 1, 'unlocked' => $open, 'price' => $quote ? $quote['unit_prices'][0]['price'] : '0.0000'];
+            $items[] = ['node_id' => (int)$row['node_id'], 'ordinal' => $i + 1]
+                + NodeStateView::slot($open, $quote ? $quote['unit_prices'][0]['price'] : '0.0000');
         }
         if (!$unlocked) throw new GameError('GARDEN_STATE_INVALID', 'Первая грядка должна быть доступна.');
         return compact('policy', 'unlocked', 'items');
@@ -137,7 +138,7 @@ class WorldGarden
             $garden = ['node_id' => $gardenId, 'unlocked' => $beds['unlocked'], 'limit' => 10, 'base_price' => Money::parse((string)$beds['policy']['base_price'])->decimal(), 'beds' => $beds['items'],
                 'available_budget' => isset($accounts['budget']) ? (new BudgetSpending($this->db))->available((int)$accounts['budget']['id'])->decimal() : '0.0000'];
         }
-        return ['node_id' => $id, 'settlement_id' => $c['place']['id'], 'settlement_name' => $c['place']['name'],
+        return WorldReference::inSettlement($id, $c['place']) + [
             'offer' => $offer ? ['id' => (int)$offer['id'], 'name' => $offer['name'], 'price' => Money::parse((string)$offer['price'])->decimal(), 'base_price' => Money::parse((string)$offer['base_price'])->decimal(), 'can_afford' => $offer['can_afford']] : null,
             'site_budget_available' => $siteBudgetAvailable,
             'garden' => $garden, 'can_publish' => $c['node']['type'] === 'SETTLEMENT' && $c['manager'] && $this->flags->capabilities()['world_write'],

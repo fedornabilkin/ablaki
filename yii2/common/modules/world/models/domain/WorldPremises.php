@@ -66,7 +66,7 @@ class WorldPremises
                 'repair' => $config['repair'] ?? null, 'repair_for_existing' => $config['repair_for_existing'] ?? false, 'requirements' => $config['requirements'] ?? ['all' => []], 'requirements_status' => $requirements->evaluate($user, $config['requirements'] ?? []),
                 'budget_available' => $availableBudget, 'can_afford' => $availableBudget === null ? null : Money::parse((string)$config['price'])->compare(Money::parse($availableBudget)) <= 0] + WorldEquipmentExpansion::terms($config) + ConstructionSpec::presentation($config, $rate);
         }
-        return ['node_id' => $id, 'settlement_id' => $c['settlement']['id'], 'settlement_name' => $c['settlement']['name'], 'items' => $items,
+        return WorldReference::inSettlement($id, $c['settlement']) + ['items' => $items,
             '_meta' => ['totalCount' => $total, 'pageCount' => (int)ceil($total / 20), 'currentPage' => $page, 'perPage' => 20],
             'can_publish' => !$c['site'] && $c['manager'] && $this->flags->capabilities()['world_write'], 'can_buy' => $c['site'] !== null && $this->ready(),
             'area' => $c['site'] ? $this->area($c['site']) : null, 'budget_available' => $availableBudget, 'server_time' => time()];

@@ -49,7 +49,8 @@ final class WorldWalk
     public function location(?array $row, ?int $initial, int $now): array
     {
         $node = $row ? (int)$row['node_id'] : $initial;
-        $result = ['node_id' => $node, 'revision' => (int)($row['revision'] ?? 0), 'position' => null, 'journey' => null, 'speed_mm_s' => self::speed()];
+        $result = WorldReference::location($node, (int)($row['revision'] ?? 0))
+            + ['position' => null, 'journey' => null, 'speed_mm_s' => self::speed()];
         if (!$node) return $result;
         if (!isset($row['walk_world_id'])) {
             $result['position'] = $this->anchor($node);

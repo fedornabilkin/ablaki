@@ -32,8 +32,10 @@ final class WorldGround
             array_pop($state['items']);
             $state['next_after'] = (int)end($state['items'])['id'];
         }
-        foreach ($state['items'] as &$row) foreach (['id', 'x_mm', 'y_mm', 'quantity', 'revision'] as $field) $row[$field] = (int)$row[$field];
-        unset($row);
+        foreach ($state['items'] as $i => $row) {
+            $state['items'][$i] = ['id' => (int)$row['id'], 'x_mm' => (int)$row['x_mm'], 'y_mm' => (int)$row['y_mm']]
+                + ResourceView::lot($row['name'], (int)$row['quantity']) + ['revision' => (int)$row['revision']];
+        }
         if ($dump && ($pack = $this->inventory->backpack($user))) $state['backpack'] = $this->choices($pack);
         return $state;
     }
@@ -48,7 +50,8 @@ final class WorldGround
         foreach ($rows as $row) {
             $item = $items[$row['item_id']];
             $quantity = $available[$row['id']];
-            if ($quantity > 0) $choices[] = ['id' => (int)$row['id'], 'revision' => (int)$row['revision'], 'name' => $item['name'], 'quantity' => $quantity, 'slot' => (int)$row['slot']];
+            if ($quantity > 0) $choices[] = ['id' => (int)$row['id'], 'revision' => (int)$row['revision']]
+                + ResourceView::lot($item['name'], $quantity) + ['slot' => (int)$row['slot']];
         }
         return $choices;
     }

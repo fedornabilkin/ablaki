@@ -51,7 +51,7 @@ class WorldBuildingOperation
     public function state(int $user, int $id): array
     {
         $c = $this->context($user, $id); $building = $c['building'];
-        return ['node_id' => $id, 'name' => $c['node']['name'], 'operational_status' => $building['operational_status'],
+        return WorldReference::namedNode($id, $c['node']['name']) + ['operational_status' => $building['operational_status'],
             'condition' => (int)$building['condition'], 'max_condition' => (int)$building['max_condition'],
             'writable' => $this->flags->capabilities()['world_write'], 'room_count' => count($c['rooms']), 'lodging_count' => count($c['lodgings']),
             'action' => $c['reasons'] ? null : ($building['operational_status'] === 'active' ? 'pause' : 'resume'), 'reasons' => $c['reasons'], 'server_time' => time()];

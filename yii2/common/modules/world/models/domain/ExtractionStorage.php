@@ -20,8 +20,10 @@ final class ExtractionStorage
     {
         if ((int)$node->owner_user_id !== $user) return [];
         $store = new CraftStorage(Node::getDb()); $backpack = (new CanonicalInventory($store))->backpack($user); $rows = [];
-        if ($backpack) $rows[] = ['id' => (int)$backpack['id'], 'name' => 'Рюкзак', 'kind' => 'backpack', 'capacity' => (new CraftInventory($store))->capacity($user)['active_slots']];
-        foreach (self::local($node) as $row) $rows[] = ['id' => (int)$row['id'], 'name' => trim($row['node_name']), 'kind' => 'stockpile', 'capacity' => (int)$row['capacity']];
+        if ($backpack) $rows[] = ResourceView::storage((int)$backpack['id'], 'Рюкзак', 'backpack')
+            + ['capacity' => (new CraftInventory($store))->capacity($user)['active_slots']];
+        foreach (self::local($node) as $row) $rows[] = ResourceView::storage((int)$row['id'], trim($row['node_name']), 'stockpile')
+            + ['capacity' => (int)$row['capacity']];
         return $rows;
     }
     public static function ownerTarget(Node $node, int $user, ?int $target): int

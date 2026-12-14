@@ -5,7 +5,9 @@ use common\modules\world\modules\craft\models\domain\CanonicalInventory;
 use common\modules\world\modules\craft\models\domain\CraftStorage;
 use common\modules\world\modules\craft\models\domain\EquipmentInstances;
 use common\modules\world\modules\economy\value\Money;
+use common\modules\world\models\domain\ResourceView;
 use common\modules\world\models\domain\WorldAccessPolicy;
+use common\modules\world\support\ListPage;
 use common\modules\world\models\domain\WorldFlags;
 use common\modules\world\models\domain\WorldQuery;
 use common\modules\world\support\CanonicalJson;
@@ -53,7 +55,6 @@ class StarterOrders
         if (!$item || ((int)$item['gather_quantity'] < 1 && !$crop && !$profileRaw) || (new EquipmentInstances($this->db))->tracked($item)) throw new GameError('ORDER_ITEM_UNAVAILABLE', 'Заказ принимает собираемое сырьё или урожай опубликованной культуры.', 422);
         return $item;
     }
-    private function meta(int $total, int $page, int $size = 20): array { return ['totalCount' => $total, 'pageCount' => (int)ceil($total / $size), 'currentPage' => $page, 'perPage' => $size]; }
     public function listing(int $user, int $node, int $page, string $search, string $status): array
     {
         $place = $this->settlement($user, $node); $site = $this->site($user, $place);
@@ -63,14 +64,16 @@ class StarterOrders
         $query = (new Query())->select(['o.*', 'item_name' => 'i.name'])->from(['o' => 'economy_purchase_order'])->innerJoin(['i' => 'craft_item'], '[[i.id]]=[[o.item_id]]')->where(['o.node_id' => $node]);
         if ($status === 'open') $query->andWhere(['o.status' => 'open'])->andWhere(['>', 'o.expires_at', time()]);
         if ($search !== '') $query->andWhere(['or', ['like', 'i.name', $search], ['like', 'o.purpose', $search]]);
+        $pagination = new ListPage($page);
         $total = (int)(clone $query)->count('*', $this->db); $items = [];
-        foreach ($query->orderBy(['o.id' => SORT_DESC])->offset(($page - 1) * 20)->limit(20)->all($this->db) as $row) {
+        foreach ($query->orderBy(['o.id' => SORT_DESC])->offset($pagination->offset())->limit(ListPage::SIZE)->all($this->db) as $row) {
             $used = (int)(new Query())->from('economy_order_fulfillment')->where(['order_id' => $row['id'], 'user_id' => $user])->sum('quantity', $this->db);
-            $items[] = ['id' => (int)$row['id'], 'item_id' => (int)$row['item_id'], 'item_name' => trim($row['item_name']), 'purpose' => $row['purpose'], 'quantity' => (int)$row['quantity'],
-                'remaining_quantity' => (int)$row['remaining_quantity'], 'my_remaining' => max(0, (int)$row['per_user_limit'] - $used), 'unit_price' => Money::parse((string)$row['unit_price'])->decimal(),
+            $item = ResourceView::reference((int)$row['item_id'], $row['item_name']);
+            $items[] = ['id' => (int)$row['id'], 'item_id' => $item['id'], 'item_name' => $item['name'], 'purpose' => $row['purpose'], 'quantity' => (int)$row['quantity'],
+                'remaining_quantity' => (int)$row['remaining_quantity'], 'my_remaining' => max(0, (int)$row['per_user_limit'] - $used), 'unit_price' => ResourceView::price((string)$row['unit_price']),
                 'status' => $row['status'] === 'open' && (int)$row['expires_at'] <= time() ? 'expired' : $row['status'], 'can_cancel' => $canPublish && $row['status'] === 'open', 'expires_at' => (int)$row['expires_at']];
         }
-        return ['node_id' => $node, 'items' => $items, '_meta' => $this->meta($total, $page), 'can_publish' => $canPublish,
+        return ['node_id' => $node, 'items' => $items, '_meta' => $pagination->metadata($total), 'can_publish' => $canPublish,
             'can_deliver' => $ready && $site !== null, 'site_node_id' => $site ? (int)$site['id'] : null,
             'quota' => \common\modules\world\models\domain\EconomyQuota::state($this->db, $user, 'sales_daily'),
             'max_sale_quantity' => \common\modules\world\models\domain\EconomyRuntime::current($this->db)['profile']['limits']['sales_daily']['same_item_per_operation'] ?? 10000, 'server_time' => time()];
@@ -88,22 +91,24 @@ class StarterOrders
             ['exists', (new Query())->from('world_crop_revision')->where(['status' => 'published'])->andWhere(new Expression('[[yield_item_id]]=[[i.id]]'))]]);
         else $query->andWhere(['>', 'i.gather_quantity', 0]);
         if ($search !== '') $query->andWhere(['like', 'i.name', $search]);
+        $pagination = new ListPage($page);
         $total = (int)(clone $query)->count('*', $this->db); $items = [];
-        foreach ($query->orderBy(['i.id' => SORT_DESC])->offset(($page - 1) * 20)->limit(20)->all($this->db) as $row) $items[] = ['id' => (int)$row['id'], 'name' => trim($row['name'])];
-        return ['items' => $items, '_meta' => $this->meta($total, $page)];
+        foreach ($query->orderBy(['i.id' => SORT_DESC])->offset($pagination->offset())->limit(ListPage::SIZE)->all($this->db) as $row) $items[] = ResourceView::reference((int)$row['id'], $row['name']);
+        return ['items' => $items, '_meta' => $pagination->metadata($total)];
     }
     public function stock(int $user, int $node, int $item, int $page): array
     {
         $this->settlement($user, $node); $this->flags->requireFlag('storage_v2'); $this->item($item);
         if ($page < 1 || $page > 1000000) throw new GameError('INVALID_PAGINATION', 'Некорректная страница.', 422);
         $inventory = new CanonicalInventory(new CraftStorage($this->db)); $pack = $inventory->backpack($user); $items = []; $total = 0;
+        $pagination = new ListPage($page);
         if ($pack) {
             $storage = (new \common\modules\world\modules\craft\models\domain\StorageAccessPolicy($this->db))->storage($user, (int)$pack['id']);
             $query = (new Query())->from('craft_inventory')->where(['user_id' => $user, 'storage_id' => $pack['id'], 'item_id' => $item])->andWhere(['>', 'item_quantity', 0])->andWhere(['between', 'slot', 1, $storage['capacity']]);
             $total = (int)(clone $query)->count('*', $this->db);
-            foreach ($query->orderBy(['id' => SORT_DESC])->offset(($page - 1) * 20)->limit(20)->all($this->db) as $row) $items[] = ['id' => (int)$row['id'], 'position' => (int)$row['slot'], 'quantity' => (int)$row['item_quantity']];
+            foreach ($query->orderBy(['id' => SORT_DESC])->offset($pagination->offset())->limit(ListPage::SIZE)->all($this->db) as $row) $items[] = ['id' => (int)$row['id'], 'position' => (int)$row['slot'], 'quantity' => (int)$row['item_quantity']];
         }
-        return ['item_id' => $item, 'items' => $items, '_meta' => $this->meta($total, $page)];
+        return ['item_id' => $item, 'items' => $items, '_meta' => $pagination->metadata($total)];
     }
     private function order(int $node, int $id): array
     {

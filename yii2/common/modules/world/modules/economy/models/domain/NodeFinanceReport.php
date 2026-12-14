@@ -63,9 +63,11 @@ class NodeFinanceReport
             $base = (new Query())->from('economy_transfer')->where(['or', ['source_account_id' => $ids], ['destination_account_id' => $ids]]);
             $totals = $this->totals($base, $budget, $treasury); $balances = []; $reconciliation = [];
             foreach (['budget', 'treasury'] as $role) {
-                $amount = Money::parse((string)($accounts[$role]['amount'] ?? '0')); $reserved = Money::parse((string)($accounts[$role]['reserved'] ?? '0'));
+                $balance = AccountBalanceView::fromRow($accounts[$role] ?? null);
+                $amount = $balance->amount;
+                $reserved = $balance->reserved;
                 if ($amount->isNegative() || $reserved->isNegative() || $reserved->compare($amount) > 0) throw new GameError('FINANCE_RECONCILIATION_REQUIRED', 'Остатки счетов требуют сверки.', 503);
-                $balances[$role] = ['amount' => $amount->decimal(), 'reserved' => $reserved->decimal(), 'available' => $amount->subtract($reserved)->decimal()];
+                $balances[$role] = $balance->fields();
                 $ledger = $totals[$role . '_ledger_balance']; unset($totals[$role . '_ledger_balance']);
                 $reconciliation[$role] = ['ledger_balance' => $ledger, 'matches' => $ledger === $amount->decimal()];
             }

@@ -1,0 +1,80 @@
+# Общие поля API мира, этап B
+
+[План](../plan/2026-12-13-world-api-responses.md) · [Реестр](../reports/2026-12-13-world-api-audit.md)
+
+Действует прежний JSON без новой версии и параметров. В таблицах перечислены общие поля представлений. Поля через запятую имеют один тип и одинаковые правила доступа. Знак `?` означает допустимый JSON null. Поля другого представления отсутствуют целиком. Время в секундах Unix, длительности в секундах, деньги в Cr с четырьмя десятичными знаками. Сервис сначала проверяет доступ и выбирает строки, затем передаёт готовые значения сборщику. Он не загружает связи.
+
+## Объекты и участники
+
+| Где и поле | Тип и единицы | Кому видно | Сборщик |
+| --- | --- | --- | --- |
+| Карточка id, root_id | int, ID | Читатель узла | WorldQuery, NodePresentationVisitor |
+| parent_id | int?, ID родителя размещения | Читатель узла | WorldQuery |
+| type, code, name, label | string | Читатель узла | WorldQuery |
+| status, visibility | string | Читатель узла | WorldQuery |
+| revision | int, версия | Читатель узла | WorldQuery |
+| coordinates.x, coordinates.y | int, клетки родителя при наличии координат | Читатель узла | WorldQuery |
+| owner.id, owner.user | int? и объект? | Читатель узла при наличии владельца и профиля | WorldQuery, PublicProfile |
+| owner.owned_by_me, owner.has_finances | bool, каждый признак отдельно | Читатель узла | WorldQuery |
+| permissions.manage, permissions.storage, permissions.administer | bool | Для запрашивающего игрока | WorldAccessPolicy и WorldQuery |
+| details.condition, details.max_condition | int, прочность | Читатель узла | NodePresentationVisitor |
+| details.area, details.exposure_class | int?, площадь и string?, класс среды | Управляющий | NodePresentationVisitor |
+| details.settings_json | string JSON, если доступно | Управляющий | WorldQuery |
+| Присутствие items[].node_id, items[].count | int, ID и число персонажей | Доступная ветвь с учётом видимости | WorldPresence |
+| current.node_id, current.node_name | int?, string? | Своя позиция, имя только для видимой цели | WorldReference, WorldPresence и WorldAccessPolicy |
+| current.revision, ttl | int, версия и секунды обновления | Запрашивающий игрок | WorldPresence |
+| view=users, items[].id, items[].username | int, ID и string | Участник с доступом к ветви | PublicProfile |
+| Профиль владельца дополнительно is_online | bool | Публичный профиль | PublicProfile |
+| Членство world_id, starter_site_id | int, ID мира и int?, ID стоянки | Только своё | WorldOnboarding и WorldReference |
+| joined, join_available | bool | Только своё | WorldOnboarding и WorldReference |
+| joined_at, grace_until | int?, время | Только своё | WorldOnboarding и WorldReference |
+
+В `objects/{id}` тип называется `node_type`, координаты лежат в `position_x` и `position_y`. В дереве навигации состояние находится в `state`, позиция в `geo.coordinates`. У корня и карточек без позиции возможны пустые координаты. Краткая ссылка никогда не заменяет полную карточку. Для перехода имя пункта назначения может отсутствовать независимо от ID. Истечение TTL не удаляет из списка персонажа, который остался в объекте после выхода.
+
+## Вложенные данные
+
+| Где и поле | Тип и единицы | Кому видно | Сборщик |
+| --- | --- | --- | --- |
+| amount или budget, reserved, available | string, Cr | Владелец доступного счёта | AccountBalanceView |
+| balances, child_balances, budget_tree | объект? | Владелец, с учётом запроса и состава ветви | NodeEconomy и BudgetViewVisitor |
+| totals, reconciliation.*.ledger_balance | объект итогов и string, Cr | Владелец отчёта | NodeFinanceReport, ReportAmount |
+| Шаблон id, hierarchy_level, build_seconds | int, ID, уровень и реальные секунды | Читатель каталога родителя | NodeTemplate::catalogAttributes, TemplateApiController |
+| code, kind, name | string | Читатель каталога | NodeTemplate |
+| enabled, player_buildable | int, флаги 0 и 1 | Читатель каталога | NodeTemplate |
+| materials_json, defaults_json | string, JSON | Читатель каталога | NodeTemplate |
+| description, material_summary, unavailable_reason | string | Читатель каталога | TemplateApiController |
+| economy, minimum_labor_budget | объект? и string, Cr | Читатель каталога | EconomyConstruction и NodeTemplate |
+| world_time_rate, world_build_seconds | int, множитель и секунды мира | Читатель каталога | WorldTime и NodeTemplate |
+| builder_elixir_used, available, compatible | bool | Для выбранной ноды и текущего игрока | TemplateApiController |
+| Стройка id, node_id, parent_id, owner_user_id | int, разные ID | Допущенный к проекту | Build::fields |
+| required_seconds, worked_seconds, labor_budget | int, int, string в Cr | Допущенный к проекту | Build::fields |
+| work | массив записей о работе | Только разрешённое детальное чтение | Build::presentation |
+| supported, writable, available | bool | Читатель соответствующей функции | Сервис объекта и NodeStateView |
+| reasons | массив строк или объектов code и message | Читатель действия | Сервис объекта, вид причины сохраняется |
+| item_id, inventory_id, quantity | int, ID ресурса, ID партии, единицы | Читатель каталога или разрешённой партии | Сервис ресурсов и ResourceView |
+| Назначение id, name, kind | int, ID склада и две строки | Только разрешённые склады | WorldStorage, ExtractionStorage и ResourceView |
+| Цена урожая price, заказа unit_price | string? и string, Cr за единицу | Покупатель и читатель заказов | ResourceView |
+| prices.buy_cr, prices.sell_cr | string, Cr за единицу | Посетитель рынка | MarketPricing |
+| lodging.assigned_at, lodging.protects_now | int, время и bool при наличии ночлега | Своё назначение | NodeStateView |
+| settlement_id, settlement_name | int, ID поселения и string | Допущенный к участку | WorldReference |
+| health.hp, health.max_hp, health.revision | int, очки и версия | Только свой персонаж | WorldFood |
+| progression.craft, progression.professions, progression.extraction_work | два массива и объект? | Только свой персонаж | WorldPlayerRead |
+| construction.active | объект? | Только свой персонаж | WorldPlayerRead и Build |
+| Событие node_id, world_id, node_name | int, int, string при наличии ссылки | Аудитория события | WorldReference, WorldActivity и AbsenceSummary |
+| Уведомление id, type, title, body | int, ID и три строки | Только получатель | WorldNotificationView |
+| created_at, read_at | int и int?, время | Только получатель | WorldNotificationView |
+| target | string? | Получатель в центре уведомлений | NotificationCenter после проверки перехода |
+
+### Пример совместимости с SPA
+
+При чтении одного счёта старый адаптер `simpleWorld.budget` получает первый объект, а `worldEconomy` читает второй из поля `balances`. Строки не преобразуются в числа с плавающей точкой.
+
+```json
+{"amount":"10.0001","reserved":"1.0000","available":"9.0001"}
+```
+
+```json
+{"budget":"10.0001","reserved":"1.0000","available":"9.0001","treasury":"0.0000"}
+```
+
+У `worldPresence.loadPresenceUsers` минимальная запись имеет вид `{"id":9001,"username":"Player"}`. Карточка владельца использует эту ссылку и добавляет статус сети. Форма счётчика `{"node_id":28,"count":1}` не содержит личности. Для карточки и дерева сравниваем по ID собственные значения, исключая настройки и финансы из гостевого представления.

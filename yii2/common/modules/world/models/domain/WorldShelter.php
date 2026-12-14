@@ -49,7 +49,8 @@ class WorldShelter
             'instance_id' => $unit ? (int)$unit['id'] : null, 'inventory_id' => $a['row'] ? (int)$a['row']['id'] : null,
             'durability' => $unit ? (int)$unit['durability'] : null, 'max_durability' => $unit ? (int)$unit['max_durability'] : null,
             'deployment' => $deployed ? ['id' => (int)$deployed['id'], 'node_id' => (int)$deployed['node_id'], 'plot_id' => (int)$deployed['plot_id'], 'started_at' => (int)$deployed['started_at'], 'protected_until' => (int)$a['protection']['protected_until']] : null,
-            'lodging' => $a['lodging'] ? ['assigned_at' => (int)$a['lodging']['started_at'], 'protects_now' => $here && (int)$unit['durability'] > 0 && time() < (int)$a['protection']['protected_until']] : null,
+            'lodging' => $a['lodging'] ? NodeStateView::lodging($a['lodging'],
+                $here && (int)$unit['durability'] > 0 && time() < (int)$a['protection']['protected_until']) : null,
             'current_assignment' => $actor ? (new LodgingAssignments($this->db))->current((int)$actor['id']) : null,
             'writable' => $this->flags->capabilities()['world_write'] && $this->flags->capabilities()['storage_v2'], 'night_resolution_enabled' => (new WorldNights($this->db, $this->flags))->policy($site['root_id']) !== null, 'server_time' => time()];
     }

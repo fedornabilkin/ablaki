@@ -18,10 +18,24 @@ final class WorldPlayerRead
             ->innerJoin(['a' => 'game_actor'], 'a.id=t.actor_id')->innerJoin(['p' => 'profession'], 'p.id=t.profession_id')->where(['a.user_id' => $user, 'a.kind' => 'player'])->orderBy('p.id')->all($db);
         $extraction = $db->schema->getTableSchema('world_mining_worker') ? (new \yii\db\Query())->select(['w.node_id', 'n.name', 'w.last_seen_at'])->from(['w' => 'world_mining_worker'])
             ->innerJoin(['n' => 'world_node'], 'n.id=w.node_id')->where(['w.user_id' => $user])->one($db) : false;
-        return ['craft' => array_map(static function ($skill) { $xp = (int)$skill['experience']; return ['name' => trim($skill['name']), 'level' => 1 + intdiv($xp, 100), 'xp' => $xp]; }, $skills),
-            'professions' => array_map(static function ($track) { return ['name' => $track['name'], 'level' => (int)$track['level'], 'xp' => (int)$track['xp']]; }, $professions),
-            'extraction_work' => $extraction ? ['node_id' => (int)$extraction['node_id'], 'name' => $extraction['name'], 'last_seen_at' => (int)$extraction['last_seen_at']] : null, 'server_time' => time()];
+        return [
+            'craft' => array_map(static function (array $skill) {
+                $xp = (int)$skill['experience'];
+                return self::progress(trim($skill['name']), 1 + intdiv($xp, 100), $xp);
+            }, $skills),
+            'professions' => array_map(static fn(array $track) =>
+                self::progress($track['name'], (int)$track['level'], (int)$track['xp']), $professions),
+            'extraction_work' => $extraction ? WorldReference::namedNode((int)$extraction['node_id'], $extraction['name'])
+                + ['last_seen_at' => (int)$extraction['last_seen_at']] : null,
+            'server_time' => time(),
+        ];
     }
+
+    private static function progress(string $name, int $level, int $xp): array
+    {
+        return ['name' => $name, 'level' => $level, 'xp' => $xp];
+    }
+
     public function activeConstruction(int $user): ?array
     {
         $work = BuildWork::find()->alias('w')->innerJoin(['a' => 'world_builder'], 'a.work_id=w.id')

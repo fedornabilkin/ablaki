@@ -72,7 +72,7 @@ class WorldRepairContracts
                 $item = $this->offerTerms($offer, $c); $reasons = [];
                 try { (new BuildingRepairSpec($this->db))->resolve($item['repair']); }
                 catch (GameError $error) { $reasons[] = $error->getMessage(); }
-                $items[] = $item + ['available' => !$reasons, 'reasons' => $reasons];
+                $items[] = $item + NodeStateView::availability($reasons);
             }
         }
         return ['node_id' => $node, 'contract' => $c['effective'] && $c['effective']['repair'] ? $c['effective'] : null, 'items' => $items,
