@@ -39,10 +39,10 @@ final class BuildStrength
         $id = (new \yii\db\Query())->select('active_instance_id')->from('world_shelter_deployment')->where(['node_id'=>$node])->scalar($db);
         return $id ? (int)$id : null;
     }
-    public static function forProject(Build $build, int $worked): int
+    public static function forProject(Build $build, int $worked, ?int $maximum = null): int
     {
         $initial = $build->isRepair() ? (int)$build->getAttribute('initial_condition') : 0;
-        $maximum = (int)$build->node->max_condition;
+        $maximum ??= (int)$build->node->max_condition;
         return min($maximum, $initial + self::current($worked, (int)$build->required_seconds, max(0,$maximum-$initial)));
     }
 }
