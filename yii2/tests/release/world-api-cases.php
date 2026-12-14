@@ -27,7 +27,10 @@ try {
     [$status] = fixtureApiRequest('POST', "$branch/budget-collect-preview", 'craft-test', [], ['level' => 'all']);
     economyCheck($status === 403, 'the finance API denies a visitor a collection quote');
     $db->createCommand()->update('world_node', ['owner_user_id' => 9001], ['id' => [$siteId, $forestId]])->execute();
-    checkWorldNodeViews('craft-test', $siteId, $forestId, true);
+    $outline = [['x' => 0, 'y' => 0], ['x' => 1, 'y' => 0], ['x' => 1, 'y' => 1], ['x' => 0, 'y' => 1]];
+    $db->createCommand()->update('world_node', ['footprint_json' => json_encode($outline)], ['id' => $forestId])->execute();
+    checkWorldNodeViews('craft-test', $siteId, $forestId, true, $outline);
+    $db->createCommand()->update('world_node', ['footprint_json' => null], ['id' => $forestId])->execute();
     checkWorldMemberReads($db, 'craft-test', $siteId);
     checkWorldListPages($db, 'craft-test', $siteId);
     [$status] = fixtureApiRequest('POST', "v1/world/nodes/$forestId/invest", 'craft-test', [], [
