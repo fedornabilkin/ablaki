@@ -2,6 +2,10 @@
 use common\modules\world\models\domain\WorldSnapshot;
 
 $domain = dirname(__DIR__, 2) . '/common/modules/world/models/domain';
+require $domain . '/WorldComponent.php';
+require $domain . '/WorldVisitor.php';
+require $domain . '/WorldComposite.php';
+require $domain . '/WorldSnapshotVisitor.php';
 require $domain . '/WorldSnapshot.php';
 
 $base = ['server_time' => 100, 'capabilities' => ['world_read' => true]];
