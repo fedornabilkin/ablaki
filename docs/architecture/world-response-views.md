@@ -1,4 +1,4 @@
-# Общие поля API мира, этап B
+# Общие поля API мира, этапы B и C
 
 [План](../plan/2026-12-13-world-api-responses.md) · [Реестр](../reports/2026-12-13-world-api-audit.md)
 
@@ -8,12 +8,16 @@
 
 | Где и поле | Тип и единицы | Кому видно | Сборщик |
 | --- | --- | --- | --- |
-| Карточка id, root_id | int, ID | Читатель узла | WorldQuery, NodePresentationVisitor |
-| parent_id | int?, ID родителя размещения | Читатель узла | WorldQuery |
-| type, code, name, label | string | Читатель узла | WorldQuery |
+| Карточка id, root_id | int, ID | Читатель узла | NodeCardView::identity |
+| parent_id | int?, ID родителя размещения, null у корня | Читатель узла | NodeCardView::identity |
+| type, name, label | string, подпись старой купленной комнаты может отличаться от имени | Читатель узла | NodeCardView::identity |
+| code | string? | Читатель узла | NodeCardView::identity |
 | status, visibility | string | Читатель узла | WorldQuery |
 | revision | int, версия | Читатель узла | WorldQuery |
-| coordinates.x, coordinates.y | int, клетки родителя при наличии координат | Читатель узла | WorldQuery |
+| coordinates.x, coordinates.y | int, клетки родителя | Читатель узла | NodeCardView::geometry |
+| footprint | массив точек x, y или null для одной клетки | Читатель узла | NodeCardView::geometry |
+| map.width, map.height, map.x, map.y | int, размер и начало карты узла | Читатель узла | NodeCardView::bounds |
+| cells[].x, cells[].y, cells[].state | int, int, string | Читатель карты выбранного узла | WorldQuery::mapFor, NodeCardView::cell |
 | owner.id, owner.user | int? и объект? | Читатель узла при наличии владельца и профиля | WorldQuery, PublicProfile |
 | owner.owned_by_me, owner.has_finances | bool, каждый признак отдельно | Читатель узла | WorldQuery |
 | permissions.manage, permissions.storage, permissions.administer | bool | Для запрашивающего игрока | WorldAccessPolicy и WorldQuery |
