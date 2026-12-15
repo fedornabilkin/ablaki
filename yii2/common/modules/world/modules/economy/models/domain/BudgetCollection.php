@@ -46,7 +46,7 @@ final class BudgetCollection
     {
         $sources = new BudgetSourcesVisitor();
         $root->accept($sources);
-        $totals = (new Query())->from('economy_account')->where(['id' => $sources->accountIds])->select([
+        $totals = (new Query())->from('economy_account')->where(['id' => $sources->accountIds()])->select([
             'budget' => new Expression('SUM([[amount]])'),
             'available' => new Expression('SUM([[amount]] - [[reserved]])'),
         ])->one($this->db);
@@ -66,39 +66,33 @@ final class BudgetCollection
         }
         $place = (new WorldQuery($this->db, new WorldAccessPolicy($user)))->node($input['node_id']);
         $selected = new BudgetSourcesVisitor($input['level']);
-        BudgetTree::load($this->db, $user, $place)->root?->accept($selected);
-        $sources = (new Query())->from(['a' => 'economy_account'])
-            ->innerJoin(['s' => 'economy_subject'], '[[s.id]] = [[a.subject_id]]')
-            ->where(['a.id' => $selected->accountIds])
-            ->select(['s.node_id', 'a.id', 'a.amount', 'a.reserved', 'a.revision'])
-            ->andWhere('[[a.amount]] > [[a.reserved]]')
-            ->orderBy(['a.id' => SORT_ASC])->all($this->db);
+        $root = BudgetTree::load($this->db, $user, $place)->root;
+        $root?->accept($selected);
+        $sources = $selected->collectible();
         if (!$sources) {
             throw new GameError('NO_COLLECTIBLE_FUNDS', 'На выбранных уровнях нет свободных средств.');
         }
-        $destination = (new EconomyHierarchy($this->db))->accounts($place['id'])['budget'] ?? null;
-        if (!$destination) throw new GameError('BUDGET_UNAVAILABLE', 'Бюджет получателя недоступен.');
+        if ($root?->accountId === null) throw new GameError('BUDGET_UNAVAILABLE', 'Бюджет получателя недоступен.');
         $amount = Money::parse('0');
         $lines = [];
         try {
-            foreach ($sources as $row) {
-                $free = Money::parse((string)$row['amount'])->subtract(Money::parse((string)$row['reserved']));
-                $amount = $amount->add($free);
+            foreach ($sources as $source) {
+                $amount = $amount->add($source->available);
                 $lines[] = [
-                    'node_id' => (int)$row['node_id'], 'account_id' => (int)$row['id'],
-                    'revision' => (int)$row['revision'], 'amount' => $free->decimal(),
+                    'node_id' => $source->id, 'account_id' => $source->accountId,
+                    'revision' => $source->accountRevision, 'amount' => $source->available->decimal(),
                 ];
             }
-            Money::parse((string)$destination['amount'])->add($amount);
+            $root->budget->add($amount);
         } catch (\OverflowException $e) {
             throw new GameError('BUDGET_LIMIT', 'Сбор превысит допустимый размер бюджета.');
         }
         $terms = $input + [
             'amount' => $amount->decimal(), 'currency' => 'Cr', 'count' => count($lines),
-            'destination_id' => (int)$destination['id'],
+            'destination_id' => $root->accountId,
             'plan_hash' => hash('sha256', CanonicalJson::encode($lines)),
         ];
-        $revisions = ['node:' . $place['id'] => $place['revision'], 'account:' . $destination['id'] => (int)$destination['revision']];
+        $revisions = ['node:' . $root->id => $place['revision'], 'account:' . $root->accountId => $root->accountRevision];
         return compact('terms', 'revisions', 'lines');
     }
 
