@@ -1,5 +1,7 @@
 <?php
 
+use common\modules\world\models\domain\WorldPresence;
+use common\modules\world\support\JobQueue;
 use yii\db\{Connection, Query};
 
 function checkPresenceApiCases(Connection $db, string $token, int $siteId, int $forestId, int $freshUser): void
@@ -19,6 +21,7 @@ function checkPresenceApiCases(Connection $db, string $token, int $siteId, int $
         $db->createCommand()->insert('world_presence', [
             'user_id' => 9001, 'node_id' => $forestId, 'revision' => 1, 'seen_at' => time() - 600,
         ])->execute();
+        checkPresenceReplay($db, $token, $siteId, $forestId);
         [$status, , $presence] = fixtureApiRequest('GET', $presencePath, $token);
         $counts = array_column($presence->items, 'count', 'node_id');
         economyCheck($status === 200 && $counts[$siteId] > 0 && !isset($presence->items[0]->username), 'ordinary presence refreshes only expose counts');
@@ -54,5 +57,84 @@ function checkPresenceApiCases(Connection $db, string $token, int $siteId, int $
     } finally {
         $tx->rollBack();
         $db->schema->refresh();
+    }
+}
+
+function checkPresenceReplay(Connection $db, string $token, int $site, int $forest): void
+{
+    $tx = $db->beginTransaction();
+    try {
+        $post = static fn(int $id, array $body) => fixtureApiRequest('POST', "v1/world/nodes/$id/presence", $token, [], $body);
+        $body = ['request_key' => 'fixture-walk-to-site', 'revision' => 1, 'heartbeat' => false];
+        $notifications = (new Query())->from('game_notification');
+        $before = $notifications->count('*', $db);
+        $receipt = (new Query())->select('result_json')->from('game_command')
+            ->where(['user_id' => 9001, 'request_key' => $body['request_key']]);
+        $operations = (new Query())->from('game_operation')->where(['user_id' => 9001, 'type' => 'world.presence.visit']);
+        $initialCount = (int)$operations->count('*', $db);
+        fixtureTrigger($db, 'skip_movement', 'UPDATE', 'world_presence', null, 'NEW.user_id = 9001');
+        try {
+            $post($site, $body);
+            throw new RuntimeException('Ignored movement was accepted');
+        } catch (RuntimeException $error) {
+            economyCheck($error->getMessage() === 'Presence write failed.' && !$receipt->exists($db)
+                && (int)$operations->count('*', $db) === $initialCount, 'failed movement rolls back the operation and leaves the key free');
+        } finally {
+            dropFixtureTrigger($db, 'skip_movement', 'world_presence');
+        }
+        [$status, , $first] = $post($site, $body);
+        economyCheck($status === 200 && $first->changed_node_ids === [$site] && $first->current->revision === 2
+            && $first->current->node_id === null && $first->current->journey->target_node_id === $site
+            && $first->current->journey->target_node_name !== null, 'departure identifies its destination and the new revision');
+        $stored = $receipt->scalar($db);
+        $snapshot = json_decode($stored, false, 512, JSON_THROW_ON_ERROR);
+        $snapshot->current->node_name = null;
+        $snapshot->current->journey->target_node_name = $first->current->journey->target_node_name;
+        economyCheck(json_encode($snapshot) === json_encode($first) && !str_contains($stored, 'node_name'),
+            'only visible names are added to the stored movement receipt');
+        [$status, , $retry] = $post($site, $body);
+        economyCheck($status === 200 && json_encode($retry) === json_encode($first), 'losing a reply and retrying returns the identical movement');
+        foreach ([[$forest, $body], [$site, ['heartbeat' => true] + $body], [$site, ['revision' => 2] + $body]] as [$node, $changed]) {
+            [$status, , $error] = $post($node, $changed);
+            economyCheck($status === 409 && $error->code === 'REQUEST_KEY_REUSED', 'the key binds the target, heartbeat and revision');
+        }
+        [$status, , $stale] = $post($site, ['request_key' => 'fixture-stale-walk'] + $body);
+        economyCheck($status === 409 && $stale->code === 'PRESENCE_CHANGED', 'another tab cannot reuse the old position');
+
+        $job = ['type' => WorldPresence::ARRIVAL_JOB, 'business_key' => $first->operation_id];
+        $db->createCommand()->update('world_presence', ['walk_arrives_at' => time() - 1], ['user_id' => 9001])->execute();
+        $db->createCommand()->update('game_job', ['available_at' => time() - 1], $job)->execute();
+        $queue = new JobQueue($db);
+        $claim = $queue->claim([WorldPresence::ARRIVAL_JOB]);
+        $arrive = [new WorldPresence($db), 'arrive'];
+        economyCheck($claim && $claim['business_key'] === $first->operation_id && $queue->perform($claim, $arrive)
+            && !$queue->perform($claim, $arrive), 'the arrival is applied once even on worker redelivery');
+        $db->createCommand()->update('world_node', ['name' => 'Новая стоянка'], ['id' => $site])->execute();
+        [$status, , $renamed] = $post($site, $body);
+        $first->current->journey->target_node_name = 'Новая стоянка';
+        economyCheck($status === 200 && json_encode($renamed) === json_encode($first), 'replay after arrival refreshes only the visible label');
+        [$status, , $now] = fixtureApiRequest('GET', "v1/world/nodes/$site/presence", $token);
+        economyCheck($status === 200 && $now->current->node_id === $site && $now->current->journey === null
+            && $now->current->revision === 2, 'reading the current location after replay still shows arrival');
+        $pulse = ['request_key' => 'fixture-retry-pulse', 'revision' => 2, 'heartbeat' => true];
+        [$status, , $here] = $post($site, $pulse);
+        [$repeatStatus, , $repeat] = $post($site, $pulse);
+        economyCheck($status === 200 && $repeatStatus === 200 && json_encode($here) === json_encode($repeat)
+            && $here->current->node_id === $site && $here->current->revision === 2 && $here->changed_node_ids === [$site]
+            && (new Query())->select('event_type')->from('game_outbox')->where(['operation_id' => $here->operation_id])
+                ->column($db) === ['world.node.changed'], 'a repeated heartbeat preserves the revision and never starts another trip');
+        $db->createCommand()->update('world_node', ['visibility' => 'private', 'owner_user_id' => 9002], ['id' => $site])->execute();
+        [$status, , $hidden] = $post($site, $body);
+        $first->current->journey->target_node_name = null;
+        economyCheck($status === 200 && json_encode($hidden) === json_encode($first) && $receipt->scalar($db) === $stored,
+            'replay hides a newly private name without overwriting the original receipt');
+        $events = (new Query())->select('event_type')->from('game_outbox')->where(['operation_id' => $first->operation_id])
+            ->orderBy('event_type')->column($db);
+        economyCheck($events === ['world.character.arrived', 'world.character.departed', 'world.node.changed']
+            && (int)$operations->count('*', $db) === $initialCount + 2
+            && $notifications->count('*', $db) === $before && (int)(new Query())->from('game_job')->where($job)->count('*', $db) === 1,
+            'only one departure, arrival, refresh and job are recorded and no extra notifications appear');
+    } finally {
+        $tx->rollBack();
     }
 }
