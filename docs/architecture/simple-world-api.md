@@ -127,7 +127,7 @@ POST принимает JSON и обязательный заголовок `Ide
 
 | Метод и адрес | Параметры / ответ |
 | --- | --- |
-| `GET /objects` | Фильтры `parent_id`, `template_id`, `hierarchy_level`, `status`, `owner_user_id`; сортировки `id,name,hierarchy_level,status,created_at,parent_id,owner_user_id`. Список Node. |
+| `GET /objects` | Поиск `q` по названию. Фильтры `parent_id`, `template_id`, `hierarchy_level`, `status`, `owner_user_id`. Сортировки `id,name,hierarchy_level,status,created_at,parent_id,owner_user_id`. По умолчанию `-id`. Страница из 20 объектов Node с `_links` и `_meta`. |
 | `GET /objects/{id}` | Один Node. |
 | `GET /templates?parent_id={id}` | Включённые пользовательские шаблоны, разрешённые для выбранного родителя; `q`, `hierarchy_level`, `enabled`; список Template. |
 | `GET /events?node_id={id}` | Действующие сейчас события выбранного объекта и всех предков; `q`, `scope_node_id`, `status`; сортировки `id,name,starts_at,ends_at,status`. |
