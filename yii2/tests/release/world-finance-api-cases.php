@@ -100,6 +100,9 @@ function checkFinanceBranches(Connection $db, int $city, int $site, int $house):
         && $targetIds($external) === [$bed, $house] && $external->child_balances->budget === '0.0001',
         'search and paging only select rows and the external grant target does not inflate the physical branch');
 
+    require_once __DIR__ . '/world-grant-api-cases.php';
+    checkBudgetGrants($db, $city, $house, $garden);
+
     $path = "v1/world/nodes/$city/budget-collect";
     foreach ([[1, '2.0000'], ['first_two', '8.0000'], ['all', '8.0001']] as [$level, $expected]) {
         [$status, , $quote] = fixtureApiRequest('POST', "$path-preview", 'craft-test', [], ['level' => $level]);

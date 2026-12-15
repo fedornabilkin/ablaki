@@ -105,6 +105,21 @@ checkCraft(isset($targets[$node]) && $targets[$node]['parent_id'] === null && !i
 checkCraft(!$economy->view(9002, $parent, 1, true)['grant_targets'], 'another user cannot enumerate grant recipients');
 $grant = ['source_node_id' => $parent, 'destination_node_id' => $node, 'amount' => '3.0000', 'purpose' => 'На развитие'];
 $key = bin2hex(random_bytes(16)); $start = $balance($node);
+$beforeGrant = $balance($parent);
+$lots = static fn() => (new Query())->select(['id', 'remaining_amount'])->from('economy_funding_lot')->orderBy('id')->all($db);
+$beforeLots = $lots();
+fixtureTrigger($db, 'skip_grant_allocation', 'INSERT', 'economy_grant_allocation', null);
+try {
+    $grants->execute(9001, $key, $grant);
+    throw new LogicException('A grant succeeded without recording its funding allocation.');
+} catch (RuntimeException $error) {
+    checkCraft($error->getMessage() === 'Budget grant write failed.' && $beforeLots === $lots()
+        && $balance($parent)->compare($beforeGrant) === 0 && $balance($node)->compare($start) === 0
+        && !(new Query())->from('game_command')->where(['request_key' => $key])->exists($db),
+        'a missing grant allocation rolls back both accounts, funding lots and the receipt');
+} finally {
+    dropFixtureTrigger($db, 'skip_grant_allocation', 'economy_grant_allocation');
+}
 $paid = $grants->execute(9001, $key, $grant);
 checkCraft($paid === $grants->execute(9001, $key, $grant) && $balance($node)->compare($start->add(Money::parse('3'))) === 0
     && (new Query())->from('game_quote')->count('*', $db) === $quoteCount, 'transfer from the active recipient selection needs no quote and pays exactly once');

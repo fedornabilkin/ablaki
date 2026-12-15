@@ -31,7 +31,11 @@ if (($argv[1] ?? '') === 'economy-worker') {
     try {
         $user = (int)($payload['user_id'] ?? 9004);
         if ($action === 'slots') $result = (new common\modules\world\models\domain\EconomyStorage($app->db, new common\modules\world\models\domain\WorldFlags($app->db, $app->getModule('world'))))->execute($user, $payload['storage_id'], $payload['code'], $key, $payload['quote_id'], $payload['expected_revisions']);
-        elseif ($action === 'budget-collect') {
+        elseif ($action === 'budget-grant') {
+            $flags = new common\modules\world\models\domain\WorldFlags($app->db, $app->getModule('world'));
+            $grants = new common\modules\world\modules\economy\models\domain\BudgetGrants($app->db, $flags);
+            $result = $grants->execute($user, $key, $payload['input'], $payload['quote_id'] ?? null, $payload['expected_revisions'] ?? []);
+        } elseif ($action === 'budget-collect') {
             $flags = new common\modules\world\models\domain\WorldFlags($app->db, $app->getModule('world'));
             $collection = new common\modules\world\modules\economy\models\domain\BudgetCollection($app->db, $flags);
             $result = $collection->execute($user, $key, $payload['input'], $payload['quote_id'], $payload['expected_revisions']);
@@ -298,6 +302,23 @@ economyCheck(count(array_filter($results, static fn($result) => $result['status'
     && $creditTotal() === $beforeCollection
     && $economy->view($freshUser, $siteId, 1, true)['child_balances']['available'] === '0.0000',
     'six competing confirmations collect the same child budgets once');
+
+$economy->invest($freshUser, bin2hex(random_bytes(16)), ['node_id' => $siteId, 'amount' => '2.0000', 'purpose' => 'Grant race']);
+$grants = new common\modules\world\modules\economy\models\domain\BudgetGrants($db, $collectionFlags);
+$input = ['source_node_id' => $siteId, 'destination_node_id' => $forestId, 'amount' => '1.0000', 'purpose' => 'На развитие'];
+$grantCount = static fn() => (int)(new Query())->from('economy_budget_grant')->count('*', $db);
+$initialGrants = $grantCount();
+$initialCredits = $creditTotal();
+$payload = ['user_id' => $freshUser, 'input' => $input];
+$results = economyRace('budget-grant', true, $payload);
+economyCheck(count(array_column($results, 'operation_id')) === 6 && count(array_unique(array_column($results, 'operation_id'))) === 1
+    && $grantCount() === $initialGrants + 1 && $initialCredits === $creditTotal(),
+    'six simultaneous direct grant retries yield one operation and one grant');
+$quote = $grants->preview($freshUser, $input);
+$results = economyRace('budget-grant', false, $payload + ['quote_id' => $quote['quote_id'], 'expected_revisions' => $quote['expected_revisions']]);
+economyCheck(count(array_column($results, 'operation_id')) === 1 && count(array_keys(array_column($results, 'reason'), 'QUOTE_ALREADY_USED', true)) === 5
+    && $grantCount() === $initialGrants + 2 && $initialCredits === $creditTotal(),
+    'six separate confirmations of a single grant quote move credits once');
 
 echo 'Economy concurrency checks passed.' . PHP_EOL;
 
