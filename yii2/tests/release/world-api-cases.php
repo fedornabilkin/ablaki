@@ -58,6 +58,8 @@ try {
     economyCheck($status === 200 && $receipt->amount === $quote->terms->amount && in_array($forestId, $receipt->changed_node_ids, true),
         'the finance API transfers quoted funds to the parent');
     checkAbsenceApi($db, $siteId, $freshUser);
+    require_once __DIR__ . '/world-storage-api-cases.php';
+    checkStorageReads($db);
     require_once __DIR__ . '/world-finance-api-cases.php';
     checkFinanceBranches($db, $city, $siteId, $forestId);
 } finally {
