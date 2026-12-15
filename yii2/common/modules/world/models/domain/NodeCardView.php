@@ -4,6 +4,12 @@ namespace common\modules\world\models\domain;
 /** Public fields shared by the card, navigation and map of an already visible node. */
 final class NodeCardView
 {
+    /** Ordered Yii fields for objects, starter sites and saved command receipts. */
+    public const OBJECT_FIELDS = [
+        'id', 'parent_id', 'root_id', 'template_id', 'hierarchy_level', 'node_type', 'name',
+        'status', 'visibility', 'owner_user_id', 'building_kind', 'position_x', 'position_y', 'revision',
+    ];
+
     public static function identity(array $row, ?string $purchasedBuildingName): array
     {
         $label = ($row['label'] ?? '') ?: $row['name'];

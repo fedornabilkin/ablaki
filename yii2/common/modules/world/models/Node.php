@@ -202,7 +202,6 @@ class Node extends LockedRecord
     public function beforeDelete() { $this->addError('id', 'Используйте архив: объект связан с историей мира.'); return false; }
     public function fields(): array
     {
-        return ['id', 'parent_id', 'root_id', 'template_id', 'hierarchy_level', 'node_type', 'name', 'status', 'visibility',
-            'owner_user_id', 'building_kind', 'position_x', 'position_y', 'revision'];
+        return domain\NodeCardView::OBJECT_FIELDS;
     }
 }

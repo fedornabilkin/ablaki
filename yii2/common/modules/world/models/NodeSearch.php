@@ -18,7 +18,7 @@ class NodeSearch extends \yii\base\Model
     }
     public function search(array $params, ?int $user = null): ActiveDataProvider
     {
-        $query = $user === null ? Node::find() : Node::visibleTo($user);
+        $query = $user === null ? Node::find() : Node::visibleTo($user)->select(domain\NodeCardView::OBJECT_FIELDS);
         $provider = new ActiveDataProvider(['query' => $query, 'pagination' => ['pageSize' => 20], 'sort' => [
             'defaultOrder' => ['id' => SORT_DESC], 'attributes' => ['id', 'name', 'hierarchy_level', 'status', 'created_at', 'parent_id', 'owner_user_id']]]);
         $this->load($params, isset($params[$this->formName()]) ? $this->formName() : '');

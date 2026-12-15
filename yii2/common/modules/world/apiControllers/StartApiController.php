@@ -9,7 +9,7 @@ class StartApiController extends CoreController
     public function actionIndex(): array
     {
         $member = \common\modules\world\models\Membership::forUser((int)Yii::$app->user->id);
-        $node = $member ? \common\modules\world\models\Node::requireOne($member->starter_site_id) : null;
+        $node = $member?->starterObject();
         $funding = new \common\modules\world\models\domain\StarterFunding(Yii::$app->db);
         $city = Yii::$app->request->get('node_id', Yii::$app->request->get('city_id')); $preview = null;
         if ($city !== null) {
@@ -17,7 +17,7 @@ class StartApiController extends CoreController
             if ((new \common\modules\world\models\domain\StarterReserve(Yii::$app->db))->installed()) $preview = (new \common\modules\world\models\domain\StarterReserve(Yii::$app->db))->availability((int)$parent->id, (int)Yii::$app->user->id);
             elseif ((int)$parent->hierarchy_level === 3) $preview = $funding->preview((int)$parent->id);
         }
-        return ['node' => $node && $node->status !== 'archived' ? $node->toArray() : null,
+        return ['node' => $node,
             'funding' => $preview, 'starter_funding' => $funding->forUser((int)Yii::$app->user->id)];
     }
     public function actionCreate(): array
