@@ -142,6 +142,14 @@ try {
     checkCraft($branch['budget'] === $balance($node)->decimal() && $branch['children'][0]['id'] === $child
         && $branch['children'][0]['budget'] === '1.2345' && $branch['children'][0]['available'] === '0.9845',
         'the API returns own amounts at each depth without double counting a nested budget');
+    if ($db->driverName === 'pgsql') {
+        // PostgreSQL NUMERIC can hold a sum beyond the range of an individual Money.
+        $db->createCommand()->update('economy_account', ['amount' => '900000000000000', 'reserved' => '0'],
+            ['id' => $hierarchy->accounts($node)['budget']['id']])->execute();
+        $db->createCommand()->update('world_node', ['owner_user_id' => 9002], ['id' => $gardenId])->execute();
+        checkCraft($summary($parent) === ['budget' => '900000000000001.2345', 'available' => '900000000000000.9845', 'levels' => [1, 2]],
+            'a wide branch total keeps the exact fraction and the reservation');
+    }
 } finally {
     $tx->rollBack();
 }
