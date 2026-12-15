@@ -3,6 +3,7 @@ namespace common\modules\world\modules\craft\models\domain;
 
 use common\modules\world\models\domain\WorldAccessPolicy;
 use common\modules\world\models\domain\WorldQuery;
+use common\modules\world\support\GameError;
 use yii\db\Connection;
 use yii\db\Query;
 use yii\web\NotFoundHttpException;
@@ -32,8 +33,7 @@ class StorageAccessPolicy
             }
         }
         if ($row['kind'] === 'chest') {
-            $chest = (new Query())->from('craft_inventory')->where(['id' => $row['container_inventory_id'], 'user_id' => $user, 'item_quantity' => 1])->one($this->db);
-            if (!$chest) throw new NotFoundHttpException('Сундук недоступен.');
+            $chest = $this->chest($user, (int)$row['container_inventory_id']);
             $outer = $this->storage($user, (int)$chest['storage_id'], $incoming, $depth + 1);
             if ($outer['kind'] === 'chest') throw new ConflictHttpException('Сундук нельзя хранить в другом сундуке.');
             $container = (new Query())->from('craft_container')->where(['id' => $chest['id'], 'user_id' => $user])->one($this->db);
@@ -42,5 +42,24 @@ class StorageAccessPolicy
         }
         if ($row['kind'] === 'backpack') $row['capacity'] = (new CraftInventory(new CraftStorage($this->db)))->capacity($user)['active_slots'];
         return $row;
+    }
+
+    private function chest(int $user, int $inventory): array
+    {
+        $chest = (new Query())->from('craft_inventory')->where(['id' => $inventory, 'user_id' => $user, 'item_quantity' => 1])->one($this->db);
+        if (!$chest) throw new NotFoundHttpException('Сундук недоступен.');
+        return $chest;
+    }
+
+    /** Apply the same location rules to a readable header and a freshly checked command source. */
+    public function assertWorkspaceLocation(int $user, array $row, int $node): void
+    {
+        if (!in_array($row['kind'], ['backpack', 'chest', 'stockpile'], true)) throw new GameError('INVALID_CRAFT_STORAGE', 'Материалы и результат должны находиться в рюкзаке, сундуке или на складе.');
+        $location = $row;
+        if ($row['kind'] === 'chest') {
+            $chest = $this->chest($user, (int)$row['container_inventory_id']);
+            $location = $this->storage($user, (int)$chest['storage_id'], true);
+        }
+        if ($location['kind'] !== 'backpack' && (!in_array($location['kind'], ['placement', 'stockpile'], true) || !in_array((int)$location['node_id'], WorkspaceScope::nodes($this->db, $node), true))) throw new GameError('REMOTE_CRAFT_STORAGE', 'Выберите хранилище в этом месте или в своём рюкзаке.');
     }
 }
