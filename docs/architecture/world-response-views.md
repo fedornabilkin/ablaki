@@ -45,7 +45,7 @@
 | Где и поле | Тип и единицы | Кому видно | Сборщик |
 | --- | --- | --- | --- |
 | amount или budget, reserved, available | string, Cr | Владелец доступного счёта | AccountBalanceView |
-| balances, child_balances, budget_tree | объект? | Владелец, с учётом запроса и состава ветви | NodeEconomy и BudgetViewVisitor |
+| balances, child_balances, budget_tree | объект? | Владелец, с учётом запроса и состава ветви | NodeEconomy, BudgetViewVisitor и BudgetSummaryVisitor |
 | totals, reconciliation.*.ledger_balance | объект итогов и string, Cr | Владелец отчёта | NodeFinanceReport, ReportAmount |
 | Шаблон id, hierarchy_level, build_seconds | int, ID, уровень и реальные секунды | Читатель каталога родителя | NodeTemplate::catalogAttributes, TemplateApiController |
 | code, kind, name | string | Читатель каталога | NodeTemplate |
@@ -73,6 +73,13 @@
 | Уведомление id, type, title, body | int, ID и три строки | Только получатель | WorldNotificationView |
 | created_at, read_at | int и int?, время | Только получатель | WorldNotificationView |
 | target | string? | Получатель в центре уведомлений | NotificationCenter после проверки перехода |
+
+### Связи и суммы в финансах
+
+- В `economy?include=grant_targets` поле `budget_tree` отражает размещение. В узле хранится только его собственный бюджет. `child_balances` суммирует доступных потомков без корня. Нулевой счёт сохраняет уровень. В `budget` входит резерв, в `available` он вычтен. Для сумм сверх предела одного счёта используется точное агрегирование PostgreSQL в том же снимке.
+- В `grant_targets` могут быть получатели вне этой ветви. Их можно выбирать для перечисления. Они не добавляют денег в баланс ветви. При совпадении ID в обеих проекциях у существующего узла появляется действие перевода. Повтор ID внутри одной проекции недопустим.
+- `finance-hierarchy` строит состав отчёта по текущим связям отчислений. `parent_node_id` здесь задаёт получателя. Фильтр и номер страницы применяются только к списку `items`. У `finance-report` область расчёта ограничена одним объектом. Страницы обоих отчётов нельзя использовать для подсчёта баланса дерева.
+- При утрате доступа к счетам клиент убирает дерево, квитанцию и открытый отчёт. Ответ предыдущей сессии не восстанавливает данные.
 
 ### Пример совместимости с SPA
 
