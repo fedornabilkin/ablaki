@@ -39,7 +39,8 @@ class StarterPack extends Record
         $membership = Membership::forUser($user);
         self::claim($user, $operation);
         (new domain\ActorResolver(self::getDb()))->player($user);
-        if ($membership && Node::requireOne($membership->starter_site_id)->status !== 'archived') return ['node' => Node::requireOne($membership->starter_site_id)->toArray()];
+        $site = $membership?->starterObject();
+        if ($site !== null) return ['node' => $site];
         $template = NodeTemplate::requireOne(['code' => 'starter-site']);
         $build = Build::begin($user, ['parent_id' => $city, 'template_id' => $template->id, 'name' => '', 'labor_budget' => '0'], $operation, true);
         $membership = $membership ?: new Membership(); $membership->setAttributes(['user_id' => $user, 'world_id' => $parent->root_id,

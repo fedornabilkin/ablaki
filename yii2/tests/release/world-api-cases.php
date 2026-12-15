@@ -9,6 +9,7 @@ try {
     checkApiJsonSchema($activity, 'object items:list cursor:integer', 'Personal activity');
     require_once __DIR__ . '/world-read-api-cases.php';
     require_once __DIR__ . '/world-node-api-cases.php';
+    require_once __DIR__ . '/world-object-api-cases.php';
     require_once __DIR__ . '/notification-api-cases.php';
     require_once __DIR__ . '/object-rename-api-cases.php';
     require_once __DIR__ . '/presence-api-cases.php';
@@ -17,6 +18,8 @@ try {
     checkNotificationApiCases($db, 'craft-test');
     (new m261202_050000_unified_object_budget(['db' => $db, 'compact' => true]))->up();
     checkWorldNodeViews('craft-test', $siteId, $forestId, false);
+    checkLegacyObjects('craft-test', 'fresh-member', $siteId);
+    checkStarterObject($db, $siteId);
     checkWorldPublicFields($db, 'craft-test', $siteId);
     require_once __DIR__ . '/world-family-api-cases.php';
     checkWorldFamilyReads($db, $siteId, $forestId);
