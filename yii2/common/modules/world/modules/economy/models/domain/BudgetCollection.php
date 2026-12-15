@@ -31,10 +31,21 @@ final class BudgetCollection
 
     public function summary(?BudgetNode $root): ?array
     {
+        if (!$root?->children) return null;
+        try {
+            $totals = $root->accept(new BudgetSummaryVisitor());
+            return ['budget' => $totals['budget']->decimal(), 'available' => $totals['available']->decimal(),
+                'levels' => range(1, $totals['last'])];
+        } catch (\OverflowException) {
+            // PostgreSQL NUMERIC can sum more credits than a single Money can hold.
+            return $this->wideSummary($root);
+        }
+    }
+
+    private function wideSummary(BudgetNode $root): array
+    {
         $sources = new BudgetSourcesVisitor();
-        $root?->accept($sources);
-        if (!$sources->depth) return null;
-        // A combined balance can exceed the limit of one wallet. Keep SQL decimal precision.
+        $root->accept($sources);
         $totals = (new Query())->from('economy_account')->where(['id' => $sources->accountIds])->select([
             'budget' => new Expression('SUM([[amount]])'),
             'available' => new Expression('SUM([[amount]] - [[reserved]])'),

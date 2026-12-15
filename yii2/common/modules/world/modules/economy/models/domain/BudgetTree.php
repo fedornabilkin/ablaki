@@ -3,7 +3,6 @@ namespace common\modules\world\modules\economy\models\domain;
 
 use common\modules\world\domain\NodeStructure;
 use common\modules\world\models\domain\WorldAccessPolicy;
-use common\modules\world\modules\economy\value\Money;
 use common\modules\world\support\GameError;
 use yii\db\Connection;
 use yii\db\Query;
@@ -77,10 +76,9 @@ final class BudgetTree
         foreach ($children[$id] ?? [] as $child) {
             $branch[] = self::assemble($child, $nodes, $children, $depth + 1);
         }
-        $budget = Money::parse((string)($row['amount'] ?? '0'));
-        $available = $budget->subtract(Money::parse((string)($row['reserved'] ?? '0')));
+        $balance = AccountBalanceView::fromRow($row);
         return new BudgetNode($id, $row['name'], isset($row['account_id']) ? (int)$row['account_id'] : null,
-            $budget, $available, isset($row['history_id'], $row['account_id']), $branch);
+            $balance->amount, $balance->available(), isset($row['history_id'], $row['account_id']), $branch);
     }
 
     private static function invalid(): GameError
