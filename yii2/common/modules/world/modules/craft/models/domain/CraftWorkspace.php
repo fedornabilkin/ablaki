@@ -33,14 +33,9 @@ class CraftWorkspace
     private function store(int $node): CraftStorage { $store = new CraftStorage($this->db); $store->workspaceNodeId = $node; return $store; }
     private function storage(int $user, int $id, int $node, bool $incoming): array
     {
-        $row = (new StorageAccessPolicy($this->db))->storage($user, $id, $incoming);
-        if (!in_array($row['kind'], ['backpack', 'chest', 'stockpile'], true)) throw new GameError('INVALID_CRAFT_STORAGE', 'Материалы и результат должны находиться в рюкзаке, сундуке или на складе.');
-        $location = $row;
-        if ($row['kind'] === 'chest') {
-            $outer = (new Query())->from('craft_inventory')->where(['id' => $row['container_inventory_id'], 'user_id' => $user])->one($this->db);
-            $location = (new StorageAccessPolicy($this->db))->storage($user, (int)$outer['storage_id'], true);
-        }
-        if ($location['kind'] !== 'backpack' && (!in_array($location['kind'], ['placement', 'stockpile'], true) || !in_array((int)$location['node_id'], WorkspaceScope::nodes($this->db, $node), true))) throw new GameError('REMOTE_CRAFT_STORAGE', 'Выберите хранилище в этом месте или в своём рюкзаке.');
+        $policy = new StorageAccessPolicy($this->db);
+        $row = $policy->storage($user, $id, $incoming);
+        $policy->assertWorkspaceLocation($user, $row, $node);
         return $row;
     }
     private function roles(array $recipe): array
@@ -73,14 +68,7 @@ class CraftWorkspace
             $definition = (new Query())->from('craft_item')->where(['id' => $item])->one($this->db);
             $equipment[] = ['item_id' => $item, 'name' => trim($definition['name']), 'is_station' => $station, 'candidates' => (new StationResolver($store))->candidates($user, $item, $station)];
         }
-        $storages = [];
-        foreach ((new WorldStorage($this->db, $this->flags))->list($user, (int)$place['owner_user_id'] === $user ? $node : null)['items'] as $header) {
-            try {
-                $this->storage($user, $header['id'], $node, false); $incoming = true;
-                try { $this->storage($user, $header['id'], $node, true); } catch (\yii\web\HttpException $e) { $incoming = false; } catch (GameError $e) { $incoming = false; }
-                $storages[] = $header + ['output_allowed' => $incoming];
-            } catch (\yii\web\HttpException $e) { continue; } catch (GameError $e) { continue; }
-        }
+        $storages = (new WorldStorage($this->db, $this->flags))->workspaceHeaders($user, $place);
         $recipes = (new WorkspaceAvailability($this->db))->recipes($user, $store, $catalog, $recipes, $storages);
         $profile = \common\modules\world\models\domain\EconomyRuntime::current($this->db);
         return ['node_id' => $node, 'name' => $place['name'], 'recipe_id' => $selected ? (int)$selected['id'] : null, 'recipes' => $recipes, 'equipment' => $equipment, 'storages' => $storages, 'writable' => $this->flags->capabilities()['world_write'],
