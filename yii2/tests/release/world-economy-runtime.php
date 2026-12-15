@@ -81,7 +81,10 @@ $db->createCommand()->insert('user', ['id' => $freshUser, 'username' => 'Economy
 $db->createCommand()->insert('persone', ['id' => $freshUser, 'user_id' => $freshUser, 'credit' => '250.0000', 'balance' => '0.0000'])->execute();
 $db->createCommand()->insert('world_test_participant', ['user_id' => $freshUser, 'cohort' => 'mvp-fixture', 'enabled' => 1, 'created_at' => time()])->execute();
 $app->authManager->assign($testRole, $freshUser);
-$city = (int)(new Query())->select('id')->from('world_node')->where(['root_id' => EconomyRuntime::world($db), 'hierarchy_level' => 3, 'status' => 'active'])->scalar($db);
+// The starter site and fixture-site must share a city regardless of the database's row order.
+$city = (int)(new Query())->select('id')->from('world_node')->where([
+    'root_id' => EconomyRuntime::world($db), 'code' => 'north-city', 'hierarchy_level' => 3, 'status' => 'active',
+])->scalar($db);
 $startKey = bin2hex(random_bytes(16));
 $start = \common\modules\world\models\Command::run($freshUser, $startKey, 'world.start', ['city_id' => $city], function ($operation) use ($freshUser, $city) {
     return \common\modules\world\models\StarterPack::enter($freshUser, $city, $operation);

@@ -13,10 +13,15 @@ final readonly class AccountBalanceView
         return new self(Money::parse((string)($account['amount'] ?? '0')), Money::parse((string)($account['reserved'] ?? '0')));
     }
 
+    public function available(): Money
+    {
+        return $this->amount->subtract($this->reserved);
+    }
+
     public function fields(): array
     {
         return ['amount' => $this->amount->decimal(), 'reserved' => $this->reserved->decimal(),
-            'available' => $this->amount->subtract($this->reserved)->decimal()];
+            'available' => $this->available()->decimal()];
     }
 
     public function withTreasury(Money $treasury): array
