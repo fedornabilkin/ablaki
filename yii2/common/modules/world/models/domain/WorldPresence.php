@@ -17,6 +17,11 @@ final class WorldPresence
     public function current(int $user, ?int $now = null): array
     {
         $row = $this->ready() && $user > 0 ? (new Query())->from('world_presence')->where(['user_id' => $user])->one($this->db) : null;
+        return $this->location($user, $row ?: null, $now ?? time());
+    }
+
+    private function location(int $user, ?array $row, int $now): array
+    {
         if (!$this->timed()) return WorldReference::location($row ? (int)$row['node_id'] : null, (int)($row['revision'] ?? 0));
         $initial = null;
         if (!$row && $user > 0) {
@@ -24,7 +29,7 @@ final class WorldPresence
                 ->leftJoin(['m' => 'world_membership'], 'm.world_id=r.active_world_id AND m.user_id=:user', [':user' => $user])
                 ->where(['r.id' => 1])->scalar($this->db);
         }
-        return (new WorldWalk($this->db))->location($row ?: null, $initial ? (int)$initial : null, $now ?? time());
+        return (new WorldWalk($this->db))->location($row, $initial ? (int)$initial : null, $now);
     }
 
     public function withNames(int $user, array $current): array
@@ -157,8 +162,11 @@ final class WorldPresence
         if ($newDestination && isset($values['walk_world_id'])) {
             (new AbsencePeriods($this->db))->depart($user, $values['walk_world_id'], $node, $now, $values['walk_arrives_at']);
         }
-        if (!$revision) $this->db->createCommand()->insert('world_presence', ['user_id' => $user] + $values)->execute();
-        else $this->db->createCommand()->update('world_presence', $values, ['user_id' => $user, 'revision' => $revision])->execute();
+        $written = !$revision
+            ? $this->db->createCommand()->insert('world_presence', ['user_id' => $user] + $values)->execute()
+            : $this->db->createCommand()->update('world_presence', $values, ['user_id' => $user, 'revision' => $revision])->execute();
+        // A same-second heartbeat can leave seen_at unchanged. A new revision must always write one row.
+        if (isset($values['revision']) && $written !== 1) throw new \RuntimeException('Presence write failed.');
         if ($newDestination && isset($route)) (new WorldFinds($this->db))->walk($user, $current, $route, $now);
         if (!$heartbeat && !$sameJourney && (!$revision || $current['node_id'] !== $node)) {
             if ($current['journey'] ?? null) {
@@ -186,7 +194,8 @@ final class WorldPresence
         }
         if (!$newDestination && $place['code'] === 'npc-bot-inn') (new PublicInn($this->db))->checkIn($user,$node);
         if ($newDestination) RealtimeWake::afterCommit($this->db);
-        return ['current' => $this->current($user, $now)];
+        // The receipt describes departure at this instant. Only a new revision changes the route.
+        return ['current' => isset($values['revision']) ? $this->location($user, $values, $now) : $current];
     }
 
     public function arrive(array $arrival): void
