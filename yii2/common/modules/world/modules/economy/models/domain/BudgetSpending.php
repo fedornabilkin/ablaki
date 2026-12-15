@@ -35,12 +35,18 @@ class BudgetSpending
         if (!$row) {
             throw new GameError('BUDGET_UNAVAILABLE', 'Бюджет недоступен.');
         }
-        $amount = Money::parse((string)$row['amount']);
-        $reserved = Money::parse((string)$row['reserved']);
-        if ($reserved->isNegative() || $amount->compare($reserved) < 0) {
+        self::balance($row);
+        return $row;
+    }
+
+    /** Apply the same reserve checks to a budget already read with its revision. */
+    public static function balance(array $row): AccountBalanceView
+    {
+        $balance = AccountBalanceView::fromRow($row);
+        if ($balance->reserved->isNegative() || $balance->amount->compare($balance->reserved) < 0) {
             throw new \RuntimeException('Invalid budget reserve.');
         }
-        return $row;
+        return $balance;
     }
 
     public function available(int $account): Money
