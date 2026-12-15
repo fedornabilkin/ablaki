@@ -52,9 +52,18 @@ final class WorldSources
     }
     public static function state(int $node, int $user): array
     {
-        $place = self::context($node, $user); $options = self::options($place); $db = Node::getDb();
+        return self::readState(self::context($node, $user), $user);
+    }
+
+    private static function readState(Node $place, int $user): array
+    {
+        $node = (int)$place->id;
+        $options = self::options($place);
+        $db = Node::getDb();
         $work = self::work($node, $user); $worker = (new Query())->from('world_mining_worker')->where(['node_id' => $node, 'user_id' => $user])->one($db);
-        if ($work) $options[$work['action_code']] = json_decode($work['definition_json'], true);
+        // Include the accepted definition in the same item lookup even after a profile update.
+        $definition = $work ? json_decode($work['definition_json'], true) : null;
+        if ($work) $options[$work['action_code']] = $definition;
         $codes = [];
         foreach ($options as $row) $codes = array_merge($codes, array_keys($row['output']), $row['tools']);
         $items = (new Query())->from('craft_item')->where(['code' => array_unique($codes)])->indexBy('code')->all($db);
@@ -86,21 +95,18 @@ final class WorldSources
             $choices[] = ['code' => $code, 'work_seconds' => $row['work_seconds'], 'experience' => $row['experience'], 'cooldown_seconds' => $row['cooldown_seconds'], 'available_at' => max(time(), $availableAt), 'output' => $output, 'tools' => $row['tools'], 'tool_names' => $toolNames, 'unavailable_reason' => $reason, 'daily_limit' => $row['daily_limit'] ?? null]
                 + (isset($row['drilling']) ? ['drilling' => $row['drilling']] : []);
         }
-        $definition = $work ? json_decode($work['definition_json'], true) : null;
-        // An accepted batch retains its published tools even after a profile update.
-        if ($definition) foreach ($definition['tools'] as $code) if (!isset($items[$code])) {
-            $items[$code] = (new Query())->from('craft_item')->where(['code' => $code])->one($db) ?: null;
-        }
-        return ['node_id' => $node, 'ready' => (bool)$options, 'working' => $worker !== false && $worker !== null,
-            'workers' => $worker ? 1 : 0, 'produced_quantity' => (int)(new Query())->from('world_source_work')->where(['user_id' => $user, 'node_id' => $node, 'status' => 'completed'])->count('*', $db),
-            'pending_quantity' => $work && $work['status'] === 'pending' ? 1 : 0, 'seconds_per_unit' => $definition ? $definition['work_seconds'] : ($choices[0]['work_seconds'] ?? 1),
-            'worked_seconds' => $work ? (int)$work['worked_seconds'] : 0, 'action_code' => $work ? $work['action_code'] : null,
-            'work_id' => $work ? (int)$work['id'] : null, 'required_seconds' => $definition ? (int)$definition['work_seconds'] : 0,
-            'live_work' => $worker ? [['accounted_at' => (int)$worker['accounted_at'], 'last_seen_at' => (int)$worker['last_seen_at']]] : [],
-            'status' => $work ? $work['status'] : 'idle', 'output_storage_id' => $work ? (int)$work['target_storage_id'] : null, 'output_destination' => $definition['output_destination'] ?? (isset($definition['employment']) ? 'mini_storage' : null), 'output_storages' => ExtractionStorage::choices($place, $user), 'actions' => $choices, 'blocked_code' => $work ? $work['blocked_code'] : null,
-            'blocked_message' => $work ? $work['blocked_message'] : null, 'unavailable_reason' => $definition ? $missing($definition) : null,
+        $produced = (int)(new Query())->from('world_source_work')
+            ->where(['user_id' => $user, 'node_id' => $node, 'status' => 'completed'])->count('*', $db);
+        return MiningStateView::batch($node, $work, $definition, $worker ?: null, $produced, $choices) + [
+            'output_storages' => ExtractionStorage::choices($place, $user),
+            'actions' => $choices,
+            'blocked_code' => $work['blocked_code'] ?? null,
+            'blocked_message' => $work['blocked_message'] ?? null,
+            'unavailable_reason' => $definition ? $missing($definition) : null,
             'employment' => HiredExtraction::supports($place) ? HiredExtraction::state($place, $user, $work) : null,
-            'quota' => EconomyQuota::state($db, $user, 'extraction_daily'), 'server_time' => time()];
+            'quota' => EconomyQuota::state($db, $user, 'extraction_daily'),
+            'server_time' => time(),
+        ];
     }
     private static function tools(int $user, array $definition): array
     {
@@ -159,14 +165,15 @@ final class WorldSources
     }
     public static function heartbeat(int $node, int $user, string $operation, bool $stop): array
     {
-        self::context($node, $user); self::checkpoint($node, $operation);
+        $place = self::context($node, $user);
+        self::checkpoint($node, $operation);
         $db = Node::getDb();
         if ($stop) {
             $db->createCommand()->delete('world_mining_worker', ['node_id' => $node, 'user_id' => $user])->execute();
             $work = self::work($node, $user);
             if ($work && $work['status'] === 'working') $db->createCommand()->update('world_source_work', ['status' => 'paused'], ['id' => $work['id']])->execute();
         } else $db->createCommand()->update('world_mining_worker', ['last_seen_at' => time(), 'accounted_at' => time()], ['node_id' => $node, 'user_id' => $user])->execute();
-        return self::state($node, $user);
+        return self::readState($place, $user);
     }
     public static function checkpoint(int $node, string $operation, ?int $onlyUser = null): void
     {
