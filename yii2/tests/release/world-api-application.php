@@ -8,6 +8,7 @@ final class WorldFixtureIdentity extends CraftIdentity
         return match ($token) {
             'craft-test' => new self(9001),
             'fresh-member' => new self(9004),
+            'new-settler' => new self(9015),
             default => null,
         };
     }
