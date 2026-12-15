@@ -23,7 +23,8 @@ final class BudgetTree
         $columns = $db->schema->getTableSchema('world_node')->columns;
         $common = isset($columns['hierarchy_level']);
         $query = (new Query())->from(['n' => 'world_node'])
-            ->select(['n.id', 'n.name', 'n.parent_id', 'n.node_type', 'path.distance', 'account_id' => 'a.id', 'a.amount', 'a.reserved'])
+            ->select(['n.id', 'n.name', 'n.parent_id', 'n.node_type', 'path.distance', 'account_id' => 'a.id',
+                'account_revision' => 'a.revision', 'a.amount', 'a.reserved'])
             ->leftJoin(['path' => 'world_node_closure'], '[[path.descendant_id]]=[[n.id]] AND [[path.ancestor_id]]=:source', [':source' => $source])
             ->leftJoin(['s' => 'economy_subject'], '[[s.node_id]]=[[n.id]]')
             ->leftJoin(['a' => 'economy_account'], ['and', '[[a.subject_id]]=[[s.id]]', ['a.role' => 'budget', 'a.currency' => 'Cr']])
@@ -78,6 +79,7 @@ final class BudgetTree
         }
         $balance = AccountBalanceView::fromRow($row);
         return new BudgetNode($id, $row['name'], isset($row['account_id']) ? (int)$row['account_id'] : null,
+            isset($row['account_revision']) ? (int)$row['account_revision'] : null,
             $balance->amount, $balance->available(), isset($row['history_id'], $row['account_id']), $branch);
     }
 
