@@ -1,6 +1,8 @@
 <?php
 namespace common\modules\world\modules\economy\models\domain;
 
+use common\modules\world\models\domain\WorldChanges;
+
 use common\modules\world\models\domain\WorldAccessPolicy;
 use common\modules\world\models\domain\WorldFlags;
 use common\modules\world\models\domain\WorldQuery;
@@ -86,7 +88,7 @@ class CollectionPolicy
                 }
                 $this->db->createCommand()->update('world_node', ['revision' => new Expression('[[revision]]+1'), 'updated_at' => time()], ['id' => $node])->execute();
                 $bus->emit($operation, $user, 'economy.policy_published', ['node_id' => $node, 'scope' => 'children', 'rate_bps' => $payload['rate_bps']]);
-                return ['changed_node_ids' => [$node]];
+                return WorldChanges::affected([$node]);
             }
             $accounts = (new EconomyHierarchy($this->db))->provision($payload['node_id'], $operation);
             $subject = (int)$accounts['budget']['subject_id'];
@@ -105,7 +107,7 @@ class CollectionPolicy
             $this->db->createCommand()->update('economy_parent_rule', ['history_id' => $history, 'revision' => $terms['revision']], ['subject_id' => $subject])->execute();
             $this->db->createCommand()->update('world_node', ['revision' => new Expression('[[revision]]+1'), 'updated_at' => $now], ['id' => $payload['node_id']])->execute();
             $bus->emit($operation, $user, 'economy.policy_published', ['node_id' => $payload['node_id'], 'history_id' => $history, 'revision' => $terms['revision']]);
-            return ['changed_node_ids' => [$payload['node_id']]];
+            return WorldChanges::affected([$payload['node_id']]);
         });
     }
 }

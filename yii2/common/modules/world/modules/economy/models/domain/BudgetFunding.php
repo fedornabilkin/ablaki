@@ -1,6 +1,8 @@
 <?php
 namespace common\modules\world\modules\economy\models\domain;
 
+use common\modules\world\models\domain\WorldChanges;
+
 use common\modules\world\models\domain\StarterFunding;
 use common\modules\world\modules\economy\value\Money;
 use common\modules\world\support\Locks;
@@ -75,8 +77,6 @@ class BudgetFunding
         return [
             'transfer_id' => $transfer,
             'wallet_after' => $walletAfter,
-            'changed_node_ids' => array_merge([$node], $started),
-            'funded_starter_node_ids' => $started,
-        ];
+        ] + WorldChanges::ordered(array_merge([$node], $started)) + ['funded_starter_node_ids' => $started];
     }
 }
