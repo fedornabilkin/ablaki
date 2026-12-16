@@ -16,13 +16,6 @@ class BuildWork extends Record
         $project = Build::findOne($build); if ($project) $ids[] = $project->owner_user_id;
         return $ids;
     }
-    /** New and previously loaded sessions can differ by the presence of ended_at. */
-    public static function receipt(Build $build, array $work): array
-    {
-        $fields = ['id', 'build_id', 'user_id', 'started_at', 'last_seen_at', 'accounted_at', 'ended_at', 'seconds', 'paid_amount'];
-        return ['build' => $build->toArray(), 'work' => array_intersect_key($work, array_flip($fields))];
-    }
-
     public static function start(Build $build, int $user): array
     {
         self::requireTransaction();
@@ -72,7 +65,7 @@ class BuildWork extends Record
             if (!$work) throw new GameError('WORK_NOT_STARTED', 'Вы не участвовали в этой стройке.', 409);
             // Completion already checkpointed and paid every participant under the
             // command lock. A late heartbeat reads that receipt, never pays again.
-            return self::receipt($build, $work->toArray());
+            return domain\BuildReceipt::shift($build, $work->toArray());
         }
         $build->assertOpen();
         $work = self::find()->where(['build_id' => $build->id, 'user_id' => $user, 'ended_at' => null])->one();
@@ -93,7 +86,7 @@ class BuildWork extends Record
         $build->finish($operation);
         if ($mightFreeSlot) $build->announceHiringIfOpen($operation);
         $work->refresh();
-        return self::receipt($build, $work->toArray());
+        return domain\BuildReceipt::shift($build, $work->toArray());
     }
     public static function closeAll(int $build): void
     {

@@ -2,6 +2,7 @@
 namespace common\modules\world\apiControllers;
 
 use common\modules\world\models\Build;
+use common\modules\world\models\domain\BuildReceipt;
 use common\modules\world\models\BuildForm;
 use common\modules\world\models\BuildWork;
 use common\modules\world\models\domain\WorldPresence;
@@ -23,7 +24,7 @@ class BuildApiController extends CoreController
         $form = new BuildForm(); $form->load(Yii::$app->request->bodyParams, ''); $input = $form->input();
         return $this->command('world.build.create', $input, function ($operation) use ($input) {
             $build = Build::begin((int)Yii::$app->user->id, $input, $operation);
-            return ['build' => $build->toArray(), 'node' => $build->node->toArray()];
+            return BuildReceipt::project($build);
         });
     }
     public function actionSettings($id): array
@@ -46,7 +47,7 @@ class BuildApiController extends CoreController
         $nodeId = $this->id($id);
         return $this->command('world.repair.create', ['node_id'=>$nodeId], function ($operation) use ($nodeId) {
             $build = Build::repair((int)Yii::$app->user->id, $nodeId, $operation);
-            return ['build'=>$build->toArray(),'node'=>$build->node->toArray()];
+            return BuildReceipt::project($build);
         });
     }
     private function work($id, string $action): array
@@ -57,12 +58,10 @@ class BuildApiController extends CoreController
             if (in_array($action, ['start','heartbeat'], true) && $build->status === 'building') {
                 (new WorldPresence(Yii::$app->db))->requireAt($user,$build->isRepair() ? (int)$build->node_id : (int)$build->parent_id);
             }
-            if ($action === 'start') return BuildWork::receipt($build, BuildWork::start($build, $user));
+            if ($action === 'start') return BuildReceipt::shift($build, BuildWork::start($build, $user));
             if ($action === 'cancel') {
                 $build->node->requireOwner($user); $build->assertOpen(); $build->finish($operation, true);
-                $result = ['build' => $build->toArray()];
-                if (!$build->isRepair()) $result['return_node_id'] = (int)$build->parent_id;
-                return $result;
+                return BuildReceipt::cancelled($build);
             }
             return BuildWork::heartbeat($build, $user, $operation, $action === 'stop');
         });

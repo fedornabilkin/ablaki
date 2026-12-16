@@ -146,7 +146,7 @@ class Build extends Record
         else $node->persist();
         $this->revision++; if (!$this->save(false)) throw new \RuntimeException('Build settings write failed.');
         if ($mayOpenHiring) $this->announceHiringIfOpen($operation);
-        return ['build' => $this->toArray(), 'node' => $node->toArray()];
+        return domain\BuildReceipt::project($this);
     }
     public function fundingNode(): Node
     {

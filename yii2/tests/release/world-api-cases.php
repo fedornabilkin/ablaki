@@ -17,6 +17,8 @@ try {
     require_once __DIR__ . '/work-command-api-cases.php';
     require_once __DIR__ . '/mining-api-cases.php';
     checkMiningHeartbeat($db, $forestId);
+    require_once __DIR__ . '/world-command-cases.php';
+    (new WorldCommandCases($db, $siteId, $forestId))->run();
     checkObjectRenameApiCases($db, 'craft-test');
     checkNotificationApiCases($db, 'craft-test');
     (new m261202_050000_unified_object_budget(['db' => $db, 'compact' => true]))->up();
