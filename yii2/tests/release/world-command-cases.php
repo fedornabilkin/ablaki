@@ -8,6 +8,7 @@ final class WorldCommandCases
     private int $sequence = 0;
     private const GROUPS = [
         36 => 'builds',
+        51 => 'beds',
     ];
     private const LEGACY = [
         41 => 'buildings',
