@@ -39,6 +39,7 @@ function checkMiningHeartbeat(Connection $db, int $forest): void
             [[9004, $id, 1, time()], [9001, $id, 1, time()]])->execute();
         economyCheck($pulse($key)[0] === 404, 'being present does not grant access to a private parent');
         $db->createCommand()->update('world_node', ['visibility' => 'public'], ['id' => $mine->parent_id])->execute();
+        checkMineCommands($db, $id, $stock);
         [$status, , $start] = fixtureApiRequest('POST', "$path/start", 'fresh-member', [],
             ['action_code' => 'mine-stone', 'request_key' => 'fixture-mining-start']);
         economyCheck($status === 200 && $start->working && $start->employment->accepted_reward_cr === '2.0000'

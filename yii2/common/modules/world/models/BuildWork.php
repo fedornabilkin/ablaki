@@ -16,6 +16,13 @@ class BuildWork extends Record
         $project = Build::findOne($build); if ($project) $ids[] = $project->owner_user_id;
         return $ids;
     }
+    /** New and previously loaded sessions can differ by the presence of ended_at. */
+    public static function receipt(Build $build, array $work): array
+    {
+        $fields = ['id', 'build_id', 'user_id', 'started_at', 'last_seen_at', 'accounted_at', 'ended_at', 'seconds', 'paid_amount'];
+        return ['build' => $build->toArray(), 'work' => array_intersect_key($work, array_flip($fields))];
+    }
+
     public static function start(Build $build, int $user): array
     {
         self::requireTransaction();
@@ -32,7 +39,7 @@ class BuildWork extends Record
         self::requireSlot($build, $user);
         $work = new self(); $work->setAttributes(['build_id' => $build->id, 'user_id' => $user, 'started_at' => time(), 'last_seen_at' => time(), 'accounted_at' => time(), 'seconds' => 0, 'paid_amount' => '0.0000'], false);
         if (!$work->save(false)) throw new \RuntimeException('Work session write failed.');
-        $db->createCommand()->insert('world_builder', ['user_id' => $user, 'work_id' => $work->id])->execute();
+        domain\WorkSlot::builder($user, (int)$work->id);
         return $work->toArray();
     }
     private static function requireSlot(Build $build, int $user): void
@@ -65,7 +72,7 @@ class BuildWork extends Record
             if (!$work) throw new GameError('WORK_NOT_STARTED', 'Вы не участвовали в этой стройке.', 409);
             // Completion already checkpointed and paid every participant under the
             // command lock. A late heartbeat reads that receipt, never pays again.
-            return ['build' => $build->toArray(), 'work' => $work->toArray()];
+            return self::receipt($build, $work->toArray());
         }
         $build->assertOpen();
         $work = self::find()->where(['build_id' => $build->id, 'user_id' => $user, 'ended_at' => null])->one();
@@ -75,7 +82,7 @@ class BuildWork extends Record
             if ($active && (int)$active['work_id'] !== (int)$work->id) throw new GameError('BUILDER_BUSY', 'Сначала остановите работу на другой стройке.', 409);
             if ((new Query())->from('world_mining_worker')->where(['user_id' => $user])->exists(self::getDb())) throw new GameError('MINER_BUSY', 'Остановите добычу перед строительством.', 409);
             self::requireSlot($build, $user);
-            if (!$active) self::getDb()->createCommand()->insert('world_builder', ['user_id' => $user, 'work_id' => $work->id])->execute();
+            if (!$active) domain\WorkSlot::builder($user, (int)$work->id);
         }
         $mightFreeSlot = $stop && $user !== (int)$build->owner_user_id && !self::hasSlot($build);
         $now = time(); BuildClock::checkpoint($build, $now); $work->refresh();
@@ -86,7 +93,7 @@ class BuildWork extends Record
         $build->finish($operation);
         if ($mightFreeSlot) $build->announceHiringIfOpen($operation);
         $work->refresh();
-        return ['build' => $build->toArray(), 'work' => $work->toArray()];
+        return self::receipt($build, $work->toArray());
     }
     public static function closeAll(int $build): void
     {

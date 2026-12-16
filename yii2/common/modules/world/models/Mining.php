@@ -43,7 +43,7 @@ final class Mining
         }
         self::checkpoint($nodeId, $operation);
         $worker = (new Query())->from('world_mining_worker')->where(['user_id' => $user])->one($db);
-        if (!$worker) $db->createCommand()->insert('world_mining_worker', ['user_id' => $user, 'node_id' => $nodeId, 'accounted_at' => time(), 'last_seen_at' => time()])->execute();
+        if (!$worker) domain\WorkSlot::miner($user, $nodeId);
         else $db->createCommand()->update('world_mining_worker', ['accounted_at' => time(), 'last_seen_at' => time()], ['user_id' => $user])->execute();
         return self::state($nodeId, $user);
     }
