@@ -45,9 +45,11 @@ class WorldSupplies
                 $prepared = $this->prepare($user, $payload);
                 if (CanonicalJson::encode($prepared['terms']) !== CanonicalJson::encode($terms)) throw new GameError('SUPPLIES_CHANGED', 'Набор материалов изменился. Повторите расчёт.');
                 $store = new CraftStorage($this->db); $store->operationId = $operation;
-                $message = (new SupplyGrant($this->db))->grant($store, $user, $payload['action'], $terms);
+                // The persisted quote sorts object keys. Pass the equivalent native item records to the grant.
+                $message = (new SupplyGrant($this->db))->grant($store, $user, $payload['action'], $prepared['terms']);
                 $backpack = (new \common\modules\world\modules\craft\models\domain\CanonicalInventory($store))->backpack($user);
-                $result = ['message' => $message, 'changed_node_ids' => [$payload['node_id']], 'changed_storage_ids' => $backpack ? [(int)$backpack['id']] : []];
+                $result = ['message' => $message]
+                    + WorldChanges::affected([$payload['node_id']], $backpack ? [(int)$backpack['id']] : []);
                 $bus->emit($operation, $user, 'world.supplies.' . $payload['action'], $result);
                 return $result;
             });

@@ -62,7 +62,8 @@ class WorldOnboarding
             (new PlacementProvisioner($this->db))->campsite($user, (int)$site['id']);
             $tree->audit($user, 'world.join', 'Однократное предоставление права стоянки', [], $site, $operation);
             $bus->emit($operation, $user, 'world.joined', ['world_id' => (int)$terms['world_id'], 'starter_site_id' => (int)$site['id']]);
-            return ['onboarding' => $this->state($user), 'node' => (new WorldQuery($this->db, new WorldAccessPolicy($user)))->node((int)$site['id']), 'changed_node_ids' => [(int)$site['id'], $payload['settlement_id']]];
+            return ['onboarding' => $this->state($user), 'node' => (new WorldQuery($this->db, new WorldAccessPolicy($user)))->node((int)$site['id'])]
+                + WorldChanges::affected([(int)$site['id'], $payload['settlement_id']]);
         });
     }
 }

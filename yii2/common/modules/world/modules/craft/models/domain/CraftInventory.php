@@ -125,7 +125,15 @@ class CraftInventory
             $this->requireTransactionalBalance();
             (new \common\services\user\CreditLedger($this->s->db))->change($user,-$cost,'craft_slots','Покупка слотов инвентаря: '.$quantity);
         }
-        if($this->s->db->createCommand()->update('craft_capacity',['permanent_slots'=>$quote['capacity_after']],['user_id'=>$user,'permanent_slots'=>$quote['capacity_before']])->execute()!==1)throw new \RuntimeException('Capacity write failed.');
+        $updated = $this->s->db->createCommand()->update('craft_capacity', ['permanent_slots' => $quote['capacity_after']],
+            ['user_id' => $user, 'permanent_slots' => $quote['capacity_before']])->execute();
+        // An imported backpack may still use the implicit base capacity. Never overwrite a concurrent purchase.
+        if (!$updated && $quote['capacity_before'] === self::BASE) {
+            $updated = $this->s->db->createCommand()->upsert('craft_capacity', [
+                'user_id' => $user, 'permanent_slots' => $quote['capacity_after'],
+            ], false)->execute();
+        }
+        if ($updated !== 1) throw new ConflictHttpException('Вместимость рюкзака изменилась. Обновите расчёт.');
         return $cost;
     }
     public function requireTransactionalBalance(): void

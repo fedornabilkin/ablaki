@@ -129,7 +129,7 @@ class WorldConstruction
             $this->update('world_node', ['revision' => new Expression('[[revision]]+1'), 'updated_at' => $now], ['id' => $p['site']['plot_id']]);
             if ($action === 'resume') $this->schedule(array_merge($project, $values));
             (new WorldTree($this->db))->audit($user, 'world.construction.' . $action, 'Управление строительством', ['project' => $project], ['id' => $project['node_id'], 'project' => array_merge($project, $values)], $operation);
-            $result = ['changed_node_ids' => [(int)$project['node_id'], (int)$p['site']['plot_id']], 'changed_storage_ids' => $changed];
+            $result = WorldChanges::affected([(int)$project['node_id'], (int)$p['site']['plot_id']], $changed);
             if ($action === 'cancel') $result['return_node_id'] = (int)$p['site']['plot_id'];
             $bus->emit($operation, $user, 'world.construction.' . $action, $result); return $result;
         });

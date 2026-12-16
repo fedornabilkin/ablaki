@@ -1,6 +1,8 @@
 <?php
 namespace common\modules\world\modules\craft\models\domain;
 
+use common\modules\world\models\domain\WorldChanges;
+
 use common\modules\world\modules\craft\domain\CraftExperience;
 use common\modules\world\models\domain\WorldAccessPolicy;
 use common\modules\world\models\domain\WorldQuery;
@@ -167,6 +169,7 @@ class CraftWorkspace
         $message = (new Crafting($p['store']))->completeRecipe($user, $p['input']['recipe'], $p['input']['output'], $input['quantity'], isset($terms['payment']) ? 0 : $p['cost']);
         $storages = array_merge(array_column($p['sources'], 'id'), [$p['target']['id']], array_column($p['selected'], 'storage_id'));
         return ['message' => $message, 'craft_result' => ['output' => $terms['output'], 'materials' => array_map(static function ($material) { return array_intersect_key($material, array_flip(['item_id', 'name', 'quantity'])); }, $terms['materials']),
-            'price_cr' => $terms['price'], 'experience' => $terms['experience']], 'changed_node_ids' => [$input['node_id']], 'changed_storage_ids' => array_values(array_unique(array_map('intval', $storages)))];
+            'price_cr' => $terms['price'], 'experience' => $terms['experience']]]
+            + WorldChanges::affected([$input['node_id']], array_map('intval', $storages));
     }
 }

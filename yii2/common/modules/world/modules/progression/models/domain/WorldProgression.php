@@ -1,6 +1,8 @@
 <?php
 namespace common\modules\world\modules\progression\models\domain;
 
+use common\modules\world\models\domain\WorldChanges;
+
 use common\modules\world\models\domain\ActorResolver;
 use common\modules\world\models\domain\WorldAccessPolicy;
 use common\modules\world\models\domain\WorldFlags;
@@ -164,7 +166,7 @@ class WorldProgression
                 if ($this->db->createCommand()->update('game_actor', ['revision' => new Expression('[[revision]]+1')], ['id' => $actor['id']])->execute() !== 1) throw new \RuntimeException('Actor revision update failed.');
             }
             $this->db->createCommand()->update('world_registry', ['content_revision' => new Expression('[[content_revision]]+1')], ['id' => 1])->execute();
-            $result = ['profession_id' => $id, 'changed_node_ids' => []]; $bus->emit($operation, $user, 'world.profession.' . $action, $result); return $result;
+            $result = ['profession_id' => $id] + WorldChanges::affected([]); $bus->emit($operation, $user, 'world.profession.' . $action, $result); return $result;
         });
     }
 }

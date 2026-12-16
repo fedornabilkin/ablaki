@@ -1,6 +1,8 @@
 <?php
 namespace common\modules\world\modules\progression\models\domain;
 
+use common\modules\world\models\domain\WorldChanges;
+
 use common\modules\world\modules\economy\models\domain\FinanceReadSnapshot;
 use common\modules\world\models\domain\WorldAccessPolicy;
 use common\modules\world\models\domain\WorldFlags;
@@ -61,7 +63,7 @@ class WorldAchievements
             if ($id === null) { $this->db->createCommand()->insert('achievement', ['code' => $terms['code'], 'name' => $terms['name']])->execute(); $id = (int)$this->db->getLastInsertID(); }
             elseif ($terms['name'] !== $terms['name_before'] && $this->db->createCommand()->update('achievement', ['name' => $terms['name']], ['id' => $id])->execute() !== 1) throw new \RuntimeException('Achievement update failed.');
             if ($this->db->createCommand()->update('world_registry', ['content_revision' => new Expression('[[content_revision]]+1')], ['id' => 1])->execute() !== 1) throw new \RuntimeException('Registry update failed.');
-            $result = ['achievement_id' => $id, 'changed_node_ids' => []]; $bus->emit($operation, $user, 'world.achievement.published', $result); return $result;
+            $result = ['achievement_id' => $id] + WorldChanges::affected([]); $bus->emit($operation, $user, 'world.achievement.published', $result); return $result;
         });
     }
     /** Internal reward API. The calling domain validates its objective; never route this from HTTP. */

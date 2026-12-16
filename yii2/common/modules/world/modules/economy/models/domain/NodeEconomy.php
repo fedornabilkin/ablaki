@@ -1,6 +1,8 @@
 <?php
 namespace common\modules\world\modules\economy\models\domain;
 
+use common\modules\world\models\domain\WorldChanges;
+
 use common\modules\world\modules\economy\value\Money;
 use common\modules\world\models\domain\WorldAccessPolicy;
 use common\modules\world\models\domain\WorldQuery;
@@ -133,7 +135,7 @@ class NodeEconomy
             $funding = (new BudgetFunding($this->db))->contribute($user, $payload['node_id'], $amount, $payload['purpose'], $operation);
             $transfer = $funding['transfer_id']; $walletAfter = $funding['wallet_after'];
             $bus->emit($operation, $user, 'economy.invested', ['node_id' => $payload['node_id'], 'transfer_id' => $transfer, 'amount' => $amount->decimal()]);
-            return ['changed_node_ids' => [$payload['node_id']], 'amount' => $amount->decimal(), 'wallet_after' => $walletAfter, 'currency' => 'Cr'];
+            return WorldChanges::affected([$payload['node_id']]) + ['amount' => $amount->decimal(), 'wallet_after' => $walletAfter, 'currency' => 'Cr'];
         });
     }
 }

@@ -109,7 +109,7 @@ class WorldRepairContracts
             $ids = array_map('intval', (new Query())->select('ancestor_id')->from('world_node_closure')->where(['descendant_id' => $payload['node_id']])->column($this->db));
             $this->db->createCommand()->update('world_node', ['revision' => new Expression('[[revision]]+1'), 'updated_at' => time()], ['id' => $ids])->execute();
             $this->db->createCommand()->update('world_registry', ['content_revision' => new Expression('[[content_revision]]+1')], ['id' => 1])->execute();
-            $result = ['changed_node_ids' => $ids, 'changed_storage_ids' => []];
+            $result = WorldChanges::affected($ids, []);
             (new WorldTree($this->db))->audit($user, 'world.building.repair-contract', 'Принятие договора ремонта владельцем', ['purchase_id' => $terms['purchase_id']], ['id' => $payload['node_id'], 'contract_id' => $contract, 'terms' => $terms], $operation);
             $bus->emit($operation, $user, 'world.building.repair-contract.accepted', $result); return $result;
         });

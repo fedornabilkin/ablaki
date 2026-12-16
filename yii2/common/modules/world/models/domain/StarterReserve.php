@@ -54,7 +54,7 @@ final class StarterReserve
         else $this->db->createCommand()->insert('world_starter_reserve', ['node_id' => $node] + $values)->execute();
         $paid = (new StarterFunding($this->db))->settle($node, $operation);
         $accounts = $hierarchy->accounts($node);
-        return ['changed_node_ids' => array_merge([$node], $paid), 'starter_reserve' => $this->state($node), 'available_budget_cr' => $spending->available((int)$accounts['budget']['id'])->decimal(),
+        return WorldChanges::ordered(array_merge([$node], $paid)) + ['starter_reserve' => $this->state($node), 'available_budget_cr' => $spending->available((int)$accounts['budget']['id'])->decimal(),
             'message' => 'Стартовый резерв и размер выплаты сохранены.'];
     }
     public function availability(int $node, int $user): array

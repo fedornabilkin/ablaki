@@ -188,7 +188,8 @@ class WorldMapCells
                         ($action === 'buy' ? 'Покупка' : 'Исследование') . ' ячейки ' . $point['x'] . ', ' . $point['y'] . ' объекта №' . $payload['node_id']);
                 }
                 $cells = array_map(static function ($point) use ($action) { return $point + ['state' => $action === 'buy' ? 'open' : 'discovered']; }, $payload['cells']);
-                $result = ['changed_node_ids' => array_values(array_unique([$payload['node_id'], $terms['payer_node_id'] ?? $payload['node_id']])), 'cells' => $cells, 'cell' => $cells[0], 'amount' => $terms['price'], 'currency' => 'Cr'];
+                $result = WorldChanges::affected([$payload['node_id'], $terms['payer_node_id'] ?? $payload['node_id']])
+                    + ['cells' => $cells, 'cell' => $cells[0], 'amount' => $terms['price'], 'currency' => 'Cr'];
                 $bus->emit($operation, $user, 'world.map.' . $action, $result + ['transfer_id' => $transfer]);
                 return $result;
             });

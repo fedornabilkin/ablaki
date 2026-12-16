@@ -182,6 +182,7 @@ final class WorldFood
         $result = self::change($db, $user, $delta, $kind, $operation);
         $db->createCommand()->insert('craft_event', ['user_id' => $user, 'action' => 'food', 'item_id' => $item['id'], 'quantity' => 1, 'credit_change' => 0, 'created_at' => time()])->execute();
         return ['health' => $result, 'restored_hp' => $result['hp'] - $state['hp'], 'food_name' => $food['name'], 'consumed_quantity' => 1, 'paid_cr' => $purchase['unit_price'] ?? null,
-            'message' => $over ? 'Слишком много одинаковой еды: пищевое расстройство, −4 HP. Следите за разнообразием блюд.' : 'Порция съедена.', 'changed_node_ids' => $kitchen ? [$kitchen] : []];
+            'message' => $over ? 'Слишком много одинаковой еды: пищевое расстройство, −4 HP. Следите за разнообразием блюд.' : 'Порция съедена.']
+            + WorldChanges::affected($kitchen ? [$kitchen] : []);
     }
 }

@@ -55,6 +55,6 @@ final class AutomationElixir
         if ($wallet === false || Money::parse((string)$wallet)->compare($amount) < 0) throw new GameError('INSUFFICIENT_CREDIT', 'Не хватает кредитов на эликсир.', 409);
         self::move($db, $user, 1, $operation);
         (new TreasuryLedger($db))->receivePersonalPayment($user, $node, $amount, $operation, 'Эликсир самостоятельности', 'elixir_purchase');
-        return ['paid_cr' => $price, 'quantity' => 1, 'changed_node_ids' => [$node]];
+        return ['paid_cr' => $price, 'quantity' => 1] + WorldChanges::affected([$node]);
     }
 }

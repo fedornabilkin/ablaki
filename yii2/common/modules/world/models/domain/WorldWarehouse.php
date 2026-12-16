@@ -95,7 +95,8 @@ class WorldWarehouse
         $hold = $spending->reserve((int)$accounts['budget']['id'], $price, 'Расширение склада', $operation);
         $spending->pay($hold, $terms['recipient_node_id'], $price, $operation, 'warehouse_expansion');
         if ($this->db->createCommand()->update('craft_storage', ['capacity' => $terms['capacity_after'], 'revision' => new Expression('[[revision]]+1')], ['id' => $terms['storage_id'], 'revision' => $p['storage']['revision']])->execute() !== 1) throw new GameError('WAREHOUSE_CHANGED', 'Вместимость склада изменилась.');
-        $result = ['changed_node_ids' => array_values(array_unique([$terms['node_id'], $terms['finance_node_id'], $terms['recipient_node_id']])), 'changed_storage_ids' => [$terms['storage_id']], 'amount' => $terms['price'], 'currency' => 'Cr'];
+        $result = WorldChanges::affected([$terms['node_id'], $terms['finance_node_id'], $terms['recipient_node_id']], [$terms['storage_id']])
+            + ['amount' => $terms['price'], 'currency' => 'Cr'];
         $bus->emit($operation, $user, 'world.warehouse.expanded', $result); return $result;
     }
 }

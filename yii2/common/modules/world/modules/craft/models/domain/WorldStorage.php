@@ -1,6 +1,8 @@
 <?php
 namespace common\modules\world\modules\craft\models\domain;
 
+use common\modules\world\models\domain\WorldChanges;
+
 use common\modules\world\models\domain\WorldAccessPolicy;
 use common\modules\world\models\domain\WorldQuery;
 use common\modules\world\models\domain\WorldFlags;
@@ -271,7 +273,7 @@ class WorldStorage
             if ($prepared['unit_ids'] !== $terms['instance_ids']) throw new GameError('INSTANCE_CHANGED', 'Выбранные экземпляры изменились.');
             $result = (new CanonicalInventory($store))->transfer($user, $input['inventory_id'], $input['destination_storage_id'], $input['position'], $input['quantity'], $input['instance_id']);
             $bus->emit($operation, $user, 'inventory.transferred', $result);
-            $result['changed_node_ids'] = array_values(array_unique(array_map('intval', array_filter([$prepared['source']['node_id'], $prepared['target']['node_id']]))));
+            $result['changed_node_ids'] = WorldChanges::ids(array_map('intval', array_filter([$prepared['source']['node_id'], $prepared['target']['node_id']])));
             return $result;
         });
     }

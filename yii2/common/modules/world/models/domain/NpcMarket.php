@@ -142,6 +142,6 @@ final class NpcMarket
         WorldActivity::record($this->db, $operation, $user, $node, $direction === 'buy' ? 'world.market.bought' : 'world.market.sold', [
             'actor' => ['id' => $user, 'name' => $name], 'items' => [['code' => $item['code'], 'name' => $item['name'], 'quantity' => $quantity]],
         ]);
-        return ['trade' => ['direction' => $direction, 'quantity' => $quantity, 'total_cr' => $total->decimal(), 'burned_cr' => $burn->decimal()], 'changed_node_ids' => [$node, (int)$market['city_id']]];
+        return ['trade' => ['direction' => $direction, 'quantity' => $quantity, 'total_cr' => $total->decimal(), 'burned_cr' => $burn->decimal()]] + WorldChanges::affected([$node, (int)$market['city_id']]);
     }
 }

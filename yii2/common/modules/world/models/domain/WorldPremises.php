@@ -197,7 +197,7 @@ class WorldPremises
                 $created = array_diff_key($delivery, array_flip(['changed_node_ids', 'changed_storage_ids']));
             }
             $this->db->createCommand()->update('world_node', ['revision' => new Expression('[[revision]]+1'), 'updated_at' => time()], ['id' => $p['settlement']['id']])->execute();
-            $result = ['changed_node_ids' => array_values(array_unique($changed)), 'changed_storage_ids' => $storages] + $created;
+            $result = WorldChanges::ordered(WorldChanges::ids($changed), $storages) + $created;
             $bus->emit($operation, $user, 'world.premises.' . $action, $result);
             return $result;
         });

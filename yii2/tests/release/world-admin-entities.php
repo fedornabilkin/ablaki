@@ -176,6 +176,7 @@ echo "PASS world admin entities\n";
 // Convert the populated legacy fixture, then exercise the canonical Yii CRUD.
 // Local fault-injection harness may defer this block to interrupt the first DDL pass.
 if (!defined('WORLD_TEST_DEFER_CORE')) {
+    if (isset($beforeWorldConversion)) $beforeWorldConversion($db, $app, $yiiRoot);
     $inventoryBefore = (new Query())->from('craft_inventory')->orderBy('id')->all($db);
     $accountsBefore = (new Query())->from('economy_account')->orderBy('id')->all($db);
     $ownersBefore = (new Query())->select(['id', 'name', 'owner_user_id'])->from('world_node')->indexBy('id')->all($db);

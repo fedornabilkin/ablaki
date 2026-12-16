@@ -162,7 +162,7 @@ class WorldEquipmentExpansion
             if ($this->db->createCommand()->update('craft_storage', ['capacity' => $terms['unlocked'] + $terms['quantity'], 'revision' => new Expression('[[revision]]+1')], ['id' => $terms['storage_id'], 'capacity' => $terms['unlocked'], 'revision' => $p['storage']['revision']])->execute() !== 1) throw new \RuntimeException('Equipment capacity write failed.');
             $ancestors = (new Query())->select('ancestor_id')->from('world_node_closure')->where(['descendant_id' => $payload['node_id']])->column($this->db);
             $this->db->createCommand()->update('world_node', ['revision' => new Expression('[[revision]]+1'), 'updated_at' => time()], ['id' => $ancestors])->execute();
-            $result = ['changed_node_ids' => [$payload['node_id'], $terms['recipient_node_id']], 'changed_storage_ids' => [$terms['storage_id']]];
+            $result = WorldChanges::ordered([$payload['node_id'], $terms['recipient_node_id']], [$terms['storage_id']]);
             (new WorldTree($this->db))->audit($user, 'world.equipment.expand', 'Покупка постоянных мест оборудования', $terms, $result + ['id' => $payload['node_id']], $operation);
             if ($funding) $bus->emit($operation, $user, 'economy.invested', ['node_id' => $payload['node_id'], 'transfer_id' => $funding['transfer_id'], 'amount' => $gap->decimal()]);
             $bus->emit($operation, $user, 'world.equipment.expanded', $result);

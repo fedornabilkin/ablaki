@@ -1,6 +1,8 @@
 <?php
 namespace common\modules\world\modules\economy\models\domain;
 
+use common\modules\world\models\domain\WorldChanges;
+
 use common\modules\world\models\domain\WorldAccessPolicy;
 use common\modules\world\models\domain\WorldFlags;
 use common\modules\world\models\domain\WorldQuery;
@@ -47,7 +49,7 @@ class TreasuryCommands
             $changed = [$payload['node_id']];
             if ($pay) $changed[] = $terms['parent_node_id'];
             $bus->emit($operation, $user, $type, ['node_id' => $payload['node_id'], 'changed_node_ids' => $changed]);
-            return ['changed_node_ids' => array_values(array_unique($changed))];
+            return WorldChanges::affected($changed);
         });
     }
 }

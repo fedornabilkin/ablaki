@@ -1,6 +1,8 @@
 <?php
 namespace common\modules\world\modules\craft\models\domain;
 
+use common\modules\world\models\domain\WorldChanges;
+
 use common\modules\world\models\domain\WorldFlags;
 use common\modules\world\support\CommandBus;
 use common\modules\world\support\GameError;
@@ -63,7 +65,7 @@ class StorageRecovery
             $store = new CraftStorage($this->db); $store->operationId = $operation;
             $result = (new CanonicalInventory($store))->recover($user, $p['row'], $p['source']);
             $bus->emit($operation, $user, 'inventory.recovered', ['inventory_id' => $input['inventory_id'], 'source_node_id' => (int)$p['source']['node_id'], 'cause_node_id' => (int)$p['cause']['id'], 'storage_id' => $result['recovery_storage_id']]);
-            return $result + ['changed_node_ids' => [(int)$p['source']['node_id']]];
+            return $result + WorldChanges::affected([(int)$p['source']['node_id']]);
         });
     }
 }
