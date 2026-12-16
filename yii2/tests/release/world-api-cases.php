@@ -14,6 +14,8 @@ try {
     require_once __DIR__ . '/object-rename-api-cases.php';
     require_once __DIR__ . '/presence-api-cases.php';
     checkPresenceApiCases($db, 'craft-test', $siteId, $forestId, $freshUser);
+    require_once __DIR__ . '/mining-api-cases.php';
+    checkMiningHeartbeat($db, $forestId);
     checkObjectRenameApiCases($db, 'craft-test');
     checkNotificationApiCases($db, 'craft-test');
     (new m261202_050000_unified_object_budget(['db' => $db, 'compact' => true]))->up();
