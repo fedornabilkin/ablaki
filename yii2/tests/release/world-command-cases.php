@@ -9,6 +9,7 @@ final class WorldCommandCases
     private const GROUPS = [
         36 => 'builds',
         51 => 'beds',
+        61 => 'trade',
     ];
     private const LEGACY = [
         41 => 'buildings',
@@ -95,6 +96,13 @@ final class WorldCommandCases
     public function id(string $code): int
     {
         return (int)(new Query())->select('id')->from('world_node')->where(['code' => $code])->scalar($this->db);
+    }
+
+    public function publishProfile(): void
+    {
+        $profile = \common\modules\world\models\domain\EconomyProfile::load();
+        $publisher = new \common\modules\world\models\domain\EconomyProfilePublisher($this->db);
+        $publisher->publish($profile, $publisher->preview($profile)['digest'], 9001, 'API acceptance fixture');
     }
 
     public function city(): int
