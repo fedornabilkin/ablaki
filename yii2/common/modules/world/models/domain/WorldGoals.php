@@ -120,6 +120,6 @@ final class WorldGoals
         $this->db->createCommand()->insert('world_goal_claim', ['world_id' => EconomyRuntime::world($this->db), 'user_id' => $user, 'goal_code' => $code,
             'pool_id' => $pool['id'], 'operation_id' => $operation, 'earned_cr' => $definition['credits_cr'], 'created_at' => time()])->execute();
         $this->db->createCommand()->update('world_goal_pool', ['remaining_claims' => new Expression('remaining_claims-1')], ['id' => $pool['id']])->execute();
-        return ['goals' => $this->state($user), 'changed_node_ids' => [$site], 'earned_cr' => $definition['credits_cr']];
+        return ['goals' => $this->state($user)] + WorldChanges::affected([$site]) + ['earned_cr' => $definition['credits_cr']];
     }
 }
