@@ -114,12 +114,12 @@ class WorldBuildingRepair
             if ($this->db->createCommand()->update('world_building', ['condition' => $terms['repair']['condition_after'], 'operational_status' => $terms['status_after']],
                 ['node_id' => $payload['node_id'], 'condition' => $terms['repair']['condition_before'], 'operational_status' => $terms['status_before'], 'active_project_id' => null])->execute() !== 1) throw new \RuntimeException('Building repair update failed.');
             $ancestors = array_map('intval', (new Query())->select('ancestor_id')->from('world_node_closure')->where(['descendant_id' => $payload['node_id']])->column($this->db));
-            $ids = array_values(array_unique(array_merge($c['ids'], $ancestors, [$terms['recipient_node_id']])));
+            $ids = WorldChanges::ids($c['ids'], $ancestors, [$terms['recipient_node_id']]);
             $this->db->createCommand()->update('world_node', ['revision' => new Expression('[[revision]]+1'), 'updated_at' => time()], ['id' => $ids])->execute();
             $locations = array_map('intval', (new Query())->select('id')->from('craft_storage')->where(['node_id' => $c['ids']])->column($this->db));
             if ($locations) $this->db->createCommand()->update('craft_storage', ['revision' => new Expression('[[revision]]+1')], ['id' => $locations])->execute();
             $this->db->createCommand()->update('world_registry', ['content_revision' => new Expression('[[content_revision]]+1')], ['id' => 1])->execute();
-            $result = ['changed_node_ids' => $ids, 'changed_storage_ids' => array_values(array_unique(array_merge($storages, $locations)))];
+            $result = WorldChanges::affected($ids, array_merge($storages, $locations));
             (new WorldTree($this->db))->audit($user, 'world.building.repair', 'Ремонт из бюджета постройки', $terms, ['id' => $payload['node_id'], 'condition' => $terms['repair']['condition_after'], 'operational_status' => $terms['status_after'], 'transfer_id' => $transfer], $operation);
             $bus->emit($operation, $user, 'world.building.repaired', $result + ['activity' => WorldActivity::context($this->db, $payload['node_id'])]);
             return $result;

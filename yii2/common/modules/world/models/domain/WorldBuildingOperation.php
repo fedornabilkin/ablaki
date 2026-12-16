@@ -88,12 +88,12 @@ class WorldBuildingOperation
             }
             if ($this->db->createCommand()->update('world_building', ['operational_status' => $terms['to']], ['node_id' => $payload['node_id'], 'operational_status' => $terms['from'], 'active_project_id' => null])->execute() !== 1) throw new \RuntimeException('Building transition failed.');
             $ancestors = array_map('intval', (new Query())->select('ancestor_id')->from('world_node_closure')->where(['descendant_id' => $payload['node_id']])->column($this->db));
-            $ids = array_values(array_unique(array_merge($p['ids'], $ancestors)));
+            $ids = WorldChanges::ids($p['ids'], $ancestors);
             $this->db->createCommand()->update('world_node', ['revision' => new Expression('[[revision]]+1'), 'updated_at' => $now], ['id' => $ids])->execute();
             $storages = array_map('intval', (new Query())->select('id')->from('craft_storage')->where(['node_id' => $p['ids']])->column($this->db));
             if ($storages) $this->db->createCommand()->update('craft_storage', ['revision' => new Expression('[[revision]]+1')], ['id' => $storages])->execute();
             $this->db->createCommand()->update('world_registry', ['content_revision' => new Expression('[[content_revision]]+1')], ['id' => 1])->execute();
-            $result = ['changed_node_ids' => $ids, 'changed_storage_ids' => $storages];
+            $result = WorldChanges::affected($ids, $storages);
             (new WorldTree($this->db))->audit($user, 'world.building.' . $action, 'Управление работой постройки', ['operational_status' => $terms['from']], ['id' => $payload['node_id'], 'operational_status' => $terms['to'], 'closed_lodgings' => $terms['closed_lodgings']], $operation);
             $bus->emit($operation, $user, 'world.building.' . $action, $result); return $result;
         });

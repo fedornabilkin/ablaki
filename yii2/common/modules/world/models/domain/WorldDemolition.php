@@ -110,7 +110,8 @@ class WorldDemolition
             $ancestors = array_map('intval', (new Query())->select('ancestor_id')->from('world_node_closure')->where(['descendant_id' => $payload['node_id']])->andWhere(['>', 'distance', 0])->column($this->db));
             $this->db->createCommand()->update('world_node', ['revision' => new Expression('[[revision]]+1'), 'updated_at' => $now], ['id' => $ancestors])->execute();
             $this->db->createCommand()->update('world_registry', ['content_revision' => new Expression('[[content_revision]]+1')], ['id' => 1])->execute();
-            $result = ['changed_node_ids' => array_values(array_unique(array_merge($c['ids'], $ancestors))), 'changed_storage_ids' => $c['storageIds'], 'return_node_id' => $terms['plot_id']];
+            $result = WorldChanges::affected(array_merge($c['ids'], $ancestors), $c['storageIds'])
+                + ['return_node_id' => $terms['plot_id']];
             (new WorldTree($this->db))->audit($user, 'world.building.demolish', 'Добровольный снос пустой постройки без возврата', $terms, ['id' => $payload['node_id'], 'status' => 'archived', 'released_area' => $terms['area']], $operation);
             $bus->emit($operation, $user, 'world.building.demolished', $result); return $result;
         });

@@ -1,19 +1,5 @@
 <?php
-// The same campsite can be read by its member and by a visitor without changing its owner.
-final class WorldFixtureIdentity extends CraftIdentity
-{
-    public function __construct(private readonly int $id) {}
-    public static function findIdentityByAccessToken($token, $type = null)
-    {
-        return match ($token) {
-            'craft-test' => new self(9001),
-            'fresh-member' => new self(9004),
-            'new-settler' => new self(9015),
-            default => null,
-        };
-    }
-    public function getId(): int { return $this->id; }
-}
+require_once __DIR__ . '/world-fixture-identity.php';
 new yii\web\Application([
     'id' => 'api', 'basePath' => $yiiRoot . '/api', 'runtimePath' => $app->runtimePath,
     'vendorPath' => $yiiRoot . '/vendor', 'controllerNamespace' => 'api\\controllers',

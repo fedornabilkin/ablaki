@@ -6,13 +6,18 @@ use yii\db\{Connection, Query};
 final class WorldCommandCases
 {
     private int $sequence = 0;
-    private const GROUPS = [36 => 'builds'];
+    private const GROUPS = [
+        36 => 'builds',
+    ];
+    private const LEGACY = [
+        41 => 'buildings',
+    ];
 
-    public function __construct(public readonly Connection $db, public readonly int $site, public readonly int $forest) {}
+    public function __construct(public readonly Connection $db, public readonly int $site, public readonly ?int $forest = null) {}
 
     public function run(?int $only = null): void
     {
-        foreach (self::GROUPS as $number => $file) {
+        foreach (($this->forest === null ? self::LEGACY : self::GROUPS) as $number => $file) {
             if ($only !== null && $only !== $number) continue;
             $tx = $this->db->beginTransaction();
             try {
@@ -68,5 +73,38 @@ final class WorldCommandCases
         economyCheck(preg_match('/^[0-9a-f]{32}$/D', $first->operation_id) === 1 && is_array($first->changed_node_ids)
             && json_encode($again, JSON_THROW_ON_ERROR) === json_encode($first, JSON_THROW_ON_ERROR)
             && $count === $events->count('*', $this->db), "$path replays the original JSON without a second event");
+    }
+
+    public function fund(int $node, int $user = 9004, string $amount = '10'): void
+    {
+        \common\modules\world\models\Command::run($user, 'fixture-budget-fund-' . ++$this->sequence,
+            'fixture.fund', [], fn($op) => (new \common\modules\world\modules\economy\models\domain\BudgetFunding($this->db))
+                ->contribute($user, $node, \common\modules\world\modules\economy\value\Money::parse($amount), 'На развитие', $op));
+    }
+
+    public function supply(string $code, int $quantity = 1, int $user = 9001): int
+    {
+        $item = (new Query())->from('craft_item')->where(['code' => $code])->one($this->db);
+        (new \common\modules\world\modules\craft\models\domain\CraftStorage($this->db))->move($user, $item, $quantity);
+        return (int)$item['id'];
+    }
+
+    public function city(): int
+    {
+        return (int)(new Query())->select('parent_id')->from('world_node')->where(['id' => $this->site])->scalar($this->db);
+    }
+
+    public function houseOffer(array $options = []): int
+    {
+        $city = $this->city();
+        $this->db->createCommand()->update('world_node', ['owner_user_id' => 9001], ['id' => $city])->execute();
+        $this->quoted("nodes/$city/premises-publish", $options + ['name' => 'Дом', 'kind' => 'house', 'area' => 2, 'slots' => 1, 'price' => '3.0000']);
+        return (int)(new Query())->from('world_premises_offer')->where(['settlement_id' => $city, 'status' => 'published'])->max('id', $this->db);
+    }
+
+    public function buyHouse(array $options = []): object
+    {
+        $this->fund($this->site, 9001);
+        return $this->quoted("nodes/$this->site/premises-buy", ['offer_id' => $this->houseOffer($options)], 'craft-test');
     }
 }
