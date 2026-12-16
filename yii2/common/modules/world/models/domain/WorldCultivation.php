@@ -284,7 +284,7 @@ class WorldCultivation
         if ($action === 'withdraw') {
             $this->db->createCommand()->update('world_crop_revision', ['status' => 'withdrawn'], ['id' => $terms['revision_id'], 'status' => 'published'])->execute();
             $this->db->createCommand()->update('world_registry', ['content_revision' => new Expression('[[content_revision]]+1')], ['id' => 1])->execute();
-            $result = ['crop_id' => $terms['crop_id'], 'changed_node_ids' => []];
+            $result = ['crop_id' => $terms['crop_id']] + WorldChanges::affected([]);
             $bus->emit($operation, $user, 'world.crop.withdrawn', $result); return $result;
         }
         if ($action === 'publish') {
@@ -294,7 +294,7 @@ class WorldCultivation
             $this->db->createCommand()->update('world_crop_revision', ['status' => 'superseded'], ['crop_id' => $crop['id'], 'status' => 'published'])->execute();
             $values = array_intersect_key($terms, array_flip(['version', 'seed_item_id', 'yield_item_id', 'water_item_id', 'seed_quantity', 'yield_quantity', 'grow_seconds', 'water_quantity', 'water_interval_seconds', 'water_window_seconds', 'harvest_window_seconds']));
             $this->db->createCommand()->insert('world_crop_revision', $values + ['crop_id' => $crop['id'], 'status' => 'published', 'author_user_id' => $user, 'published_at' => $now, 'config_json' => CanonicalJson::encode(['reason' => $terms['reason'], 'operation_id' => $operation])])->execute();
-            $result = ['crop_id' => (int)$crop['id'], 'crop_revision_id' => (int)$this->db->getLastInsertID(), 'changed_node_ids' => []];
+            $result = ['crop_id' => (int)$crop['id'], 'crop_revision_id' => (int)$this->db->getLastInsertID()] + WorldChanges::affected([]);
             $this->db->createCommand()->update('world_registry', ['content_revision' => new Expression('[[content_revision]]+1')], ['id' => 1])->execute();
         } else {
             if ($action !== 'cancel') { $p['store']->operationId = $operation; (new CanonicalInventory($p['store']))->applyCraft((int)$p['target']['owner_user_id'], $p['plan'], $p['target'], $p['items'], $p['output'], 'cultivation.' . $action); }

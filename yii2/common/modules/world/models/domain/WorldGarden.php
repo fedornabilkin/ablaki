@@ -248,10 +248,9 @@ class WorldGarden
                 $changed[] = $gardenId;
                 if ($funding) $bus->emit($operation, $user, 'economy.invested', ['node_id' => $payload['node_id'], 'transfer_id' => $funding['transfer_id'], 'amount' => $gap->decimal()]);
             }
-            $changed = array_values(array_unique($changed));
-            $ancestorIds = (new Query())->select('ancestor_id')->from('world_node_closure')->where(['descendant_id' => $changed])->distinct()->column($this->db);
+            $result = WorldChanges::affected($changed);
+            $ancestorIds = (new Query())->select('ancestor_id')->from('world_node_closure')->where(['descendant_id' => $result['changed_node_ids']])->distinct()->column($this->db);
             $this->db->createCommand()->update('world_node', ['revision' => new Expression('[[revision]]+1'), 'updated_at' => $now], ['id' => $ancestorIds])->execute();
-            $result = ['changed_node_ids' => $changed];
             if ($publishedId !== null) $result['offer_id'] = $publishedId;
             $tree->audit($user, 'world.garden.' . $action, $payload['admin_reason'] ?? 'Огород и постоянные права грядок', $terms, $result + ['id' => $payload['node_id']], $operation);
             $bus->emit($operation, $user, 'world.garden.' . $action, $result);
