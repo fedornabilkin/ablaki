@@ -3,6 +3,7 @@
 use common\modules\world\models\domain\{WorldComponent, WorldVisitor};
 use common\modules\world\modules\economy\models\domain\EconomyHierarchy;
 use common\modules\world\modules\economy\value\Money;
+use common\modules\world\support\CanonicalJson;
 use yii\db\{Connection, Query};
 
 /** Reconcile the actual wire tree with independent single-account responses on this small fixture. */
@@ -101,13 +102,44 @@ function checkFinanceBranches(Connection $db, int $city, int $site, int $house):
         'search and paging only select rows and the external grant target does not inflate the physical branch');
 
     $path = "v1/world/nodes/$city/budget-collect";
-    foreach ([[1, '2.0000'], ['first_two', '8.0000'], ['all', '8.0001']] as [$level, $expected]) {
+    foreach ([[1, '2.0000', 1], [2, '6.0000', 2], ['first_two', '8.0000', 3], ['all', '8.0001', 4]] as [$level, $expected, $count]) {
         [$status, , $quote] = fixtureApiRequest('POST', "$path-preview", 'craft-test', [], ['level' => $level]);
-        economyCheck($status === 200 && $quote->terms->amount === $expected, "collection level $level excludes reserves");
+        economyCheck($status === 200 && $quote->terms->amount === $expected && $quote->terms->count === $count
+            && $quote->terms->level === $level && $quote->terms->node_id === $city && $quote->terms->currency === 'Cr',
+            "collection level $level excludes reserves and empty accounts");
     }
-    $collect = static fn(object $quote, string $key) => fixtureApiRequest('POST', $path, 'craft-test', [], [
-        'level' => 'all', 'request_key' => $key, 'quote_id' => $quote->quote_id, 'expected_revisions' => (array)$quote->expected_revisions,
+    $collect = static fn(object $quote, string $key, int|string $level = 'all') => fixtureApiRequest('POST', $path, 'craft-test', [], [
+        'level' => $level, 'request_key' => $key, 'quote_id' => $quote->quote_id, 'expected_revisions' => (array)$quote->expected_revisions,
     ]);
+    // The old quotes are hashed in account order, independent of tree traversal, depth and display names.
+    $lines = [];
+    foreach ([$site, $house, $garden, $bed] as $node) {
+        $account = $hierarchy->accounts($node)['budget'];
+        $lines[(int)$account['id']] = ['node_id' => $node, 'account_id' => (int)$account['id'],
+            'revision' => (int)$account['revision'], 'amount' => $accounts[$node]->available];
+    }
+    ksort($lines, SORT_NUMERIC);
+    $destination = $hierarchy->accounts($city)['budget'];
+    economyCheck($quote->terms->destination_id === (int)$destination['id']
+        && $quote->expected_revisions->{'account:' . $destination['id']} === (int)$destination['revision']
+        && $quote->terms->plan_hash === hash('sha256', CanonicalJson::encode(array_values($lines))),
+        'collection preserves the v1 source fingerprint and destination revision');
+    $source = $hierarchy->accounts($house)['budget'];
+    $snapshot = static fn() => (new Query())->select(['id', 'amount', 'reserved', 'revision'])->from('economy_account')
+        ->where(['id' => [...array_keys($lines), $destination['id']]])->orderBy('id')->all($db);
+    foreach ([
+        ['source', $source, ['revision' => $source['revision'] + 1], 'COLLECTION_CHANGED'],
+        ['reserve', $source, ['reserved' => '1.0001'], 'COLLECTION_CHANGED'],
+        ['destination', $destination, ['revision' => $destination['revision'] + 1], 'REVISION_CHANGED'],
+    ] as [$case, $account, $changes, $reason]) {
+        $update('economy_account', $account['id'], $changes);
+        $before = $snapshot();
+        [$status, , $error] = $collect($quote, "fixture-stale-collection-$case");
+        economyCheck($status === 409 && $error->code === $reason && $before === $snapshot()
+            && (new Query())->from('game_quote')->where(['id' => $quote->quote_id, 'operation_id' => null])->exists($db),
+            "changed $case invalidates the plan without any partial transfer");
+        $update('economy_account', $account['id'], array_intersect_key($account, $changes));
+    }
     $update('world_node', $house, ['owner_user_id' => 9004]);
     [$status, , $error] = $collect($quote, 'fixture-stale-owner');
     $hidden = $economy($house);
@@ -119,9 +151,19 @@ function checkFinanceBranches(Connection $db, int $city, int $site, int $house):
     $update('world_node', $house, ['owner_user_id' => 9001]);
     [, , $quote] = fixtureApiRequest('POST', "$path-preview", 'craft-test', [], ['level' => 'all']);
     [$status, , $receipt] = $collect($quote, 'fixture-full-collection');
-    [, , $retry] = $collect($quote, 'fixture-full-collection');
+    [$replay, , $retry] = $collect($quote, 'fixture-full-collection');
+    [$conflict, , $different] = $collect($quote, 'fixture-full-collection', 1);
+    [$used, , $another] = $collect($quote, 'fixture-other-browser');
+    $operation = ['operation_id' => $receipt->operation_id];
+    economyCheck($replay === 200 && (array)$retry === (array)$receipt,
+        'retry returns the original receipt with the same operation, order and time');
+    economyCheck($conflict === 409 && $different->code === 'REQUEST_KEY_REUSED' && $used === 409 && $another->code === 'QUOTE_ALREADY_USED'
+        && $receipt->count === 4 && $receipt->changed_node_ids === [$city, ...array_column($lines, 'node_id')]
+        && (int)(new Query())->from('economy_transfer')->where($operation + ['kind' => 'budget_collection'])->count('*', $db) === 4
+        && (int)(new Query())->from('game_outbox')->where($operation + ['event_type' => 'world.economy.budget-collected'])->count('*', $db) === 1,
+        'another payload or browser cannot reuse a collection, one entry per source and one event remain');
     $after = $economy($city);
-    economyCheck($status === 200 && $receipt->amount === '8.0001' && $retry == $receipt
+    economyCheck($status === 200 && $receipt->amount === '8.0001'
         && $after->balances->budget === '18.0001' && $after->child_balances->budget === '1.0000'
         && $after->child_balances->available === '0.0000' && $report($city)->balances->budget->amount === '19.0001',
         'retrying collection leaves exactly the reserve and conserves the total');

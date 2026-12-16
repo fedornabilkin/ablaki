@@ -11,6 +11,7 @@ final class BudgetNode
         public readonly int $id,
         public readonly string $name,
         public readonly ?int $accountId,
+        public readonly ?int $accountRevision,
         public readonly Money $budget,
         public readonly Money $available,
         public readonly bool $canReceive,
