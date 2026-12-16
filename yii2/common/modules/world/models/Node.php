@@ -192,7 +192,7 @@ class Node extends LockedRecord
             (new domain\WorldTree(self::getDb()))->audit($user, 'world.object.rename', 'Переименование объекта', $before,
                 ['id' => (int)$this->id, 'name' => $this->name, 'label' => $this->label], $operation);
         }
-        return ['node' => $this->toArray(), 'changed_node_ids' => $this->parent_id ? [(int)$this->parent_id] : []];
+        return ['node' => $this->toArray()] + domain\WorldChanges::affected($this->parent_id ? [(int)$this->parent_id] : []);
     }
 
     public function requireOwner(int $user): void

@@ -16,6 +16,7 @@ final class WorldCommandCases
         86 => 'capacity',
         91 => 'progression',
         96 => 'supplies',
+        101 => 'exploration',
     ];
     private const LEGACY = [
         41 => 'buildings',
@@ -114,15 +115,15 @@ final class WorldCommandCases
         $publisher->publish($profile, $publisher->preview($profile)['digest'], 9001, 'API acceptance fixture');
     }
 
-    public function manager(): void
+    public function manager(string $name = 'world-manage'): void
     {
         $auth = Yii::$app->authManager;
-        $permission = $auth->getPermission('world-manage');
+        $permission = $auth->getPermission($name);
         if (!$permission) {
-            $permission = $auth->createPermission('world-manage');
+            $permission = $auth->createPermission($name);
             $auth->add($permission);
         }
-        if (!$auth->getAssignment('world-manage', 9001)) $auth->assign($permission, 9001);
+        if (!$auth->getAssignment($name, 9001)) $auth->assign($permission, 9001);
     }
 
     public function pack(int $user = 9004): int
