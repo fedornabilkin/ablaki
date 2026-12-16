@@ -1,6 +1,8 @@
 <?php
 namespace common\modules\world\modules\economy\models\domain;
 
+use common\modules\world\models\domain\WorldChanges;
+
 use common\modules\world\modules\craft\models\domain\CanonicalInventory;
 use common\modules\world\modules\craft\models\domain\CraftStorage;
 use common\modules\world\modules\craft\models\domain\EquipmentInstances;
@@ -227,7 +229,7 @@ class StarterOrders
                 $changed[] = $site; $changed[] = $terms['income_node_id'];
             }
             $bus->emit($operation, $user, 'world.orders.' . $action, ['order_id' => $id, 'changed_node_ids' => $changed] + $event);
-            return ['changed_node_ids' => $changed, 'changed_storage_ids' => $storages];
+            return WorldChanges::ordered($changed, $storages);
         });
     }
     private function close(array $order, string $status, string $operation): void

@@ -23,8 +23,14 @@ final class WorldChanges
 
     public static function affected(array $nodes, ?array $storages = null): array
     {
-        $result = ['changed_node_ids' => self::ids($nodes)];
-        if ($storages !== null) $result['changed_storage_ids'] = self::ids($storages);
+        return self::ordered(self::ids($nodes), $storages === null ? null : self::ids($storages));
+    }
+
+    /** In v1 a site may also be the income recipient. Keep both positions in that case. */
+    public static function ordered(array $nodes, ?array $storages = null): array
+    {
+        $result = ['changed_node_ids' => $nodes];
+        if ($storages !== null) $result['changed_storage_ids'] = $storages;
         return $result;
     }
 }

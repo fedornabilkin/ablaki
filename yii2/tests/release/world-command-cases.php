@@ -10,6 +10,7 @@ final class WorldCommandCases
         36 => 'builds',
         51 => 'beds',
         61 => 'trade',
+        66 => 'orders',
     ];
     private const LEGACY = [
         41 => 'buildings',
@@ -103,6 +104,17 @@ final class WorldCommandCases
         $profile = \common\modules\world\models\domain\EconomyProfile::load();
         $publisher = new \common\modules\world\models\domain\EconomyProfilePublisher($this->db);
         $publisher->publish($profile, $publisher->preview($profile)['digest'], 9001, 'API acceptance fixture');
+    }
+
+    public function manager(): void
+    {
+        $auth = Yii::$app->authManager;
+        $permission = $auth->getPermission('world-manage');
+        if (!$permission) {
+            $permission = $auth->createPermission('world-manage');
+            $auth->add($permission);
+        }
+        if (!$auth->getAssignment('world-manage', 9001)) $auth->assign($permission, 9001);
     }
 
     public function city(): int
