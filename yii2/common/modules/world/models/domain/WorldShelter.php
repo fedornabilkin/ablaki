@@ -103,7 +103,8 @@ class WorldShelter
         }
         if ($action === 'leave' && !$a['lodging']) throw new GameError('LODGING_NOT_ASSIGNED', 'Ночлег уже отменён.');
         if ($action === 'fold' && $a['lodging'] && !$input['end_lodging']) throw new GameError('LODGING_CONFIRM_REQUIRED', 'Подтвердите прекращение ночлега перед складыванием.');
-        if ($action === 'fold' && \common\modules\world\models\Build::find()->where(['node_id'=>$building['id'], 'status'=>'building'])->exists()) throw new GameError('REPAIR_ACTIVE', 'Сначала завершите или отмените ремонт шалаша.', 409);
+        if ($action === 'fold' && isset($this->db->getTableSchema('world_node')->columns['hierarchy_level'])
+            && \common\modules\world\models\Build::find()->where(['node_id' => $building['id'], 'status' => 'building'])->exists()) throw new GameError('REPAIR_ACTIVE', 'Сначала завершите или отмените ремонт шалаша.', 409);
         if ($action === 'fold' || ($action === 'claim' && !$input['direct_deploy'])) {
             list($bag, $position) = $this->backpackSlot($user, $inventory, $store); $terms['backpack_position'] = $position;
             if ($bag) $revisions['storage:' . $bag['id']] = (int)$bag['revision'];
@@ -181,7 +182,7 @@ class WorldShelter
             } elseif ($action === 'lodge') {
                 $this->db->createCommand()->insert('world_lodging_interval', ['actor_id' => $terms['actor_id'], 'active_actor_id' => $terms['actor_id'], 'deployment_id' => $a['deployment']['id'], 'active_deployment_id' => $a['deployment']['id'], 'started_at' => $now, 'operation_id' => $operation])->execute();
             } else $this->closeLodging((int)$a['lodging']['id'], $now);
-            $result = ['changed_node_ids' => array_values(array_unique($changed)), 'changed_storage_ids' => array_values(array_unique($storages))];
+            $result = WorldChanges::affected($changed, $storages);
             (new WorldTree($this->db))->audit($user, 'world.shelter.' . $action, 'Шалаш и назначение ночлега', $terms, $result + ['id' => $payload['node_id']], $operation);
             $bus->emit($operation, $user, 'world.shelter.' . $action, $result);
             return $result;

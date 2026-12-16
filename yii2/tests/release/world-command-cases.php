@@ -18,6 +18,7 @@ final class WorldCommandCases
         46 => 'construction',
         56 => 'gardens',
         71 => 'housing',
+        76 => 'shelters',
     ];
 
     public function __construct(public readonly Connection $db, public readonly int $site, public readonly ?int $forest = null) {}
