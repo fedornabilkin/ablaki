@@ -1,6 +1,8 @@
 <?php
 namespace common\modules\world\models;
 
+use common\modules\world\models\domain\WorldChanges;
+
 use common\modules\world\modules\craft\models\CraftItem;
 use common\modules\world\modules\craft\models\domain\CraftStorage;
 use common\modules\world\modules\craft\models\domain\CanonicalInventory;
@@ -49,6 +51,7 @@ class StarterPack extends Record
         domain\EconomyRuntime::fact(self::getDb(), $user, 'city_joined', 1, $operation);
         (new domain\WorldNights(self::getDb(), new domain\WorldFlags(self::getDb(), \Yii::$app->getModule('world'))))->joined($membership->getAttributes());
         $funding = (new domain\StarterFunding(self::getDb()))->claim($user, $city, (int)$build->node_id, $operation);
-        return ['node' => $build->node->toArray(), 'build' => $build->toArray(), 'starter_funding' => $funding, 'changed_node_ids' => [$city, (int)$build->node_id]];
+        return ['node' => $build->node->toArray(), 'build' => $build->toArray(), 'starter_funding' => $funding]
+            + WorldChanges::affected([$city, (int)$build->node_id]);
     }
 }

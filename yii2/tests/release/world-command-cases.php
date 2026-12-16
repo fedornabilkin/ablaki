@@ -15,6 +15,7 @@ final class WorldCommandCases
         81 => 'inventory',
         86 => 'capacity',
         91 => 'progression',
+        96 => 'supplies',
     ];
     private const LEGACY = [
         41 => 'buildings',
