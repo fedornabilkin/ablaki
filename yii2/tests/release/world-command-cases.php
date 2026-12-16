@@ -11,6 +11,7 @@ final class WorldCommandCases
     ];
     private const LEGACY = [
         41 => 'buildings',
+        46 => 'construction',
     ];
 
     public function __construct(public readonly Connection $db, public readonly int $site, public readonly ?int $forest = null) {}
@@ -87,6 +88,11 @@ final class WorldCommandCases
         $item = (new Query())->from('craft_item')->where(['code' => $code])->one($this->db);
         (new \common\modules\world\modules\craft\models\domain\CraftStorage($this->db))->move($user, $item, $quantity);
         return (int)$item['id'];
+    }
+
+    public function id(string $code): int
+    {
+        return (int)(new Query())->select('id')->from('world_node')->where(['code' => $code])->scalar($this->db);
     }
 
     public function city(): int

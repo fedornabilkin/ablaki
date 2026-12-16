@@ -9,6 +9,18 @@ final class WorldChanges
         return array_values(array_unique(array_merge(...$groups)));
     }
 
+    public static function archivedCard(array $card, array $saved): array
+    {
+        if ($card['id'] !== (int)$saved['id'] || $saved['status'] !== 'archived') {
+            throw new \RuntimeException('Archive did not persist the requested object.');
+        }
+        $card['status'] = 'archived';
+        $card['revision'] = (int)$saved['revision'];
+        $card['permissions'] = array_fill_keys(array_keys($card['permissions']), false);
+        $card['actions'] = [];
+        return $card;
+    }
+
     public static function affected(array $nodes, ?array $storages = null): array
     {
         $result = ['changed_node_ids' => self::ids($nodes)];

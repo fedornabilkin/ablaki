@@ -1,6 +1,8 @@
 <?php
 namespace common\modules\world\apiControllers;
 
+use common\modules\world\models\domain\WorldChanges;
+
 use common\modules\world\models\domain\WorldQuery;
 use common\modules\world\models\domain\WorldTree;
 use common\modules\world\support\CommandBus;
@@ -166,11 +168,16 @@ class NodeController extends LegacyController
         });
         if (!is_string($body['request_key'] ?? null) || !is_string($body['quote_id'] ?? null) || !is_array($body['expected_revisions'] ?? null)) throw new GameError('INVALID_COMMAND', 'Требуется подтверждённый расчёт.', 422);
         return $bus->execute((int)Yii::$app->user->id, $body['request_key'], $type, $payload, $body['quote_id'], $body['expected_revisions'], function (array $input, array $terms, string $operation) use ($tree, $move, $bus, $type) {
-            $before = $tree->get($input['node_id']);
+            $before = $move ? $tree->get($input['node_id']) : $tree->previewArchive($input['node_id']);
+            $reader = new WorldQuery(Yii::$app->db, $this->policy());
+            // Archive removes the card from all reads, including administrative reads.
+            if (!$move) $card = $reader->node($input['node_id']);
             $after = $move ? $tree->move($input['node_id'], $input['parent_id']) : $tree->archive($input['node_id']);
             $tree->audit((int)Yii::$app->user->id, $type, $input['reason'], $before, $after, $operation);
             $bus->emit($operation, (int)Yii::$app->user->id, $type, ['node_id' => (int)$after['id'], 'revision' => (int)$after['revision']]);
-            return ['node' => (new WorldQuery(Yii::$app->db, $this->policy()))->node((int)$after['id']), 'changed_node_ids' => array_values(array_unique(array_filter([(int)$after['id'], (int)$before['parent_id'], (int)$after['parent_id']])) )];
+            $changes = WorldChanges::affected(array_filter([(int)$after['id'], (int)$before['parent_id'], (int)$after['parent_id']]));
+            if ($move) return ['node' => $reader->node((int)$after['id'])] + $changes;
+            return ['node' => WorldChanges::archivedCard($card, $after), 'return_node_id' => (int)$before['parent_id']] + $changes;
         });
     }
     public function actionMovePreview($id): array { return $this->management($id, true, true); }
