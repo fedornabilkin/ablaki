@@ -46,15 +46,43 @@ class WorldStorage
         $nodeIds = array_values(array_unique(array_filter(array_column($rows, 'node_id'))));
         $names = $nodeIds ? (new Query())->select(['id', 'name'])->from('world_node')->where(['id' => $nodeIds])->indexBy('id')->all($this->db) : [];
         $result = [];
-        foreach ($rows as $row) $result[] = $this->header((new StorageAccessPolicy($this->db))->storage($user, (int)$row['id']), $names);
+        $policy = new StorageAccessPolicy($this->db);
+        foreach ($rows as $row) {
+            $storage = $policy->storage($user, (int)$row['id']);
+            $result[] = self::header($storage, $names[$storage['node_id']]['name'] ?? null);
+        }
         return ['items' => $result, 'server_time' => time()];
     }
-    private function header(array $row, ?array $names = null): array
+
+    /** Project the checked list within the same read. A worn chest may supply inputs only. */
+    public function workspaceHeaders(int $user, array $place): array
+    {
+        return $this->read(function () use ($user, $place) {
+            $node = (int)$place['id'];
+            $headers = $this->readList($user, (int)$place['owner_user_id'] === $user ? $node : null)['items'];
+            $policy = new StorageAccessPolicy($this->db);
+            $result = [];
+            foreach ($headers as $header) {
+                try {
+                    $policy->assertWorkspaceLocation($user, $header, $node);
+                } catch (\yii\web\HttpException | GameError $e) {
+                    continue;
+                }
+                try {
+                    $policy->storage($user, $header['id'], true);
+                    $incoming = true;
+                } catch (\yii\web\HttpException | GameError $e) {
+                    $incoming = false;
+                }
+                $result[] = $header + ['output_allowed' => $incoming];
+            }
+            return $result;
+        });
+    }
+
+    private static function header(array $row, ?string $node): array
     {
         $labels = ['backpack' => 'Рюкзак', 'chest' => 'Сундук', 'placement' => 'Места размещения', 'recovery' => 'Восстановление', 'stockpile' => 'Склад'];
-        $node = $row['node_id'] === null ? null : ($names === null
-            ? (new Query())->select('name')->from('world_node')->where(['id' => $row['node_id']])->scalar($this->db)
-            : ($names[$row['node_id']]['name'] ?? null));
         $name = $node && in_array($row['kind'], ['stockpile', 'placement'], true) ? $node . ($row['kind'] === 'placement' ? ' · Размещение' : ' · Склад') : ($labels[$row['kind']] ?? 'Хранилище');
         return ['id' => (int)$row['id'], 'kind' => $row['kind'], 'name' => mb_substr($name, 0, 120), 'node_id' => $row['node_id'] === null ? null : (int)$row['node_id'],
             'container_inventory_id' => $row['container_inventory_id'] === null ? null : (int)$row['container_inventory_id'], 'capacity' => (int)$row['capacity'], 'revision' => (int)$row['revision']];
@@ -216,7 +244,7 @@ class WorldStorage
             $node = (new WorldQuery($this->db, new WorldAccessPolicy($user)))->record((int)$nodeId);
             $location = ['node_id' => (int)$node['id'], 'name' => $node['name']];
         }
-        return ['storage' => $this->header($storage), 'items' => $items, 'slots' => $slots, 'container' => $container, 'location' => $location, '_meta' => ['totalCount' => $total, 'pageCount' => (int)ceil($total / 100), 'currentPage' => $page, 'perPage' => 100], 'server_time' => time(), 'writable' => $capabilities['world_write']];
+        return ['storage' => self::header($storage, $locationRow['name'] ?? null), 'items' => $items, 'slots' => $slots, 'container' => $container, 'location' => $location, '_meta' => ['totalCount' => $total, 'pageCount' => (int)ceil($total / 100), 'currentPage' => $page, 'perPage' => 100], 'server_time' => time(), 'writable' => $capabilities['world_write']];
     }
     private function prepare(int $user, array $payload, CraftStorage $store): array
     {
