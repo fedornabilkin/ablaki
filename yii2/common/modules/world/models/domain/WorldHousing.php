@@ -100,7 +100,7 @@ class WorldHousing
             $ids = array_map('intval', (new Query())->select('ancestor_id')->from('world_node_closure')->where(['descendant_id' => $payload['node_id']])->column($this->db));
             if (!empty($terms['previous_assignment'])) $ids = array_values(array_unique(array_merge($ids, array_map('intval', (new Query())->select('ancestor_id')->from('world_node_closure')->where(['descendant_id' => $terms['previous_assignment']['node_id']])->column($this->db)))));
             $this->db->createCommand()->update('world_node', ['revision' => new Expression('[[revision]]+1'), 'updated_at' => $now], ['id' => $ids])->execute();
-            $result = ['changed_node_ids' => $ids, 'changed_storage_ids' => []];
+            $result = WorldChanges::ordered($ids, []);
             (new WorldTree($this->db))->audit($user, 'world.housing.' . $action, 'Назначение ночлега в доме', $terms, $result + ['id' => $payload['node_id']], $operation);
             $bus->emit($operation, $user, 'world.housing.' . $action, $result);
             return $result;
