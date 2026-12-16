@@ -113,6 +113,7 @@ function checkWorldBuildDetails(Connection $db, int $site, int $forest): void
         economyCheck($visitor->details->condition === 1900 && $visitor->details->repair_active
             && !property_exists($visitor->details, 'last_build_id'), 'a visitor sees repair progress without a project link');
 
+        checkBuildCommands($db, $id, $forest);
         BuildWork::start(Build::requireOne($id), 9001);
         // A stopped heartbeat contributes exactly its last minute on every read.
         $past = time() - 180;

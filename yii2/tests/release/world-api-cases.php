@@ -14,6 +14,7 @@ try {
     require_once __DIR__ . '/object-rename-api-cases.php';
     require_once __DIR__ . '/presence-api-cases.php';
     checkPresenceApiCases($db, 'craft-test', $siteId, $forestId, $freshUser);
+    require_once __DIR__ . '/work-command-api-cases.php';
     require_once __DIR__ . '/mining-api-cases.php';
     checkMiningHeartbeat($db, $forestId);
     checkObjectRenameApiCases($db, 'craft-test');
