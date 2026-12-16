@@ -30,7 +30,10 @@ final class HiredExtraction
     }
     public static function configuration(Node $node): array
     {
-        $local = self::storages($node);
+        return self::terms($node, self::storages($node));
+    }
+    private static function terms(Node $node, array $local): array
+    {
         return self::rates($node) + ['storage_id' => $local ? (int)$local[0]['id'] : null];
     }
     public static function storages(Node $node, bool $accepted = false): array
@@ -45,7 +48,8 @@ final class HiredExtraction
         try { $amount = Money::parse($reward); $amount->multiply(DrillingRig::bonus($node)['reward_multiplier'] ?? 1); }
         catch (\InvalidArgumentException | \OverflowException $error) { throw new GameError('INVALID_WAGE', 'Укажите положительную оплату за партию, до четырёх знаков после точки.', 422); }
         if ($amount->isZero() || $amount->isNegative()) throw new GameError('INVALID_WAGE', 'Укажите положительную оплату за партию.', 422);
-        if ($enabled && !self::storages($node)) throw new GameError('EMPLOYER_STORAGE_REQUIRED', 'Постройте действующий мини-склад внутри объекта.', 422);
+        $local = self::storages($node);
+        if ($enabled && !$local) throw new GameError('EMPLOYER_STORAGE_REQUIRED', 'Постройте действующий мини-склад внутри объекта.', 422);
         $settings = json_decode($node->settings_json ?: '{}', true) ?: [];
         // storage_id from older clients is ignored: the destination is selected by the server.
         $places ??= (int)($settings['hired_extraction']['places'] ?? EconomyRuntime::current(Node::getDb())['profile']['automation']['source_places'] ?? 1);
@@ -54,7 +58,7 @@ final class HiredExtraction
         $node->settings_json = json_encode($settings, JSON_THROW_ON_ERROR);
         if (!$node->save(false)) throw new \RuntimeException('Mine employment settings write failed.');
         if (Node::getDb()->getTableSchema('world_automation') && !empty(EconomyRuntime::current(Node::getDb())['profile']['automation'])) AutomationWork::trim($node, $enabled ? $places : 0, (bool)$enabled);
-        return ['changed_node_ids' => [(int)$node->id], 'employment' => self::configuration($node)];
+        return ['changed_node_ids' => [(int)$node->id], 'employment' => self::terms($node, $local)];
     }
     public static function context(Node $node, int $user, bool $accepted = false, ?array $definition = null): array
     {

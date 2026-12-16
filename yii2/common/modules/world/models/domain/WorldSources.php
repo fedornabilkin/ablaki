@@ -152,16 +152,18 @@ final class WorldSources
                 'target_storage_id' => $target, 'worked_seconds' => 0, 'status' => 'paused', 'created_at' => time()])->execute();
             $work = self::work($node, $user);
         }
-        if ($work) DrillingRig::requireAccepted($place, json_decode($work['definition_json'], true));
-        if ((int)$place->owner_user_id !== $user && $work) HiredExtraction::target($place, $user, json_decode($work['definition_json'], true));
+        if (!$work) throw new \RuntimeException('Source work write failed.');
+        $accepted = json_decode($work['definition_json'], true, 512, JSON_THROW_ON_ERROR);
+        DrillingRig::requireAccepted($place, $accepted);
+        if ((int)$place->owner_user_id !== $user) HiredExtraction::target($place, $user, $accepted);
         if ($offline) {
             if ($worker) throw new GameError('MINER_BUSY', 'Ручная работа ещё не завершена.', 409);
-            self::tools($user, json_decode($work['definition_json'], true));
+            self::tools($user, $accepted);
             return $work;
         }
-        if (!$worker) $db->createCommand()->insert('world_mining_worker', ['user_id' => $user, 'node_id' => $node, 'source_work_id' => $work['id'], 'accounted_at' => time(), 'last_seen_at' => time()])->execute();
+        if (!$worker) WorkSlot::miner($user, $node, (int)$work['id']);
         $db->createCommand()->update('world_source_work', ['status' => 'working'], ['id' => $work['id']])->execute();
-        return self::state($node, $user);
+        return self::readState($place, $user);
     }
     public static function heartbeat(int $node, int $user, string $operation, bool $stop): array
     {
