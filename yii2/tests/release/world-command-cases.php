@@ -12,6 +12,7 @@ final class WorldCommandCases
         61 => 'trade',
         66 => 'orders',
         71 => 'housing',
+        81 => 'inventory',
     ];
     private const LEGACY = [
         41 => 'buildings',
@@ -118,6 +119,11 @@ final class WorldCommandCases
             $auth->add($permission);
         }
         if (!$auth->getAssignment('world-manage', 9001)) $auth->assign($permission, 9001);
+    }
+
+    public function pack(int $user = 9004): int
+    {
+        return (int)(new Query())->select('id')->from('craft_storage')->where(['kind' => 'backpack', 'owner_user_id' => $user])->scalar($this->db);
     }
 
     public function city(): int

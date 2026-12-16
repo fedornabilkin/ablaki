@@ -1,7 +1,10 @@
 <?php
 namespace common\modules\world\modules\craft\models\domain;
 
+use common\modules\world\models\domain\WorldChanges;
+
 use common\modules\world\models\domain\WorldFlags;
+use common\modules\world\support\CanonicalJson;
 use common\modules\world\support\CommandBus;
 use common\modules\world\support\GameError;
 use yii\db\Connection;
@@ -47,11 +50,16 @@ class WorldChestRepair
         return $bus->execute($user, $key, 'world.chest.repair', $payload, $quote, $revisions, function (array $input, array $terms, string $operation) use ($user, $bus) {
             $p = $this->context($user, $input);
             if ($p['repair']['reasons']) throw new GameError('REPAIR_UNAVAILABLE', implode(' ', $p['repair']['reasons']));
-            if ($this->equipment($p['repair']) !== $terms['instance_ids'] || $p['repair']['materials'] !== $terms['repair']['materials'] || $p['repair']['restore'] !== $terms['repair']['restore']) throw new GameError('REPAIR_CHANGED', 'Условия ремонта изменились. Обновите расчёт.');
+            // Persisted quotes sort object keys. Material order, quantities and scalar types must still match.
+            if ($this->equipment($p['repair']) !== $terms['instance_ids']
+                || CanonicalJson::encode($p['repair']['materials']) !== CanonicalJson::encode($terms['repair']['materials'])
+                || $p['repair']['restore'] !== $terms['repair']['restore']) {
+                throw new GameError('REPAIR_CHANGED', 'Условия ремонта изменились. Обновите расчёт.');
+            }
             $p['store']->operationId = $operation;
             (new ChestRepair($p['store']))->repair($user, (int)$p['row']['id'], (int)$p['row']['item_id']);
             $backpack = (new CanonicalInventory($p['store']))->backpack($user);
-            $result = ['changed_storage_ids' => array_values(array_unique(array_filter([(int)$p['inner']['id'], (int)$p['outer']['id'], $backpack ? (int)$backpack['id'] : null]))),
+            $result = ['changed_storage_ids' => WorldChanges::ids(array_filter([(int)$p['inner']['id'], (int)$p['outer']['id'], $backpack ? (int)$backpack['id'] : null])),
                 'changed_node_ids' => $p['outer']['node_id'] === null ? [] : [(int)$p['outer']['node_id']]];
             $bus->emit($operation, $user, 'chest.repaired', ['inventory_id' => (int)$p['row']['id']]);
             return $result;
