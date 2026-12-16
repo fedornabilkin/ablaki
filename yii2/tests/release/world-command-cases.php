@@ -147,7 +147,8 @@ final class WorldCommandCases
 
     public function buyHouse(array $options = []): object
     {
-        $this->fund($this->site, 9001);
+        // The PostgreSQL concurrency fixture leaves 10 Cr. Keep funds for the subsequent repair.
+        $this->fund($this->site, 9001, '5');
         return $this->quoted("nodes/$this->site/premises-buy", ['offer_id' => $this->houseOffer($options)], 'craft-test');
     }
 }

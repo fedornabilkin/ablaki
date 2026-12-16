@@ -27,4 +27,6 @@ return static function (WorldCommandCases $api): void {
         && in_array($home->building_id, $leave->changed_node_ids, true), 'lodging changes both room and house');
     $offer = (int)(new \yii\db\Query())->from('world_premises_offer')->where(['settlement_id' => $city, 'status' => 'published'])->max('id', $db);
     $api->quoted("nodes/$city/premises-withdraw", ['offer_id' => $offer]);
+    $withdrawn = $api->request("nodes/$api->site/premises-buy-preview", ['offer_id' => $offer], 'craft-test', 404);
+    economyCheck($withdrawn->code === 'PREMISES_OFFER_UNAVAILABLE', 'a withdrawn offer cannot be purchased again');
 };

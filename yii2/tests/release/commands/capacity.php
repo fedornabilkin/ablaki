@@ -7,7 +7,10 @@ return static function (WorldCommandCases $api): void {
     if ($api->forest === null) {
         $house = $api->buyHouse(['area' => 3, 'expansion_limit' => 2, 'expansion_base_price' => '1.0000']);
         $expand = ['quantity' => 1, 'top_up' => true];
-        $api->quoted("nodes/$house->room_id/equipment-expand", $expand);
+        $path = "nodes/$house->room_id/equipment-expand";
+        $api->quoted($path, $expand);
+        economyCheck($api->request("$path-preview", $expand, 'craft-test', 422)->code === 'EXPANSION_LIMIT',
+            'another purchase cannot exceed the room limit');
         return;
     }
     $warehouse = $api->id('fixture-warehouse');
