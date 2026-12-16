@@ -67,7 +67,9 @@ final class EconomyStorage
             if ($this->db->createCommand()->update('craft_storage', $values, ['id' => $id, 'revision' => $storage['revision']])->execute() !== 1) throw new \RuntimeException('Storage changed.');
             $this->db->createCommand()->insert('world_storage_expansion', ['user_id' => $user, 'storage_id' => $id, 'code' => $code, 'capacity_before' => $terms['capacity_before'],
                 'capacity_after' => $next, 'price_cr' => $terms['price_cr'], 'profile_id' => EconomyRuntime::current($this->db)['id'], 'operation_id' => $operation, 'created_at' => time()])->execute();
-            $result = ['changed_storage_ids' => [$id], 'changed_node_ids' => $storage['node_id'] === null ? [] : [(int)$storage['node_id']], 'capacity_after' => $next, 'paid_cr' => $terms['price_cr']];
+            $result = ['changed_storage_ids' => [$id]]
+                + WorldChanges::affected($storage['node_id'] === null ? [] : [(int)$storage['node_id']])
+                + ['capacity_after' => $next, 'paid_cr' => $terms['price_cr']];
             $bus->emit($operation, $user, 'world.storage.expanded', $result); return $result;
         });
     }

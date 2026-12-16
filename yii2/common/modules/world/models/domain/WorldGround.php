@@ -87,7 +87,7 @@ final class WorldGround
                     'actor' => ['id' => $user, 'name' => $name], 'items' => [['code' => $item['code'], 'name' => $item['name'], 'quantity' => $quantity]]]);
             }
         }
-        return ['quantity' => $quantity, 'changed_node_ids' => [$node]];
+        return ['quantity' => $quantity] + WorldChanges::affected([$node]);
     }
 
     public function pack(int $user): array

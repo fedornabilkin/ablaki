@@ -13,6 +13,7 @@ final class WorldCommandCases
         66 => 'orders',
         71 => 'housing',
         81 => 'inventory',
+        86 => 'capacity',
     ];
     private const LEGACY = [
         41 => 'buildings',
@@ -20,6 +21,7 @@ final class WorldCommandCases
         56 => 'gardens',
         71 => 'housing',
         76 => 'shelters',
+        86 => 'capacity',
     ];
 
     public function __construct(public readonly Connection $db, public readonly int $site, public readonly ?int $forest = null) {}
