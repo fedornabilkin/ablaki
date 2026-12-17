@@ -3257,7 +3257,7 @@
       "created": 1791009594237,
       "url": "{{ _.baseUrl }}/v1/world/nodes/{{ _.world_node_id }}/economy",
       "name": "GET /world/nodes/{id}/economy",
-      "description": "У владельца include=grant_targets запрашивает дерево budget_tree с собственным budget, свободным available и массивом children каждого узла. Суммы child_balances исключают корень. Получатели переводов перечислены в grant_targets.",
+      "description": "Владелец получает budget_tree с собственными суммами budget и available, признаком can_receive и массивом children у каждого узла. В other_recipients приходят доступные получатели вне ветви.",
       "method": "GET",
       "body": {},
       "parameters": [
@@ -3268,7 +3268,7 @@
         },
         {
           "name": "include",
-          "value": "grant_targets",
+          "value": "budget_tree",
           "disabled": false
         }
       ],
@@ -4447,9 +4447,9 @@
       "parentId": "fld_d6f58c89543b181b7c51c6abb1e2af59",
       "modified": 1791009594237,
       "created": 1791009594237,
-      "url": "{{ _.baseUrl }}/v1/world/notifications",
-      "name": "GET /world/notifications",
-      "description": "Recipient authorization is independent of world-manage. Search/count/page share one snapshot. No raw outbox payload, owner financial metadata or node link in the response.",
+      "url": "{{ _.baseUrl }}/v1/notifications",
+      "name": "GET /notifications — поиск по уведомлениям",
+      "description": "Страница уведомлений текущего пользователя с фильтрами, _meta и общим unread_count.",
       "method": "GET",
       "body": {},
       "parameters": [
@@ -4481,41 +4481,6 @@
         "disabled": false
       },
       "metaSortKey": 139,
-      "isPrivate": false,
-      "settingStoreCookies": true,
-      "settingSendCookies": true,
-      "settingDisableRenderRequestBody": false,
-      "settingEncodeUrl": true,
-      "settingRebuildPath": true,
-      "settingFollowRedirects": "global",
-      "_type": "request"
-    },
-    {
-      "_id": "req_e22969b4fedc4d582d2dd9fe5f472b80",
-      "parentId": "fld_d6f58c89543b181b7c51c6abb1e2af59",
-      "modified": 1791009594237,
-      "created": 1791009594237,
-      "url": "{{ _.baseUrl }}/v1/world/notifications/{{ _.world_notification_id }}/read",
-      "name": "POST /world/notifications/{id}/read",
-      "description": "POST without quote. Repeating preserves the original read_at. Missing or foreign notification returns 404. Сначала выполните preview, затем перенесите quote_id и expected_revisions. Для новой команды задайте новый world_request_key; при повторе используйте прежний ключ и тело.",
-      "method": "POST",
-      "body": {
-        "mimeType": "application/json",
-        "text": "{}"
-      },
-      "parameters": [],
-      "headers": [
-        {
-          "name": "Content-Type",
-          "value": "application/json"
-        }
-      ],
-      "authentication": {
-        "type": "bearer",
-        "token": "{{ _.bearer }}",
-        "disabled": false
-      },
-      "metaSortKey": 140,
       "isPrivate": false,
       "settingStoreCookies": true,
       "settingSendCookies": true,
@@ -6655,36 +6620,10 @@
       "created": 1791009594237,
       "url": "{{ _.baseUrl }}/v1/world",
       "name": "GET /world",
-      "description": "",
+      "description": "Домашняя ветвь с картой выбранного объекта. Версия дерева 2. Если мир закрыт или ещё пуст, world и focus_id равны null.",
       "method": "GET",
       "body": {},
-      "parameters": [
-        {
-          "name": "page",
-          "value": "1",
-          "disabled": false
-        },
-        {
-          "name": "per-page",
-          "value": "20",
-          "disabled": false
-        },
-        {
-          "name": "q",
-          "value": "",
-          "disabled": true
-        },
-        {
-          "name": "type",
-          "value": "WORLD",
-          "disabled": true
-        },
-        {
-          "name": "bbox",
-          "value": "-5,-5,5,5",
-          "disabled": true
-        }
-      ],
+      "parameters": [],
       "headers": [],
       "authentication": {
         "type": "bearer",
@@ -6708,7 +6647,7 @@
       "created": 1791009594237,
       "url": "{{ _.baseUrl }}/v1/world/nodes/{{ _.world_node_id }}",
       "name": "GET /world/nodes/{id}",
-      "description": "Общий DTO ноды: одинаковые details.condition,max_condition,repair_active и actions; extensions объявляет дополнительные блоки огорода, шахты, ночлега. include=map возвращает единый экран, без отдельной загрузки по виду объекта.",
+      "description": "Карточка узла. Прочность и ремонт находятся в details. Поле extensions перечисляет доступные разделы. Дерево и карту возвращает /navigation.",
       "method": "GET",
       "body": {},
       "parameters": [],
@@ -6772,33 +6711,6 @@
         "disabled": false
       },
       "metaSortKey": 209,
-      "isPrivate": false,
-      "settingStoreCookies": true,
-      "settingSendCookies": true,
-      "settingDisableRenderRequestBody": false,
-      "settingEncodeUrl": true,
-      "settingRebuildPath": true,
-      "settingFollowRedirects": "global",
-      "_type": "request"
-    },
-    {
-      "_id": "req_0bf0a5f4915f1269b00d77ccf2c79fe5",
-      "parentId": "fld_ea15edb61c8ffcbe49e62c342cd39e5c",
-      "modified": 1791009594237,
-      "created": 1791009594237,
-      "url": "{{ _.baseUrl }}/v1/world/nodes/{{ _.world_node_id }}/map",
-      "name": "GET /world/nodes/{id}/map",
-      "description": "\n\n2026-10-09: карта возвращает названия, иконки и characteristics размещённых предметов в equipment_cells; inventory_id/storage_id доступны владельцу. Возврат в рюкзак использует transfer-preview + transfer. Хранилища подписаны названием объекта; закрытые ячейки карты недоступны для размещения. Денежный контракт сохраняет точность четырёх знаков, интерфейс округляет до десятых.\n2026-10-29: public work/purchases grant no map expansion rights. Hide exploration/purchase controls when node is not owned or can_expand is false; the server still rechecks ownership.",
-      "method": "GET",
-      "body": {},
-      "parameters": [],
-      "headers": [],
-      "authentication": {
-        "type": "bearer",
-        "token": "{{ _.bearer }}",
-        "disabled": false
-      },
-      "metaSortKey": 210,
       "isPrivate": false,
       "settingStoreCookies": true,
       "settingSendCookies": true,
@@ -6955,7 +6867,7 @@
       "created": 1791009594237,
       "url": "{{ _.baseUrl }}/v1/world/nodes/{{ _.world_node_id }}/navigation",
       "name": "GET /world/nodes/{id}/navigation",
-      "description": "",
+      "description": "Дерево версии 2. У узла с id = focus_id в children находятся объекты на карте, в map.cells и map.equipment_cells — сведения о клетках. Признак children_loaded показывает полноту списка детей.",
       "method": "GET",
       "body": {},
       "parameters": [],
@@ -10471,14 +10383,14 @@
       "modified": 1791009594237,
       "created": 1791009594237,
       "url": "{{ _.baseUrl }}/v1/world",
-      "name": "GET /world?view=home — страница одним запросом",
-      "description": ", Screen. Узел, хлебные крошки, соседи, карта и capabilities одним запросом.",
+      "name": "GET /world?view=path",
+      "description": "Путь от корня до выбранного объекта для навигации. Без выборки соседей, дочерних объектов и клеток карты.",
       "method": "GET",
       "body": {},
       "parameters": [
         {
           "name": "view",
-          "value": "home",
+          "value": "path",
           "disabled": false
         }
       ],
@@ -10504,14 +10416,14 @@
       "modified": 1791009594237,
       "created": 1791009594237,
       "url": "{{ _.baseUrl }}/v1/world/nodes/{{ _.world_node_id }}/navigation",
-      "name": "GET /world/nodes/{id}/navigation?include=map — страница одним запросом",
-      "description": "Screen. Узел, хлебные крошки, соседи, карта и capabilities одним запросом. owner.user содержит публичные id, username, is_online либо null; личные данные и баланс не передаются. include=tree возвращает вложенную проекцию с тем же owner. Архивные объекты и потомки архивных предков исключены, включая аккаунты с world-manage. Прямая ссылка на отменённую стройку возвращает NODE_NOT_FOUND (404).",
+      "name": "GET /world/nodes/{id}/navigation?view=path",
+      "description": "Путь от корня до выбранного объекта для навигации. Без выборки соседей, дочерних объектов и клеток карты.",
       "method": "GET",
       "body": {},
       "parameters": [
         {
-          "name": "include",
-          "value": "map",
+          "name": "view",
+          "value": "path",
           "disabled": false
         }
       ],
@@ -11861,74 +11773,6 @@
         "token": "{{ _.bearer }}"
       },
       "metaSortKey": 30.036,
-      "isPrivate": false,
-      "settingStoreCookies": true,
-      "settingSendCookies": true,
-      "settingDisableRenderRequestBody": false,
-      "settingEncodeUrl": true,
-      "settingRebuildPath": true,
-      "settingFollowRedirects": "global",
-      "_type": "request"
-    },
-    {
-      "_id": "req_world_common_screen_20261009",
-      "parentId": "fld_ea15edb61c8ffcbe49e62c342cd39e5c",
-      "modified": 1791009594237,
-      "created": 1791009594237,
-      "url": "{{ _.baseUrl }}/v1/world/nodes/{{ _.world_node_id }}",
-      "name": "GET — Общий экран ноды с картой",
-      "description": "Общий DTO ноды: одинаковые details.condition,max_condition,repair_active и actions; extensions объявляет дополнительные блоки огорода, шахты, ночлега. include=map возвращает единый экран, без отдельной загрузки по виду объекта.",
-      "method": "GET",
-      "body": {},
-      "parameters": [
-        {
-          "id": "pair_common_map_20261009",
-          "name": "include",
-          "value": "map",
-          "disabled": false
-        }
-      ],
-      "headers": [],
-      "authentication": {
-        "type": "bearer",
-        "token": "{{ _.bearer }}",
-        "disabled": false
-      },
-      "metaSortKey": 208,
-      "isPrivate": false,
-      "settingStoreCookies": true,
-      "settingSendCookies": true,
-      "settingDisableRenderRequestBody": false,
-      "settingEncodeUrl": true,
-      "settingRebuildPath": true,
-      "settingFollowRedirects": "global",
-      "_type": "request"
-    },
-    {
-      "_id": "req_world_nested_screen_20261009",
-      "parentId": "fld_ea15edb61c8ffcbe49e62c342cd39e5c",
-      "modified": 1791009594237,
-      "created": 1791009594237,
-      "url": "{{ _.baseUrl }}/v1/world/nodes/{{ _.world_node_id }}",
-      "name": "GET · Вложенное дерево мира для экрана",
-      "description": "Открытая ветвь мира: children, geo, state, construction, owner, map. children_loaded отмечает полную загрузку прямых детей. Собирается пакетно, без полной загрузки мира.",
-      "method": "GET",
-      "body": {},
-      "parameters": [
-        {
-          "id": "pair_common_map_20261009",
-          "name": "include",
-          "value": "tree",
-          "disabled": false
-        }
-      ],
-      "headers": [],
-      "authentication": {
-        "type": "bearer",
-        "token": "{{ _.bearer }}",
-        "disabled": false
-      },
-      "metaSortKey": 208,
       "isPrivate": false,
       "settingStoreCookies": true,
       "settingSendCookies": true,
@@ -13744,7 +13588,7 @@
       "parentId": "fld_d6f58c89543b181b7c51c6abb1e2af59",
       "modified": 1791009594237,
       "created": 1791009594237,
-      "url": "{{ baseUrl }}/v1/notifications/1/read",
+      "url": "{{ baseUrl }}/v1/notifications/{{ _.world_notification_id }}/read",
       "name": "Общий центр: прочитать запись",
       "description": "Замените ID своей записи.",
       "method": "POST",
