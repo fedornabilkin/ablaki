@@ -1,6 +1,7 @@
 <?php
 // Upgrade an isolated populated world with an open receipt AND an unpaid deduction.
 require __DIR__ . '/world-forum80.php';
+require_once __DIR__ . '/fixtures/world-tree.php';
 
 use common\modules\world\models\domain\WorldAccessPolicy;
 use common\modules\world\modules\economy\models\domain\{BudgetCollection, BudgetRules, BudgetSpending, CollectionPolicy, EconomyHierarchy, HierarchyFinanceReport, NodeFinanceReport, TreasuryLedger};
@@ -100,9 +101,10 @@ $key = bin2hex(random_bytes(16));
 $funded = $economy->invest(9002, $key, $input);
 checkCraft($funded === $economy->invest(9002, $key, $input) && $wallet()->compare($walletBefore->subtract(Money::parse('5'))) === 0
     && $balance($parent)->compare($start->add(Money::parse('5'))) === 0, 'direct contribution debits the wallet exactly once after a retry');
-$targets = array_column($economy->view(9001, $parent, 1, true)['grant_targets'], null, 'id');
-checkCraft(isset($targets[$node]) && $targets[$node]['parent_id'] === null && !isset($targets[$parent]), 'recipient list contains the owned child and excludes the source');
-checkCraft(!$economy->view(9002, $parent, 1, true)['grant_targets'], 'another user cannot enumerate grant recipients');
+$branchRows = fn(int $id) => FixtureNavigationVisitor::rows($economy->view(9001, $id, 1, true)['budget_tree']);
+$targets = $branchRows($parent);
+checkCraft($targets[$node]->can_receive && !$targets[$parent]->can_receive, 'an owned child may receive a grant but the source cannot');
+checkCraft($economy->view(9002, $parent, 1, true)['budget_tree'] === null, 'another user cannot enumerate grant recipients');
 $grant = ['source_node_id' => $parent, 'destination_node_id' => $node, 'amount' => '3.0000', 'purpose' => 'На развитие'];
 $key = bin2hex(random_bytes(16)); $start = $balance($node);
 $beforeGrant = $balance($parent);
@@ -126,8 +128,8 @@ checkCraft($paid === $grants->execute(9001, $key, $grant) && $balance($node)->co
 $nested = $db->transaction(fn() => $tree->create(['code' => 'grant-fixture-house', 'slug' => 'grant-fixture-house', 'name' => 'Nested house',
     'node_type' => 'BUILDING', 'parent_id' => $node, 'owner_user_id' => 9001, 'visibility' => 'private'], ['building_kind' => 'house', 'operational_status' => 'active']));
 $db->transaction(fn() => $hierarchy->provision((int)$nested['id'], $operationId()));
-$targets = array_column($economy->view(9001, $parent, 1, true)['grant_targets'], null, 'id');
-checkCraft($targets[$nested['id']]['parent_id'] === $node, 'eligible nested budget is attached to its own branch');
+$targets = $branchRows($parent);
+checkCraft($targets[$nested['id']]->can_receive && in_array((int)$nested['id'], $targets[$node]->childIds, true), 'eligible nested budget is attached to its own branch');
 try {
     $grants->execute(9001, bin2hex(random_bytes(16)), array_merge($grant, ['amount' => '900000.0000']));
     throw new RuntimeException('Overspending was accepted');
@@ -140,17 +142,16 @@ $fund = fn(int $id, string $value) => $economy->invest(9002, bin2hex(random_byte
 $fund($child, '1.2345');
 $childBudget = (int)$hierarchy->accounts($child)['budget']['id'];
 $db->transaction(fn() => $spending->reserve($childBudget, Money::parse('0.25'), 'Стройка', $operationId()));
-$summary = fn(int $id) => $economy->view(9001, $id, 1, true)['child_balances'];
-checkCraft($summary($node) === ['budget' => '1.2345', 'available' => '0.9845', 'levels' => [1]]
-    && $summary($child) === null, 'only a parent shows the descendant total and the free portion, excluding itself');
-checkCraft($economy->view(9002, $parent, 1, true)['child_balances'] === null, 'no disclosure of another owner’s child balances');
+$leaf = $branchRows($node)[$child];
+checkCraft($leaf->budget === '1.2345' && $leaf->available === '0.9845' && !$leaf->childIds,
+    'an owned leaf reports its balance net of reserves');
 $tx = $db->beginTransaction();
 try {
     // The levy recipient can differ from the physical parent. It must not move this budget.
     $subject = fn(int $id) => (new Query())->select('id')->from('economy_subject')->where(['node_id' => $id])->scalar($db);
     $db->createCommand()->update('economy_parent_history', ['parent_subject_id' => $subject($parent)],
         ['subject_id' => $subject($child), 'effective_to' => null])->execute();
-    checkCraft($summary($node) === ['budget' => '1.2345', 'available' => '0.9845', 'levels' => [1]],
+    checkCraft($branchRows($node)[$child] == $leaf,
         'a different levy recipient must not hide a physical child from the balance');
     $view = $economy->view(9001, $parent, 1, true);
     $branch = array_column($view['budget_tree']['children'], null, 'id')[$node];
@@ -162,8 +163,9 @@ try {
         $db->createCommand()->update('economy_account', ['amount' => '900000000000000', 'reserved' => '0'],
             ['id' => $hierarchy->accounts($node)['budget']['id']])->execute();
         $db->createCommand()->update('world_node', ['owner_user_id' => 9002], ['id' => $gardenId])->execute();
-        checkCraft($summary($parent) === ['budget' => '900000000000001.2345', 'available' => '900000000000000.9845', 'levels' => [1, 2]],
-            'a wide branch total keeps the exact fraction and the reservation');
+        $rows = $branchRows($parent);
+        checkCraft($rows[$node]->budget === '900000000000000.0000' && $rows[$child]->available === '0.9845',
+            'a wide branch preserves the exact amounts at both depths');
     }
 } finally {
     $tx->rollBack();
@@ -190,11 +192,9 @@ $gardenBudget = (int)$hierarchy->accounts($gardenId)['budget']['id'];
 $gardenHold = $db->transaction(fn() => $spending->reserve($gardenBudget, $gardenFree, 'Работы в огороде', $operationId()));
 $quote = $collection->preview(9001, $second);
 $db->createCommand()->update('world_node', ['owner_user_id' => 9002], ['id' => $node])->execute();
-$hiddenBranch = $economy->view(9001, $parent, 1, true);
-checkCraft($hiddenBranch['child_balances']['budget'] === $balance($gardenId)->decimal()
-    && $hiddenBranch['child_balances']['available'] === '0.0000'
-    && !in_array($node, array_column($hiddenBranch['budget_tree']['children'], 'id'), true)
-    && !in_array($child, array_column($hiddenBranch['grant_targets'], 'id'), true),
+$hiddenBranch = $branchRows($parent);
+checkCraft($hiddenBranch[$gardenId]->budget === $balance($gardenId)->decimal()
+    && $hiddenBranch[$gardenId]->available === '0.0000' && !isset($hiddenBranch[$node]) && !isset($hiddenBranch[$child]),
     'a foreign intermediate node hides its entire branch without hiding an unrelated garden');
 try {
     $confirm($second, $quote, bin2hex(random_bytes(16)));
@@ -219,7 +219,7 @@ checkCraft($paid['amount'] === '1.9845' && $paid['changed_node_ids'] === [$paren
     && $balance($node)->compare($oldDirect) === 0 && $balance($child)->decimal() === '0.2500'
     && $balance($parent)->compare($oldParent->add(Money::parse('1.9845'))) === 0 && $before === $total(),
     'one exact level credits the parent, preserves reserves and skips the intermediate account');
-checkCraft($confirm($second, $quote, $key) === $paid && $summary($node)['available'] === '0.0000',
+checkCraft($confirm($second, $quote, $key) === $paid && $branchRows($node)[$child]->available === '0.0000',
     'retry returns the same receipt and does not drain a reserve');
 $received = (new NodeFinanceReport($db, $flags))->view(9001, $parent, 1, '', 'budget_collection', 'incoming');
 $afterCollection = $branchTotals();
@@ -232,7 +232,8 @@ $fund($child, '0.0001');
 $quote = $collection->preview(9001, $all);
 $before = $total();
 $oldParent = $balance($parent);
-$available = $summary($parent)['available'];
+$available = $quote['terms']['amount'];
+$unpaid = $branchRows($parent);
 $key = bin2hex(random_bytes(16));
 fixtureTrigger($db, 'reject_collection', 'INSERT', 'economy_transfer', null, "NEW.kind = 'budget_collection' AND NEW.source_account_id = $childBudget");
 try {
@@ -240,13 +241,13 @@ try {
     throw new RuntimeException('Ignored collection transfer was accepted');
 } catch (RuntimeException $e) {
     checkCraft($e->getMessage() === 'Budget transfer write failed.' && $balance($parent)->compare($oldParent) === 0
-        && $balance($node)->compare($oldDirect) === 0 && $summary($parent)['available'] === $available,
+        && $balance($node)->compare($oldDirect) === 0 && $branchRows($parent) == $unpaid,
         'failure of the last transfer rolls back the entire collection');
 } finally {
     dropFixtureTrigger($db, 'reject_collection', 'economy_transfer');
 }
 $paid = $confirm($all, $quote, $key);
-checkCraft($paid['amount'] === $available && $before === $total() && $summary($parent)['available'] === '0.0000'
+checkCraft($paid['amount'] === $available && $before === $total() && $branchRows($parent)[$node]->available === '0.0000'
     && $balance($parent)->compare($oldParent->add(Money::parse($available))) === 0
     && $balance($child)->decimal() === '0.2500' && $balance($gardenId)->decimal() === '0.5000'
     && (int)(new Query())->from('economy_transfer')->where(['operation_id' => $paid['operation_id'], 'kind' => 'budget_collection'])->count('*', $db) === $paid['count'],
@@ -260,12 +261,12 @@ $fund($child, '2.0002');
 $fund($deep, '4.0004');
 $two = BudgetCollection::input($parent, 'first_two');
 $quote = $collection->preview(9001, $two);
-checkCraft($summary($parent)['available'] === '7.0007'
+checkCraft($collection->preview(9001, $all)['terms']['amount'] === '7.0007'
     && $collection->preview(9001, BudgetCollection::input($parent, 1))['terms']['amount'] === '1.0001'
     && $quote['terms']['amount'] === '3.0003' && $quote['terms']['count'] === 2,
     'one, first two and all levels use the same physical branch and ignore reserves');
 $paid = $confirm($two, $quote, bin2hex(random_bytes(16)));
 checkCraft($paid['amount'] === '3.0003' && $balance($child)->decimal() === '0.2500'
-    && $balance($deep)->decimal() === '4.0004' && $summary($parent)['available'] === '4.0004',
+    && $balance($deep)->decimal() === '4.0004' && $collection->preview(9001, $all)['terms']['amount'] === '4.0004',
     'first two levels collect children and grandchildren without touching deeper accounts');
 echo "Unified budget checks passed.\n";

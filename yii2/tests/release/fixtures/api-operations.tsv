@@ -275,7 +275,6 @@ POST	v1/world/nodes/<id:\d+>/housing-lodge	world/api-housing/housing-execute	*	b
 POST	v1/world/nodes/<id:\d+>/housing-lodge-preview	world/api-housing/housing-preview	*	bearer
 POST	v1/world/nodes/<id:\d+>/invest	world/api-budget/invest	*	bearer
 POST	v1/world/nodes/<id:\d+>/invest-preview	world/api-budget/invest-preview	*	bearer
-GET	v1/world/nodes/<id:\d+>/map	world/api-node/map	GET	bearer
 POST	v1/world/nodes/<id:\d+>/map-buy	world/api-node/map-buy	*	bearer
 POST	v1/world/nodes/<id:\d+>/map-buy-preview	world/api-node/map-buy-preview	*	bearer
 POST	v1/world/nodes/<id:\d+>/map-explore	world/api-node/map-explore	*	bearer
@@ -333,8 +332,6 @@ POST	v1/world/nodes/<id:\d+>/warehouse-expand	world/api-warehouse/warehouse-expa
 POST	v1/world/nodes/<id:\d+>/warehouse-expand-preview	world/api-warehouse/warehouse-expand-preview	*	bearer
 GET	v1/world/notification-preferences	world/api-notification/notification-preferences	*	bearer
 POST	v1/world/notification-preferences	world/api-notification/notification-configure	*	bearer
-GET	v1/world/notifications	world/api-notification/notifications	*	bearer
-POST	v1/world/notifications/<id:\d+>/read	world/api-notification/notification-read	*	bearer
 GET	v1/world/objects	world/object-api/index	GET	bearer
 GET	v1/world/objects/<id:\d+>	world/object-api/view	GET	bearer
 GET	v1/world/objects/<id:\d+>/budget	world/account-api/view	GET	bearer

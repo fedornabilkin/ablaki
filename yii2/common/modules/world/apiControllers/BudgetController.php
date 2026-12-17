@@ -10,7 +10,7 @@ class BudgetController extends LegacyController
     public function actionEconomy($id): array
     {
         if (!Yii::$app->request->isGet) throw new \yii\web\MethodNotAllowedHttpException('Используйте GET.');
-        return (new \common\modules\world\modules\economy\models\domain\NodeEconomy(Yii::$app->db, $this->flags()))->view((int)Yii::$app->user->id, $this->id($id), $this->id(Yii::$app->request->get('page', 1)), Yii::$app->request->get('include') === 'grant_targets');
+        return (new \common\modules\world\modules\economy\models\domain\NodeEconomy(Yii::$app->db, $this->flags()))->view((int)Yii::$app->user->id, $this->id($id), $this->id(Yii::$app->request->get('page', 1)), Yii::$app->request->get('include') === 'budget_tree');
     }
     private function transferConfirmation(array $body, string $amount): array
     {

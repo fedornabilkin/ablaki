@@ -1,7 +1,6 @@
 <?php
 namespace common\modules\world\models\domain;
 
-use common\modules\world\modules\economy\models\domain\FinanceReadSnapshot;
 use common\modules\world\support\GameError;
 use common\modules\world\support\Locks;
 use yii\db\Connection;
@@ -87,26 +86,6 @@ class WorldNotifications
         ]) !== null;
     }
 
-    public function listing(int $user, int $page, string $search, string $status, string $type): array
-    {
-        return (new FinanceReadSnapshot($this->db))->run(function () use ($user, $page, $search, $status, $type) {
-            $this->flags->requireFlag('world_read');
-            return WorldNotificationView::page($this->db, $user, $page, $search, $status, $type, [WorldNotificationView::class, 'present']);
-        });
-    }
-    public function read(int $user, int $id): array
-    {
-        $this->flags->requireFlag('world_read');
-        return $this->db->transaction(function () use ($user, $id) {
-            (new Locks($this->db))->owners([$user]);
-            $row = (new Query())->from('game_notification')->where(['id' => $id, 'user_id' => $user])->one($this->db);
-            if (!$row) throw new GameError('NOTIFICATION_NOT_FOUND', 'Уведомление не найдено.', 404);
-            $at = $row['read_at'] === null ? time() : (int)$row['read_at'];
-            if ($row['read_at'] === null && $this->db->createCommand()->update('game_notification', ['read_at' => $at], ['id' => $id, 'user_id' => $user, 'read_at' => null])->execute() !== 1) throw new \RuntimeException('Notification read update failed.');
-            if ($row['read_at'] === null) (new WorldActivity($this->db))->inboxChanged($user);
-            return ['id' => $id, 'read_at' => $at];
-        });
-    }
     public function preferences(int $user): array
     {
         $this->flags->requireFlag('world_read'); $items = [];

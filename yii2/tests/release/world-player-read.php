@@ -182,9 +182,9 @@ $db->createCommand()->insert('game_notification', $legacy)->execute();
 $items = $center->listing(1, null)['items'];
 $check($items[0]['body'] === $legacy['body'] && $items[1]['body'] === 'Постройка готова к использованию.', 'history preserves legacy copy and renders new facts');
 $check($center->listing(2, null)['items'] === [], 'personal stories belong to the recipient');
-$search = $notices->listing(1, 1, 'ГОТОВА', 'unread', 'construction');
+$search = $center->page(1, 1, 'ГОТОВА', 'unread', 'construction');
 $check($search['_meta']['totalCount'] === 1 && $search['items'][0]['title'] === $items[1]['title'], 'search matches the rendered notice only');
-$check($notices->listing(1, 1, 'Сохранённое', 'all', '')['items'][0]['body'] === $legacy['body'], 'legacy wording stays searchable');
+$check($center->page(1, 1, 'Сохранённое', 'all', '')['items'][0]['body'] === $legacy['body'], 'legacy wording stays searchable');
 $read = $center->read(1, $items[1]['id']);
 $check($read['item']['body'] === $items[1]['body'] && $read['item']['read_at'] !== null && $read['unread_count'] === 1, 'marking a fact-based notice read returns the same text');
 $filtered = $center->page(1, 1, 'ГОТОВА', 'read', 'construction');
@@ -195,7 +195,7 @@ $check($center->page(2, 1, '', 'all', '')['items'] === [] && $center->page(1, 1,
 $check($center->page(1, 2, '', 'all', '')['items'] === [] && $center->page(1, 1, 'ГОТОВА', 'unread', '')['items'] === [],
     'full inbox paginates filtered rows and removes read notices from unread results');
 $db->createCommand()->update('game_outbox', ['event_type' => 'world.future'], ['id' => $event['id']])->execute();
-$fallback = $notices->listing(1, 1, 'новое уведомление', 'read', '')['items'];
+$fallback = $center->page(1, 1, 'новое уведомление', 'read', '')['items'];
 $check(count($fallback) === 1 && $fallback[0]['title'] === 'Событие мира', 'the fallback for an unknown event is searchable');
 
 $db->createCommand()->update('world_node', ['status' => 'active'], ['id' => 6])->execute();
@@ -243,7 +243,7 @@ $db->createCommand()->insert('game_outbox', $repair)->execute();
 $db->transaction(fn() => $notices->consume([], $repair + ['user_id' => 1]));
 $check($center->count(1)['unread_count'] === 1, 'legacy repairs do not generate late alerts');
 $db->transaction(fn() => $notices->consume(['activity' => $feed::context($db, 7)], $repair + ['user_id' => 1]));
-$check($notices->listing(1, 1, 'Ремонт', 'unread', 'construction')['items'][0]['title'] === 'Ремонт завершён'
+$check($center->page(1, 1, 'Ремонт', 'unread', 'construction')['items'][0]['title'] === 'Ремонт завершён'
     && $center->count(2)['unread_count'] === 0, 'a completed repair alerts only its owner under the construction preference');
 $db->createCommand()->insert('notification_preference', ['user_id' => 1, 'notification_type' => 'construction', 'channel' => 'in_app', 'enabled' => 0])->execute();
 $unread = $center->count(1);

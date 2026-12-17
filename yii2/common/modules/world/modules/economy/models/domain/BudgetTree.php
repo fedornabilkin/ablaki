@@ -57,7 +57,7 @@ final class BudgetTree
                 : in_array($row['node_type'], ['ROOM', 'BED'], true) || $row['building_kind'] === 'warehouse';
             if ($leaf) continue; // Structural leaves share their parent's account.
             if ($row['distance'] === null) {
-                if (isset($row['history_id'], $row['account_id'])) $other[] = ['id' => $id, 'name' => $row['name'], 'parent_id' => null];
+                if (isset($row['history_id'], $row['account_id'])) $other[] = ['id' => $id, 'name' => $row['name']];
                 continue;
             }
             $nodes[$id] = $row;

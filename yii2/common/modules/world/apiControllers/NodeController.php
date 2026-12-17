@@ -75,19 +75,8 @@ class NodeController extends LegacyController
         $result['current'] = $service->withNames($user,$result['current']);
         return $result;
     }
-    public function actionIndex(): array
-    {
-        if (Yii::$app->request->get('view') === 'home') return $this->page(null);
-        $capabilities = $this->flags()->capabilities();
-        $result = ['contract_version' => 1, 'server_time' => time(), 'capabilities' => $capabilities, 'world' => null, 'regions' => ['items' => [], '_meta' => ['totalCount' => 0, 'pageCount' => 0, 'currentPage' => 1, 'perPage' => 20]]];
-        if (!$capabilities['world_read']) return $result;
-        $registry = \common\modules\world\models\Registry::active();
-        if (!$registry['active_world_id']) return $result;
-        $reader = $this->reader(); $id = (int)$registry['active_world_id'];
-        $result['home_node_id'] = \common\modules\world\models\domain\WorldHome::node(Yii::$app->db, (int)Yii::$app->user->id, $id);
-        $result['world'] = $reader->node($id); $result['regions'] = $reader->children($id, Yii::$app->request->queryParams);
-        return $result;
-    }
+    public function actionIndex(): array { return $this->screen(null); }
+
     private function campsiteActions(array $node): ?array
     {
         if ($node['type'] !== 'PLOT' || (((array)$node['details'])['plot_kind'] ?? null) !== 'campsite' || !$node['permissions']['storage']) return null;
@@ -102,28 +91,26 @@ class NodeController extends LegacyController
         return $node;
     }
     public function actionChildren($id): array { return $this->reader()->children($this->id($id), Yii::$app->request->queryParams); }
-    public function actionNavigation($id): array
+    public function actionNavigation($id): array { return $this->screen($this->id($id)); }
+
+    private function screen(?int $id): array
     {
-        $node = $this->id($id);
-        return in_array(Yii::$app->request->get('include'), ['map', 'tree'], true) ? $this->page($node) : $this->reader()->navigation($node);
-    }
-    /** An opt-in page envelope keeps older navigation/root clients compatible. */
-    private function page(?int $id): array
-    {
-        $page = (new \common\modules\world\modules\economy\models\domain\FinanceReadSnapshot(Yii::$app->db))->run(function () use ($id): array {
+        return (new \common\modules\world\modules\economy\models\domain\FinanceReadSnapshot(Yii::$app->db))->run(function () use ($id): array {
             $capabilities = $this->flags()->capabilities();
-            $result = ['contract_version' => 1, 'server_time' => time(), 'capabilities' => $capabilities, 'navigation' => null, 'map' => null];
-            if (!$capabilities['world_read']) return $result;
+            $screen = ['contract_version' => 1, 'tree_version' => 2, 'server_time' => time(),
+                'capabilities' => $capabilities, 'focus_id' => null, 'world' => null];
+            if (!$capabilities['world_read']) return $screen;
             if ($id === null) {
                 $world = \common\modules\world\models\Registry::worldId();
-                if (!$world) return $result;
+                if (!$world) return $screen;
                 $id = \common\modules\world\models\domain\WorldHome::node(Yii::$app->db, (int)Yii::$app->user->id, (int)$world) ?? (int)$world;
             }
-            return array_replace($result, (new WorldQuery(Yii::$app->db, $this->policy()))->page($id));
+            $screen['focus_id'] = $id;
+            $screen['world'] = (new WorldQuery(Yii::$app->db, $this->policy()))->snapshot($id, Yii::$app->request->get('view') === 'path');
+            return $screen;
         });
-        return Yii::$app->request->get('include') === 'tree' ? \common\modules\world\models\domain\WorldSnapshot::fromPage($page) : $page;
     }
-    public function actionMap($id): array { return $this->reader()->map($this->id($id)); }
+
     private function mapCellCommand($id, string $action, bool $preview): array
     {
         if (!Yii::$app->request->isPost) throw new \yii\web\MethodNotAllowedHttpException('Используйте POST.');

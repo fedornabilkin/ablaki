@@ -835,7 +835,10 @@ echo 'Node-context, single-builder and one-click lodging checks passed.' . PHP_E
     $shop = new \common\modules\world\models\domain\GardenHarvest($db, $flags); $shopState = $shop->state($freshUser, (int)$waterStorage['node_id']);
     economyCheck($shopState['npc_supply'] && !$shopState['owned_by_me'] && count($shopState['items']) === 1 && $shopState['items'][0]['quantity'] === 2 && $shopState['items'][0]['price'] === '2.0000' && !$shopState['items'][0]['spoiled'], 'actual hired output goes into the NPC mini-storage and receives a nonperishable public sale price');
     economyCheck($shopState['capacity'] === 5 && $shopState['slot_limit'] === 100, 'public stock response describes five slots of up to one hundred units');
-    economyCheck(!(new \common\modules\world\models\domain\WorldQuery($db, new \common\modules\world\models\domain\WorldAccessPolicy($freshUser)))->map((int)$waterNode->id)['can_expand'], 'public mining access never grants exploration or purchase rights over the NPC map');
+    require_once __DIR__ . '/fixtures/world-tree.php';
+    $mapReader = new \common\modules\world\models\domain\WorldQuery($db, new \common\modules\world\models\domain\WorldAccessPolicy($freshUser));
+    $waterMap = FixtureNavigationVisitor::rows($mapReader->snapshot((int)$waterNode->id));
+    economyCheck(!$waterMap[$waterNode->id]->map['can_expand'], 'public mining access never grants exploration or purchase rights over the NPC map');
     $saleInput = ['inventory_id' => $shopState['items'][0]['inventory_id'], 'quantity' => 1];
     $saleQuote = $shop->preview($freshUser, (int)$waterStorage['node_id'], 'buy', $saleInput); $saleKey = bin2hex(random_bytes(16));
     $sold = $shop->execute($freshUser, (int)$waterStorage['node_id'], 'buy', $saleInput, $saleKey, $saleQuote['quote_id'], (array)$saleQuote['expected_revisions']);
