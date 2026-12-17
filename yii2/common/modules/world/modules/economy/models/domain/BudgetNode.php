@@ -18,16 +18,16 @@ final class BudgetNode
         public readonly array $children,
     ) {}
 
-    public function accept(BudgetVisitor $visitor, int $depth = 0, ?int $parent = null): array
+    public function accept(BudgetVisitor $visitor, int $depth = 0): array
     {
-        return $visitor->visit($this, $depth, $parent);
+        return $visitor->visit($this, $depth);
     }
 
-    public function visitChildren(BudgetVisitor $visitor, int $depth, ?int $parent = null): array
+    public function visitChildren(BudgetVisitor $visitor, int $depth): array
     {
         $children = [];
         foreach ($this->children as $child) {
-            $children[] = $child->accept($visitor, $depth + 1, $parent);
+            $children[] = $child->accept($visitor, $depth + 1);
         }
         return $children;
     }

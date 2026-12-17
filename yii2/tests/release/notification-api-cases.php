@@ -6,12 +6,9 @@ use yii\db\Query;
 /** Use the migrated world fixture supplied by world-domain-regression. */
 function checkNotificationApiCases(Connection $db, string $token): void
 {
-    // The legacy listing opens its own financial read snapshot.
     $inbox = 'v1/notifications';
-    [$status, , $legacyPage] = fixtureApiRequest('GET', 'v1/world/notifications', $token);
-    [$badgeStatus, , $badge] = fixtureApiRequest('GET', "$inbox/unread-count", $token);
-    economyCheck($status === 200 && $badgeStatus === 200 && (array)$badge === ['unread_count' => $legacyPage->unread_count],
-        'the legacy page agrees with the single-field unread badge');
+    [$status, , $badge] = fixtureApiRequest('GET', "$inbox/unread-count", $token);
+    economyCheck($status === 200 && is_int($badge->unread_count), 'the unread badge is available before delivery');
     $tx = $db->beginTransaction();
     try {
         $request = static function (string $method, string $path, int $expected, array $body = [], array $headers = []) use ($token) {
@@ -49,16 +46,12 @@ function checkNotificationApiCases(Connection $db, string $token): void
         checkApiJsonSchema($read->item, 'object id:integer type:string title:string body:string created_at:integer read_at:integer target:null', 'read notification');
         economyCheck($read->item->id === $first && $read->unread_count === $before + 2, 'reading one notice decrements the unread badge');
         economyCheck($request('POST', "$inbox/$first/read", 200) == $read, 'repeating a read preserves timestamp and badge');
-        $legacy = $request('POST', "v1/world/notifications/$second/read", 200);
-        economyCheck($legacy->id === $second && is_int($legacy->read_at) && $request('GET', "$inbox/unread-count", 200)->unread_count === $before + 1,
-            'the world read URL and the inbox share read state');
-        foreach (["$inbox/$foreign/read", "v1/world/notifications/$foreign/read"] as $path) {
-            economyCheck($request('POST', $path, 404)->code === 'NOTIFICATION_NOT_FOUND', 'another player cannot mark a private notice');
-        }
+        economyCheck($request('POST', "$inbox/$foreign/read", 404)->code === 'NOTIFICATION_NOT_FOUND',
+            'another player cannot mark a private notice');
 
         $headers = ['Idempotency-Key' => 'fixture-notifications-read-all'];
         $all = $request('POST', "$inbox/read-all", 200, [], $headers);
-        economyCheck($all->read_count === $before + 1 && $all->through_id === $batch && $all->unread_count === 0,
+        economyCheck($all->read_count === $before + 2 && $all->through_id === $batch && $all->unread_count === 0,
             'bulk read acknowledges precisely the current unread notices');
         $latest = $insertNotice(9001);
         economyCheck($request('POST', "$inbox/read-all", 200, [], $headers) == $all, 'bulk retry returns the original receipt');

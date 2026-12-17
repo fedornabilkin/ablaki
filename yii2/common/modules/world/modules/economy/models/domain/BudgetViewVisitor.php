@@ -1,20 +1,16 @@
 <?php
 namespace common\modules\world\modules\economy\models\domain;
 
-/** Serialize the owned branch and project the legacy list of transfer recipients. */
-final class BudgetViewVisitor implements BudgetVisitor
+final readonly class BudgetViewVisitor implements BudgetVisitor
 {
-    public array $targets = [];
+    public function __construct(private bool $canGrant) {}
 
-    public function visit(BudgetNode $node, int $depth, ?int $parent): array
+    public function visit(BudgetNode $node, int $depth): array
     {
-        if ($depth && $node->canReceive) {
-            $this->targets[] = ['id' => $node->id, 'name' => $node->name, 'parent_id' => $parent];
-            $parent = $node->id;
-        }
         return [
+            'can_receive' => $this->canGrant && $depth > 0 && $node->canReceive,
             'id' => $node->id, 'name' => $node->name, 'budget' => $node->budget->decimal(),
-            'available' => $node->available->decimal(), 'children' => $node->visitChildren($this, $depth, $parent),
+            'available' => $node->available->decimal(), 'children' => $node->visitChildren($this, $depth),
         ];
     }
 }

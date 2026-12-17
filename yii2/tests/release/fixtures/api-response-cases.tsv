@@ -132,7 +132,7 @@ world	GET	v1/notifications	200	object items:list next_cursor:null unread_count:i
 world	POST	v1/notifications/<id:\d+>/read	404	object code:string message:string	NOTIFICATION_NOT_FOUND
 world	POST	v1/notifications/read-all	422	object code:string message:string	INVALID_REQUEST_KEY
 world	GET	v1/notifications/unread-count	200	object unread_count:integer	-
-world	GET	v1/world	200	object contract_version:integer server_time:integer capabilities:object world:object regions:object home_node_id:integer	-
+world	GET	v1/world	200	object contract_version:integer tree_version:integer server_time:integer capabilities:object focus_id:integer world:object	-
 world	GET	v1/world/achievements	200	object items:list _meta:object	-
 world	POST	v1/world/achievements/publish	422	object code:string message:string details:object	INVALID_ACHIEVEMENT
 world	POST	v1/world/achievements/publish-preview	422	object code:string message:string details:object	INVALID_ACHIEVEMENT
@@ -164,7 +164,7 @@ world	GET	v1/world/chronicle	200	object items:list spotlight:null next_cursor:nu
 world	GET	v1/world/crops	200	object items:list _meta:object	-
 world	POST	v1/world/crops/publish	422	object code:string message:string details:object	INVALID_CROP
 world	POST	v1/world/crops/publish-preview	422	object code:string message:string details:object	INVALID_CROP
-world	GET	v1/world/economy	200	object enabled:boolean profile_version:integer world_instance:string can_fund_goals:boolean personal_credit_cr:string target_start_credit_cr:string starter_funding:null starter_funding_mode:string second_milestone_day:integer admission:object health:object goals:list checklist_steps:list telegram_reward:null development:object quotas:list feedback_path:string server_time:integer	-
+world	GET	v1/world/economy	200	object enabled:boolean profile_version:integer world_instance:string can_fund_goals:boolean personal_credit_cr:string starter_funding:null starter_funding_mode:string second_milestone_day:integer admission:object health:object goals:list checklist_steps:list telegram_reward:null development:object quotas:list feedback_path:string server_time:integer	-
 world	GET	v1/world/economy/automation	200	object enabled:boolean	-
 world	POST	v1/world/economy/buy-elixir	422	object code:string message:string details:object	INVALID_ID
 world	POST	v1/world/economy/food	422	object code:string message:string details:object	INVALID_CODE
@@ -211,7 +211,7 @@ world	POST	v1/world/nodes/<id:\d+>/demolish	422	object code:string message:strin
 world	POST	v1/world/nodes/<id:\d+>/demolish-preview	403	object code:string message:string details:object	DEMOLITION_OWNER_REQUIRED
 world	GET	v1/world/nodes/<id:\d+>/demolition	403	object code:string message:string details:object	DEMOLITION_OWNER_REQUIRED
 world	GET	v1/world/nodes/<id:\d+>/demolitions	403	object code:string message:string details:object	DEMOLITION_OWNER_REQUIRED
-world	GET	v1/world/nodes/<id:\d+>/economy	200	object node_id:integer finance_node_id:integer has_finances:boolean currency:string balances:null can_view_finances:boolean collection_rule:null unified_budget:boolean child_policy:null treasury_enabled:boolean can_invest:boolean can_grant:boolean grant_targets:list grant_preview:string grant_execute:string wallet_ready:boolean treasury_catching_up:boolean collect_available:boolean can_pay:boolean entries:object server_time:integer	-
+world	GET	v1/world/nodes/<id:\d+>/economy	200	object node_id:integer finance_node_id:integer has_finances:boolean currency:string balances:null can_view_finances:boolean collection_rule:null unified_budget:boolean child_policy:null treasury_enabled:boolean can_invest:boolean can_grant:boolean wallet_ready:boolean treasury_catching_up:boolean collect_available:boolean can_pay:boolean entries:object server_time:integer	-
 world	POST	v1/world/nodes/<id:\d+>/equipment-expand	422	object code:string message:string details:object	INVALID_EXPANSION
 world	POST	v1/world/nodes/<id:\d+>/equipment-expand-preview	422	object code:string message:string details:object	INVALID_EXPANSION
 world	GET	v1/world/nodes/<id:\d+>/equipment-expansion	403	object code:string message:string details:object	EXPANSION_OWNER_REQUIRED
@@ -245,14 +245,13 @@ world	POST	v1/world/nodes/<id:\d+>/housing-lodge	422	object code:string message:
 world	POST	v1/world/nodes/<id:\d+>/housing-lodge-preview	403	object code:string message:string details:object	HOUSING_OWNER_REQUIRED
 world	POST	v1/world/nodes/<id:\d+>/invest	422	object code:string message:string details:object	INVALID_INVESTMENT
 world	POST	v1/world/nodes/<id:\d+>/invest-preview	422	object code:string message:string details:object	INVALID_INVESTMENT
-world	GET	v1/world/nodes/<id:\d+>/map	200	object node_id:integer bounds:object equipment_cells:list items:list cells:list can_expand:boolean exploration:object pricing:object	-
 world	POST	v1/world/nodes/<id:\d+>/map-buy	422	object code:string message:string details:object	INVALID_MAP_CELL
 world	POST	v1/world/nodes/<id:\d+>/map-buy-preview	422	object code:string message:string details:object	INVALID_MAP_CELL
 world	POST	v1/world/nodes/<id:\d+>/map-explore	422	object code:string message:string details:object	INVALID_MAP_CELL
 world	POST	v1/world/nodes/<id:\d+>/map-explore-preview	422	object code:string message:string details:object	INVALID_MAP_CELL
 world	POST	v1/world/nodes/<id:\d+>/move	403	object code:string message:string details:object	FORBIDDEN
 world	POST	v1/world/nodes/<id:\d+>/move-preview	403	object code:string message:string details:object	FORBIDDEN
-world	GET	v1/world/nodes/<id:\d+>/navigation	200	object node:object breadcrumbs:list parent_id:null siblings:object	-
+world	GET	v1/world/nodes/<id:\d+>/navigation	200	object contract_version:integer tree_version:integer server_time:integer capabilities:object focus_id:integer world:object	-
 world	GET	v1/world/nodes/<id:\d+>/nights	403	object code:string message:string details:object	NIGHT_OWNER_REQUIRED
 world	GET	v1/world/nodes/<id:\d+>/obligations	403	object code:string message:string details:object	FINANCE_OWNER_REQUIRED
 world	POST	v1/world/nodes/<id:\d+>/order-cancel	422	object code:string message:string details:object	INVALID_ID
@@ -303,8 +302,6 @@ world	POST	v1/world/nodes/<id:\d+>/warehouse-expand	422	object code:string messa
 world	POST	v1/world/nodes/<id:\d+>/warehouse-expand-preview	403	object code:string message:string details:object	STORAGE_FORBIDDEN
 world	GET	v1/world/notification-preferences	200	object items:list quiet_hours_behavior:string	-
 world	POST	v1/world/notification-preferences	422	object code:string message:string details:object	INVALID_NOTIFICATION_PREFERENCE
-world	GET	v1/world/notifications	200	object items:list unread_count:integer _meta:object server_time:integer	-
-world	POST	v1/world/notifications/<id:\d+>/read	404	object code:string message:string details:object	NOTIFICATION_NOT_FOUND
 world	GET	v1/world/objects	200	object items:list _links:object _meta:object	-
 world	GET	v1/world/objects/<id:\d+>	200	object id:integer parent_id:null root_id:integer template_id:integer hierarchy_level:integer node_type:string name:string status:string visibility:string owner_user_id:null building_kind:null position_x:integer position_y:integer revision:integer	-
 world	GET	v1/world/objects/<id:\d+>/budget	403	object code:string message:string details:object	OWNER_REQUIRED

@@ -76,7 +76,9 @@ $warehouseState = (new \common\modules\world\models\domain\WorldWarehouse($db, $
 checkCraft($warehouseState['capacity'] === 20 && $warehouseState['finance_node_id'] === (int)$site['id'], 'warehouse capacity and parent budget');
 $reader = new \common\modules\world\models\domain\WorldQuery($db, new \common\modules\world\models\domain\WorldAccessPolicy(9001));
 checkCraft(!$reader->node((int)$warehouse['id'])['has_finances'] && !$reader->node((int)$room['id'])['has_finances'] && $reader->node((int)$garden['id'])['has_finances'], 'only financial entities expose finances');
-checkCraft($reader->map((int)$house['id'])['items'][0]['id'] === (int)$room['id'], 'house map contains room');
+require_once __DIR__ . '/fixtures/world-tree.php';
+$houseView = FixtureNavigationVisitor::rows($reader->snapshot((int)$house['id']));
+checkCraft(in_array((int)$room['id'], $houseView[$house['id']]->childIds, true), 'house map contains room');
 ob_start(); (new \m261003_120000_world_living_spaces(['db' => $db]))->up(); ob_end_clean();
 checkCraft((new \yii\db\Query())->from('craft_storage')->where(['identity_key' => 'stockpile:building:' . $warehouse['id']])->count('*', $db) == 1, 'migration retry preserves stockpile identity');
 echo "PASS living spaces scenarios\n";

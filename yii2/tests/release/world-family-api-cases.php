@@ -122,8 +122,10 @@ function checkWorldBuildDetails(Connection $db, int $site, int $forest): void
         ], ['build_id' => $id, 'user_id' => 9001])->execute();
         $helper = worldRead($path, 'craft-test');
         $owner = worldRead($path, 'fresh-member');
-        $map = worldRead("nodes/$site/map", 'craft-test');
-        $mapped = array_column($map->items, null, 'id')[$forest];
+        // This fixture already owns a transaction. Read the selected map in that snapshot.
+        $reader = new \common\modules\world\models\domain\WorldQuery($db, new \common\modules\world\models\domain\WorldAccessPolicy(9001));
+        $state = FixtureNavigationVisitor::rows($reader->snapshot($site))[$forest];
+        $mapped = json_decode(json_encode($state, JSON_THROW_ON_ERROR), false, 512, JSON_THROW_ON_ERROR);
         economyCheck($helper->details->last_build_id === $id && $owner->details->last_build_id === $id
             && $helper->details->condition === 5500 && $owner->details->condition === 5500
             && $helper->details->max_condition === 10000 && $helper->details->repair_active === true
@@ -219,11 +221,8 @@ function checkNotificationPages(Connection $db, int $user, string $token, int $s
     $db->createCommand()->insert('game_notification', ['user_id' => $user, 'source_event_id' => $source,
         'notification_type' => 'construction', 'title' => '', 'body' => '', 'created_at' => 1])->execute();
     $id = (int)$db->getLastInsertID();
-    $legacy = worldRead('notifications', $token, ['page' => 1]);
     [$status, , $page] = fixtureApiRequest('GET', 'v1/notifications', $token, ['page' => 1]);
     [, , $cursor] = fixtureApiRequest('GET', 'v1/notifications', $token);
-    $expected = (array)$legacy->items[0] + ['target' => "/world/nodes/$site"];
-    economyCheck($status === 200 && $legacy->items[0]->id === $id && $legacy->_meta == $page->_meta
-        && (array)$page->items[0] === $expected && (array)$cursor->items[0] === $expected,
-        'legacy, numbered and cursor pages agree with the inbox adding a visible destination');
+    economyCheck($status === 200 && $page->items[0]->id === $id && $page->items[0]->target === "/world/nodes/$site"
+        && $page->items[0] == $cursor->items[0], 'numbered and cursor pages return the same visible destination');
 }

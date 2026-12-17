@@ -44,15 +44,7 @@ class WorldQuery
         $rows = $query->orderBy(['n.position' => SORT_ASC, 'n.id' => SORT_ASC])->offset(($page - 1) * $size)->limit($size)->all($this->db);
         return ['items' => $this->present($rows), '_meta' => ['totalCount' => $total, 'pageCount' => (int)ceil($total / $size), 'currentPage' => $page, 'perPage' => $size]];
     }
-    /** Map data is independent of list pagination and preserves absolute coordinates. */
-    public function map(int $id): array
-    {
-        $node = $this->node($id);
-        $rows = $this->visible()->andWhere(['n.parent_id' => $id])->orderBy(['n.id' => SORT_ASC])->all($this->db);
-        return $this->mapFor($node, $rows, $this->present(...));
-    }
-    /** A navigation page can reuse its batch of cards instead of loading the children twice. */
-    private function mapFor(array $node, array $children, callable $cards): array
+    private function mapDetails(array $node): array
     {
         $id = $node['id'];
         $user = $this->policy->userId();
@@ -63,19 +55,11 @@ class WorldQuery
             'status' => $node['status'],
         ], $user);
         return [
-            'node_id' => $id, 'bounds' => $node['map'],
             'equipment_cells' => (new PlacementProvisioner($this->db))->equipmentCells($id, $user),
-            'items' => $cards($children), 'cells' => array_map(NodeCardView::cell(...), $cells),
+            'cells' => array_map(NodeCardView::cell(...), $cells),
             'can_expand' => $exploration['allowed'], 'exploration' => $exploration,
             'pricing' => WorldMapCells::pricing($this->db, $id),
         ];
-    }
-    public function navigation(int $id): array
-    {
-        $node = $this->node($id);
-        $rows = $this->visible()->innerJoin(['path' => 'world_node_closure'], '[[path.ancestor_id]]=[[n.id]]')->andWhere(['path.descendant_id' => $id])->orderBy(['path.distance' => SORT_DESC])->all($this->db);
-        return ['node' => $node, 'breadcrumbs' => $this->present($rows), 'parent_id' => $node['parent_id'],
-            'siblings' => $node['parent_id'] ? $this->children($node['parent_id']) : ['items' => [], '_meta' => ['totalCount' => 0, 'pageCount' => 0, 'currentPage' => 1, 'perPage' => 20]]];
     }
     public function statistics(int $id): array
     {
@@ -85,27 +69,26 @@ class WorldQuery
         return array_map(static function (array $row): array { return ['type' => $row['type'], 'count' => (int)$row['count']]; }, $rows);
     }
     /** One page read hydrates each distinct node once; no cache survives this call. */
-    public function page(int $id): array
+    public function snapshot(int $id, bool $pathOnly = false): array
     {
         $node = $this->record($id);
         $breadcrumbs = $this->visible()->innerJoin(['path' => 'world_node_closure'], '[[path.ancestor_id]]=[[n.id]]')
             ->andWhere(['path.descendant_id' => $id])->orderBy(['path.distance' => SORT_DESC])->all($this->db);
-        $children = $this->visible()->andWhere(['n.parent_id' => $id])->orderBy(['n.id' => SORT_ASC])->all($this->db);
-        $siblings = []; $total = 0;
-        if ($node['parent_id']) {
-            $this->record((int)$node['parent_id']);
+        $children = $pathOnly ? [] : $this->visible()->andWhere(['n.parent_id' => $id])->orderBy(['n.id' => SORT_ASC])->all($this->db);
+        $siblings = [];
+        if ($node['parent_id']) $this->record((int)$node['parent_id']);
+        if (!$pathOnly && $node['parent_id']) {
             $query = $this->visible()->andWhere(['n.parent_id' => $node['parent_id']]);
-            $total = (int)(clone $query)->count('*', $this->db);
             $siblings = $query->orderBy(['n.position' => SORT_ASC, 'n.id' => SORT_ASC])->limit(20)->all($this->db);
         }
-        $rows = []; foreach (array_merge([$node], $breadcrumbs, $children, $siblings) as $row) $rows[$row['id']] = $row;
-        $presented = array_column($this->present(array_values($rows)), null, 'id');
-        $select = static function (array $rows) use ($presented): array { return array_map(static function (array $row) use ($presented): array { return $presented[$row['id']]; }, $rows); };
-        $node = $presented[$id];
-        return ['navigation' => ['node' => $node, 'breadcrumbs' => $select($breadcrumbs), 'parent_id' => $node['parent_id'],
-            'siblings' => ['items' => $select($siblings), '_meta' => ['totalCount' => $total, 'pageCount' => (int)ceil($total / 20), 'currentPage' => 1, 'perPage' => 20]]],
-            'map' => $this->mapFor($node, $children, $select)];
+        // Keep the focus first among its siblings and hydrate each visible card just once.
+        $rows = array_column(array_merge($breadcrumbs, $siblings, $children, [$node]), null, 'id');
+        $cards = array_column($this->present(array_values($rows)), null, 'id');
+        $root = (int)($breadcrumbs[0]['id'] ?? $id);
+        $visitor = $pathOnly ? new WorldSnapshotVisitor(null, []) : new WorldSnapshotVisitor($id, $this->mapDetails($cards[$id]));
+        return WorldComposite::tree($cards, $root)->accept($visitor);
     }
+
     private function present(array $rows): array
     {
         if (!$rows) return [];

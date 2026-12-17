@@ -31,15 +31,15 @@ class NodeEconomy
         return (new EconomyHierarchy($this->db))->accounts($node);
     }
     /** No GET side effect: absent accounts are represented as zero until a domain command creates them. */
-    public function view(int $user, int $node, int $page = 1, bool $includeTargets = false): array
+    public function view(int $user, int $node, int $page = 1, bool $includeTree = false): array
     {
-        if ($includeTargets && !$this->db->getTransaction()) {
+        if ($includeTree && !$this->db->getTransaction()) {
             return (new FinanceReadSnapshot($this->db))->run(fn() => $this->read($user, $node, $page, true));
         }
-        return $this->read($user, $node, $page, $includeTargets);
+        return $this->read($user, $node, $page, $includeTree);
     }
 
-    private function read(int $user, int $node, int $page, bool $includeTargets): array
+    private function read(int $user, int $node, int $page, bool $includeTree): array
     {
         $place = $this->node($user, $node); $owner = $place['permissions']['storage'] && $place['has_finances'];
         if ($page < 1 || $page > 1000000) throw new GameError('INVALID_PAGINATION', 'Некорректная страница.', 422);
@@ -63,18 +63,15 @@ class NodeEconomy
         if ($childPolicy !== null) $childPolicy['world'] = $node === $place['root_id'];
         $catchingUp = !$unified && $owner && isset($accounts['treasury']) && (new TreasuryLedger($this->db))->catchingUp((int)$accounts['treasury']['id'], time());
         $canGrant = $writable && $owner && $balances !== null && !Money::parse($balances['available'])->isZero();
-        $tree = $includeTargets && $owner && ($unified || $canGrant)
+        $tree = $includeTree && $owner && ($unified || $canGrant)
             ? BudgetTree::load($this->db, $user, $place, $canGrant) : null;
-        $view = new BudgetViewVisitor();
-        $branch = $tree?->root?->accept($view);
-        $children = $unified && $branch ? (new BudgetCollection($this->db, $this->flags))->summary($tree->root) : null;
         return ['node_id' => $node, 'finance_node_id' => (new EconomyHierarchy($this->db))->financialNode($node), 'has_finances' => $place['has_finances'], 'currency' => 'Cr', 'balances' => $balances, 'can_view_finances' => $owner, 'collection_rule' => $rule,
             'unified_budget' => $unified, 'child_policy' => $childPolicy, 'treasury_enabled' => !$unified && $place['treasury_enabled'], 'can_invest' => $writable,
             'can_grant' => $canGrant,
-            'child_balances' => $children,
-            ...($includeTargets ? ['budget_tree' => $unified ? $branch : null] : []),
-            'grant_targets' => $canGrant && $tree ? array_merge($view->targets, $tree->otherRecipients) : [],
-            'grant_preview' => '/v1/world/nodes/' . $node . '/budget-grant-preview', 'grant_execute' => '/v1/world/nodes/' . $node . '/budget-grant',
+            ...($includeTree ? [
+                'budget_tree' => $tree?->root?->accept(new BudgetViewVisitor($canGrant)),
+                'other_recipients' => $tree?->otherRecipients ?? [],
+            ] : []),
             'wallet_ready' => WalletSchema::ready($this->db), 'treasury_catching_up' => $catchingUp, 'collect_available' => !$unified && $writable && !$catchingUp && $owner && $rule && $rule['status'] === 'published' && $rule['loss_policy'] !== null && $balances['treasury'] !== '0.0000',
             'can_pay' => !$unified && $writable && $owner, 'entries' => ['items' => $entries, '_meta' => ['totalCount' => $total, 'pageCount' => (int)ceil($total / 50), 'currentPage' => $page, 'perPage' => 50]], 'server_time' => time()];
     }

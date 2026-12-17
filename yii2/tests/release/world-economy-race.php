@@ -300,7 +300,7 @@ $results = economyRace('budget-collect', false, ['user_id' => $freshUser, 'input
     'quote_id' => $quote['quote_id'], 'expected_revisions' => $quote['expected_revisions']]);
 economyCheck(count(array_filter($results, static fn($result) => $result['status'] === 'ok')) === 1
     && $creditTotal() === $beforeCollection
-    && $economy->view($freshUser, $siteId, 1, true)['child_balances']['available'] === '0.0000',
+    && array_column($economy->view($freshUser, $siteId, 1, true)['budget_tree']['children'], 'available', 'id')[$forestId] === '0.0000',
     'six competing confirmations collect the same child budgets once');
 
 $economy->invest($freshUser, bin2hex(random_bytes(16)), ['node_id' => $siteId, 'amount' => '2.0000', 'purpose' => 'Grant race']);

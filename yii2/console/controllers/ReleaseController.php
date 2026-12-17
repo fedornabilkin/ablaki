@@ -108,8 +108,10 @@ class ReleaseController extends \yii\console\Controller
             $node = \common\modules\world\models\domain\NpcMarket::at($city, true)->one($db);
             if ($node) {
                 $reader = new \common\modules\world\models\domain\WorldQuery($db, new \common\modules\world\models\domain\WorldAccessPolicy(0));
-                $buildings = array_column($reader->map($city)['items'], null, 'id');
-                if (!in_array('market', $buildings[$node['node_id']]['extensions'] ?? [], true)) throw new \RuntimeException('Open market missing from the public city map.');
+                $market = $reader->node((int)$node['node_id']);
+                if ($market['parent_id'] !== $city || !in_array('market', $market['extensions'], true)) {
+                    throw new \RuntimeException('Open market missing from the public city map.');
+                }
                 $result['market_node_id'] = (int)$node['node_id'];
             }
         }
@@ -201,6 +203,14 @@ class ReleaseController extends \yii\console\Controller
             $preview = $publisher->preview($profile);
             $result = $publisher->publish($profile, $preview['digest'], (int)$user,
                 'Production release: approved construction pacing, NPC market and rewards');
+        }
+        if (getenv('WORLD_RELEASE') === 'confirmed-test-checkout') {
+            $root = \common\modules\world\models\Registry::worldId();
+            $reader = new \common\modules\world\models\domain\WorldQuery($db, new \common\modules\world\models\domain\WorldAccessPolicy($user));
+            $tree = (new \common\modules\world\modules\economy\models\domain\FinanceReadSnapshot($db))->run(fn() => $reader->snapshot($root));
+            if ($tree['id'] !== $root || !$tree['children_loaded'] || !isset($tree['map']['cells'])) {
+                throw new \RuntimeException('World root or its map is incomplete.');
+            }
         }
         if ($before !== $this->protectedState()) throw new \RuntimeException('Release changed protected gameplay state. Keep operations paused for inspection.');
         if ($this->pending()) throw new \RuntimeException('Required migrations remain pending.');

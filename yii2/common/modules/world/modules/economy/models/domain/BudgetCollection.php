@@ -1,18 +1,15 @@
 <?php
 namespace common\modules\world\modules\economy\models\domain;
 
+use common\modules\world\models\domain\WorldQuery;
 use common\modules\world\models\domain\StarterFunding;
 use common\modules\world\models\domain\WorldAccessPolicy;
 use common\modules\world\models\domain\WorldFlags;
-use common\modules\world\models\domain\WorldQuery;
 use common\modules\world\modules\economy\value\Money;
-use common\modules\world\modules\economy\value\ReportAmount;
 use common\modules\world\support\CanonicalJson;
 use common\modules\world\support\CommandBus;
 use common\modules\world\support\GameError;
 use yii\db\Connection;
-use yii\db\Expression;
-use yii\db\Query;
 
 /** Move only uncommitted credits between the same owner's budgets. */
 final class BudgetCollection
@@ -27,34 +24,6 @@ final class BudgetCollection
             throw new GameError('INVALID_COLLECTION_LEVEL', 'Выберите уровень дочерних объектов или все уровни.', 422);
         }
         return ['node_id' => $node, 'level' => $level];
-    }
-
-    public function summary(?BudgetNode $root): ?array
-    {
-        if (!$root?->children) return null;
-        try {
-            $totals = $root->accept(new BudgetSummaryVisitor());
-            return ['budget' => $totals['budget']->decimal(), 'available' => $totals['available']->decimal(),
-                'levels' => range(1, $totals['last'])];
-        } catch (\OverflowException) {
-            // PostgreSQL NUMERIC can sum more credits than a single Money can hold.
-            return $this->wideSummary($root);
-        }
-    }
-
-    private function wideSummary(BudgetNode $root): array
-    {
-        $sources = new BudgetSourcesVisitor();
-        $root->accept($sources);
-        $totals = (new Query())->from('economy_account')->where(['id' => $sources->accountIds()])->select([
-            'budget' => new Expression('SUM([[amount]])'),
-            'available' => new Expression('SUM([[amount]] - [[reserved]])'),
-        ])->one($this->db);
-        return [
-            'budget' => ReportAmount::decimal($totals['budget']),
-            'available' => ReportAmount::decimal($totals['available']),
-            'levels' => range(1, $sources->depth),
-        ];
     }
 
     private function prepare(int $user, array $input): array

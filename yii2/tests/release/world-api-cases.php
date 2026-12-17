@@ -30,8 +30,8 @@ try {
     require_once __DIR__ . '/world-family-api-cases.php';
     checkWorldFamilyReads($db, $siteId, $forestId);
     $branch = "v1/world/nodes/$siteId";
-    [$status, , $hidden] = fixtureApiRequest('GET', "$branch/economy", 'craft-test', ['include' => 'grant_targets']);
-    economyCheck($status === 200 && $hidden->child_balances === null && $hidden->budget_tree === null,
+    [$status, , $hidden] = fixtureApiRequest('GET', "$branch/economy", 'craft-test', ['include' => 'budget_tree']);
+    economyCheck($status === 200 && $hidden->other_recipients === [] && $hidden->budget_tree === null,
         'the finance API hides the entire budget tree from visitors');
     [$status] = fixtureApiRequest('POST', "$branch/budget-collect-preview", 'craft-test', [], ['level' => 'all']);
     economyCheck($status === 403, 'the finance API denies a visitor a collection quote');
@@ -47,16 +47,16 @@ try {
     ]);
     economyCheck($status === 200, 'the child receives the test contribution');
     checkWorldBalanceReads('craft-test', $forestId);
-    [$status, , $visible] = fixtureApiRequest('GET', "$branch/economy", 'craft-test', ['include' => 'grant_targets']);
-    economyCheck($status === 200 && in_array(1, $visible->child_balances->levels, true)
+    [$status, , $visible] = fixtureApiRequest('GET', "$branch/economy", 'craft-test', ['include' => 'budget_tree']);
+    economyCheck($status === 200 && !property_exists($visible, 'child_balances') && !property_exists($visible, 'grant_targets')
         && $visible->budget_tree->id === $siteId && $visible->budget_tree->budget === $visible->balances->budget
         && in_array($forestId, array_column($visible->budget_tree->children, 'id'), true),
         'the owner sees the current object and its owned subtree in the finance tab');
     [$status, , $two] = fixtureApiRequest('POST', "$branch/budget-collect-preview", 'craft-test', [], ['level' => 'first_two']);
-    economyCheck($status === 200 && $two->terms->level === 'first_two' && $two->terms->amount === $visible->child_balances->available,
+    economyCheck($status === 200 && $two->terms->level === 'first_two' && $two->terms->amount === FixtureNavigationVisitor::rows($visible->budget_tree)[$forestId]->available,
         'the API accepts children and grandchildren as a cumulative selection');
     [$status, , $quote] = fixtureApiRequest('POST', "$branch/budget-collect-preview", 'craft-test', [], ['level' => 'all']);
-    economyCheck($status === 200 && $quote->terms->amount === $visible->child_balances->available, 'quote matches the free portion');
+    economyCheck($status === 200 && $quote->terms->amount === $two->terms->amount, 'quote matches the free portion');
     [$status, , $receipt] = fixtureApiRequest('POST', "$branch/budget-collect", 'craft-test', [], [
         'level' => 'all', 'request_key' => 'fixture-collection-pay', 'quote_id' => $quote->quote_id,
         'expected_revisions' => (array)$quote->expected_revisions,

@@ -165,8 +165,9 @@ require_once $yiiRoot . '/console/world-migrations/m261201_150000_world_travel.p
 (new m261031_120000_world_presence(['db' => $db]))->up();
 (new m261201_150000_world_travel(['db' => $db]))->up();
 $view = new WorldQuery($db, new WorldAccessPolicy(35001));
-$onMap = array_column($view->map($city)['items'], null, 'id');
-economyCheck(isset($onMap[$building]) && in_array('market', $onMap[$building]['extensions'], true)
+require_once __DIR__ . '/fixtures/world-tree.php';
+$onMap = FixtureNavigationVisitor::rows($view->snapshot($city));
+economyCheck(in_array($building, $onMap[$city]->childIds, true) && in_array('market', $onMap[$building]->extensions, true)
     && !in_array('market', $view->node($city)['extensions'], true), 'the market is a public child of the city with its own trade panel');
 $marketSnapshot = static function (int $address) use ($service, $db): array {
     $before = time();

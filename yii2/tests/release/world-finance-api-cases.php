@@ -54,9 +54,12 @@ function checkFinanceBranches(Connection $db, int $city, int $site, int $house):
     foreach ($balances + [$foreign => '99', $nodes['fixture-room'] => '88'] as $id => $amount) {
         $update('economy_account', $hierarchy->accounts($id)['budget']['id'], ['amount' => $amount, 'reserved' => $id === $house ? 1 : 0]);
     }
-    $economy = static fn(int $id) => worldRead("nodes/$id/economy", 'craft-test', ['include' => 'grant_targets']);
+    $economy = static fn(int $id) => worldRead("nodes/$id/economy", 'craft-test', ['include' => 'budget_tree']);
     $report = static fn(int $id, array $filter = []) => worldRead("nodes/$id/finance-hierarchy", 'craft-test', $filter);
-    $targetIds = static fn(object $view) => array_column($view->grant_targets, 'id');
+    $targetIds = static function (object $view): array {
+        $rows = FixtureNavigationVisitor::rows($view->budget_tree);
+        return array_merge(array_keys(array_filter($rows, static fn($row) => $row->can_receive)), array_column($view->other_recipients, 'id'));
+    };
     $before = $economy($city);
     economyCheck($report($site)->balances->budget->amount === '5.0000' && $targetIds($economy($garden)) === [$bed],
         'the house initially contributes to its campsite and is outside the garden');
@@ -79,18 +82,19 @@ function checkFinanceBranches(Connection $db, int $city, int $site, int $house):
     $visitor = new FixtureBudgetVisitor($accounts);
     [$total, $reserved] = FixtureNavigationVisitor::branch($view->budget_tree)->accept($visitor);
     $map = [$city => null, $site => $city, $house => $site, $empty => $city, $garden => $empty, $bed => $garden];
-    $targets = array_column($view->grant_targets, 'parent_id', 'id');
+    $targets = $targetIds($view);
+    sort($targets);
+    $expected = [$site, $house, $empty, $garden, $bed];
+    sort($expected);
     economyCheck($visitor->parents == $map && $view->budget_tree == $before->budget_tree
-        && $view->grant_targets == $before->grant_targets && count($view->grant_targets) === 5
-        && $targets == [$site => null, $house => $site, $empty => null, $garden => $empty, $bed => $garden]
-        && $total->decimal() === '19.0001' && $reserved->decimal() === '1.0000'
-        && (array)$view->child_balances === ['budget' => '9.0001', 'available' => '8.0001', 'levels' => [1, 2, 3]],
+        && $view->other_recipients === [] && $targets === $expected
+        && $total->decimal() === '19.0001' && $reserved->decimal() === '1.0000',
         'the owned map keeps the zero intermediary, counts each account once and stops at another owner');
     $financial = $report($city);
     $links = array_column($financial->items, 'parent_node_id', 'id');
     economyCheck($links == array_replace($map, [$house => $garden, $garden => $city]) && $financial->node_count === 6
         && $financial->balances->budget->amount === $total->decimal() && $financial->balances->budget->reserved === $reserved->decimal()
-        && $report($site)->balances->budget->amount === '2.0000' && $economy($site)->child_balances->budget === '3.0000'
+        && $report($site)->balances->budget->amount === '2.0000' && FixtureNavigationVisitor::rows($economy($site)->budget_tree)[$house]->budget === '3.0000'
         && $economy($house)->collection_rule->parent_node_id === $garden,
         'financial membership follows the new recipient while collection still follows placement');
     $filtered = $report($garden, ['q' => 'Контрольный дом']);
@@ -98,7 +102,7 @@ function checkFinanceBranches(Connection $db, int $city, int $site, int $house):
     $external = $economy($garden);
     economyCheck(array_column($filtered->items, 'id') === [$house] && $page->items === []
         && $filtered->balances == $page->balances && $filtered->balances->budget->amount === '7.0001'
-        && $targetIds($external) === [$bed, $house] && $external->child_balances->budget === '0.0001',
+        && $targetIds($external) === [$bed, $house] && $external->budget_tree->children[0]->budget === '0.0001',
         'search and paging only select rows and the external grant target does not inflate the physical branch');
 
     require_once __DIR__ . '/world-grant-api-cases.php';
@@ -148,8 +152,8 @@ function checkFinanceBranches(Connection $db, int $city, int $site, int $house):
     $hidden = $economy($house);
     economyCheck($status === 409 && $error->code === 'COLLECTION_CHANGED' && $targetIds($economy($garden)) === [$bed]
         && $report($garden, ['q' => 'Контрольный дом'])->_meta->totalCount === 0 && $report($garden)->balances->budget->amount === '4.0001'
-        && $hidden->balances === null && $hidden->budget_tree === null && $hidden->grant_targets === []
-        && $economy($city)->child_balances->budget === '6.0001',
+        && $hidden->balances === null && $hidden->budget_tree === null && $hidden->other_recipients === []
+        && !isset(FixtureNavigationVisitor::rows($economy($city)->budget_tree)[$house]),
         'loss of ownership removes the target, balances and search result and invalidates the quote');
     $update('world_node', $house, ['owner_user_id' => 9001]);
     [, , $quote] = fixtureApiRequest('POST', "$path-preview", 'craft-test', [], ['level' => 'all']);
@@ -166,8 +170,9 @@ function checkFinanceBranches(Connection $db, int $city, int $site, int $house):
         && (int)(new Query())->from('game_outbox')->where($operation + ['event_type' => 'world.economy.budget-collected'])->count('*', $db) === 1,
         'another payload or browser cannot reuse a collection, one entry per source and one event remain');
     $after = $economy($city);
+    $remaining = FixtureNavigationVisitor::rows($after->budget_tree)[$house];
     economyCheck($status === 200 && $receipt->amount === '8.0001'
-        && $after->balances->budget === '18.0001' && $after->child_balances->budget === '1.0000'
-        && $after->child_balances->available === '0.0000' && $report($city)->balances->budget->amount === '19.0001',
+        && $after->balances->budget === '18.0001' && $remaining->budget === '1.0000'
+        && $remaining->available === '0.0000' && $report($city)->balances->budget->amount === '19.0001',
         'retrying collection leaves exactly the reserve and conserves the total');
 }
