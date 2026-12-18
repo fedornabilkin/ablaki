@@ -22,8 +22,12 @@ def check():
     state = sp.run(['git', '--no-optional-locks', '-c', 'core.fsmonitor=false', '-C', str(source),
                     'ls-files', '--error-unmatch', '--', 'code/core'], stdout=sp.DEVNULL, stderr=sp.DEVNULL, timeout=15)
     p = sp.run(['/bin/fuser', '-s', str(file)], stdout=sp.DEVNULL, stderr=sp.DEVNULL, timeout=15)
-    return dict(elf_core=dump, size=meta.st_size, blocks=meta.st_blocks * 512, links=meta.st_nlink,
-                mtime=int(meta.st_mtime), git=state.returncode, fuser=p.returncode, stable=meta==file.lstat())
+    root = sp.run(['git', '--no-optional-locks', '-C', str(source), 'rev-parse', '--show-toplevel'],
+                  stdout=sp.PIPE, stderr=sp.DEVNULL, timeout=15)
+    def identity(st):
+        return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_blocks
+    return dict(checkout=(root.returncode==0 and root.stdout.strip()==os.fsencode(str(source))), elf_core=dump, size=meta.st_size, blocks=meta.st_blocks * 512, links=meta.st_nlink,
+                mtime=int(meta.st_mtime), git=state.returncode, fuser=p.returncode, stable=identity(meta)==identity(file.lstat()))
 
 
 if __name__ == '__main__':
