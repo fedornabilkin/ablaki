@@ -1,4 +1,4 @@
-"""Read-only checks after VDS housekeeping."""
+"""One-time verified VDS housekeeping. No application deployment or container changes."""
 import hashlib
 import json
 import os
@@ -119,49 +119,193 @@ def tags(i):
     return [t for t in (i.get('RepoTags') or []) if '<none>' not in t]
 
 
-def describe():
-    con,mounts=context()
-    rb=rollbacks()
-    used=set(i for i,live in con.values())
-    live=set(i for i,state in con.values() if state=='true')
-    summary=[]
-    for ident,i in images().items():
-        label=[t if re.fullmatch('[a-zA-Z0-9._:/-]{1,70}',t) else 'other' for t in tags(i)]
-        summary.append([ident[7:19],label,'active' if ident in live else 'stopped' if ident in used else 'rollback' if ident in rb else 'unused',len(i.get('RepoDigests') or []),i['Created'][:10],int(i['Size']/1048576)])
-    return summary
+
+import tarfile
+import tempfile
+import gzip
+import struct
+import importlib.util
+import shutil
+
+HOME=BACK/'maintenance'
+OFFLINE=HOME/'recovery-20261218'
+if __name__ == '__main__':
+    source = HOME/'rotate.py'
+    if hashlib.sha256(source.read_bytes()).hexdigest() != '28b5c24e09d3c5e313e6f2edda7bb7ba06800837cf697611402067637121c082':
+        raise ValueError('Unverified retention job')
+    spec=importlib.util.spec_from_file_location('rotation',str(source))
+    rotation=importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rotation)
 
 
-def details(file):
-    if not file.exists():return None
-    s=file.lstat()
-    return [int(file.resolve()==file),int(os.access(str(file.parent),os.W_OK|os.X_OK)),int(os.access(str(file),os.R_OK)),
-            s.st_nlink,s.st_blocks*512,int(s.st_mtime),s.st_size]
+def require(ok, label):
+    if not ok:
+        raise RuntimeError(label)
 
 
-def startup():
-    r={'root':disk(),'start':int(time.time())}
-    def record(label, fun, *args):
-        try:
-            r[label]=fun(*args)
-        except Exception as exc:
-            r[label+'_failed']=[type(exc).__name__, getattr(exc,'returncode',None),[x.lineno for x in traceback.extract_tb(exc.__traceback__)]]
-    record('images',describe)
-    r['tools']={k:bool(shutil.which(k)) for k in ('gzip','tar','xz','zstd','lsof','fuser','docker','crontab')}
-    r['docker']=docker('version','--format','{{.Server.Version}}')
-    r['files']={str(p):details(p) for p in [LEGACY,LOG/'app.log.1',LOG/'app.log.2',THUMB,VS/'releases/.deploy.lock',VS/'releases/pre-automation-20260905T104831Z',BACK/'releases',BACK/'incoming',*NODES]}
-    r['git']=[sp.run(['git','--no-optional-locks','-c','core.fsmonitor=false','-C',str(p),'ls-files','--error-unmatch','--',str(f.relative_to(p))],stdout=sp.DEVNULL,stderr=sp.DEVNULL).returncode for p,f in [(WWW/'undeter.ru',THUMB),(WWW/'plohoneponyal.ru',LOG/'app.log.1')]]
-    r['backend']=[[p.name[:8],int(os.access(str(p),os.W_OK)),len(list(p.iterdir())),sorted(x.name for x in p.iterdir() if x.name in ('vendor','vendor.tar.gz','vendor.tar.gz.sha256'))] for area in ('releases','incoming') for p in (BACK/area).iterdir() if p.is_dir()]
-    r['journal_before']=archives()
-    r['vacuum']=sp.run(['sudo','-n','/bin/journalctl','--vacuum-time=14d'],stderr=sp.DEVNULL,stdout=sp.DEVNULL,timeout=60).returncode
-    r['journal_after']=archives()
-    record('cron',cron)
-    record('webProd',web,True)
-    record('webTest',web,False)
-    record('prod',service,'production',str(PROD),'07ef8fb76c6443d7717ae1e1961309e86c3ff435')
-    record('test',service,'test',str(TEST),'937241c1e2909141f05c7ee3fcd6c0da0d4a1ed6')
-    r['end']=disk()
-    print(json.dumps(r))
+def private():
+    os.umask(0o077)
+    for folder in (HOME,OFFLINE):
+        folder.mkdir(exist_ok=True,mode=0o700)
+        require(folder.resolve()==folder and folder.stat().st_uid==os.getuid() and not folder.stat().st_mode & 0o077,'Private directory')
+
+
+def fail(report, key, fn, *args):
+    try:
+        report[key]=fn(*args)
+        return True
+    except Exception as exc:
+        report[key+'_error']=[type(exc).__name__,getattr(exc,'returncode',None),[x.lineno for x in traceback.extract_tb(exc.__traceback__)]]
+        report['errors']=report.get('errors',0)+1
+        return False
+
+
+def health():
+    require(web(True) and web(False),'Published assets')
+    service('production',str(PROD),'07ef8fb76c6443d7717ae1e1961309e86c3ff435')
+    service('test',str(TEST),'937241c1e2909141f05c7ee3fcd6c0da0d4a1ed6')
+    return True
+
+
+def unmounted(path):
+    require(path.resolve()==path and not os.path.ismount(str(path)), 'Noncanonical path')
+    mounts=context()[1]
+    require(not any(m==path or path in m.parents or m in path.parents for m in mounts),'Mounted path')
+
+
+def release_locks(stack):
+    locks = [HOME / 'rotation.lock', Path('/opt/ablaki-backend-test/world-setup.lock'),
+             PROD / 'yii2/common/runtime/financial-maintenance/operator.lock',
+             TEST / '.php-runtime-upgrade/upgrade.lock',PROD / '.php-runtime-upgrade/upgrade.lock']
+    for lock in locks:
+        stack.enter_context(rotation.locked(lock))
+
+
+def clean_core():
+    if not LEGACY.exists():
+        return 0
+    unmounted(LEGACY)
+    base=LEGACY.parent.parent
+    args=['git','--no-optional-locks','-c','core.fsmonitor=false','-C',str(base)]
+    require(command(*args,'rev-parse','--show-toplevel').decode()==str(base),'Wrong checkout')
+    require(sp.run(args+['ls-files','--error-unmatch','--','code/core'],stderr=sp.DEVNULL,stdout=sp.DEVNULL).returncode==1,'Tracked file')
+    with os.fdopen(os.open(str(LEGACY),os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),'rb',buffering=0) as f:
+        fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        ident=f.read(18)
+        meta=os.fstat(f.fileno())
+        require(stat.S_ISREG(meta.st_mode) and meta.st_nlink==1 and meta.st_size==635846656 and
+                meta.st_blocks*512==549748736 and int(meta.st_mtime)==1673037657,'Changed file')
+        require(ident[:4]==b'\x7fELF' and ident[4] in (1,2) and ident[5] in (1,2)
+                and struct.unpack('<H' if ident[5]==1 else '>H',ident[16:18])[0]==4,'Not a dump')
+        owners=command('/bin/fuser',str(LEGACY)).split()
+        require(owners==[str(os.getpid()).encode()] and meta==LEGACY.lstat(),'File open or replaced')
+        LEGACY.unlink()
+        return meta.st_blocks*512
+
+
+def sha(stream):
+    h=hashlib.sha256()
+    for chunk in iter(lambda:stream.read(1024*1024),b''):
+        h.update(chunk)
+    return h.hexdigest()
+
+
+def export(out, args):
+    with open(str(out),'xb') as f:
+        with sp.Popen(args,stdin=sp.DEVNULL,stdout=sp.PIPE,stderr=sp.DEVNULL) as producer:
+            compressed=sp.run(['gzip','-1','-n','-c'],stdin=producer.stdout,stdout=f,stderr=sp.DEVNULL,timeout=390)
+            producer.stdout.close()
+            require(producer.wait(timeout=60)==0 and compressed.returncode==0,'Bad archive')
+        f.flush()
+        os.fsync(f.fileno())
+    command('gzip','-t',str(out))
+
+
+def validate_export(archive,wanted):
+    digests,configs={},{}
+    manifest=None
+    with tarfile.open(str(archive),'r|gz') as tar:
+        for item in tar:
+            if not item.isfile():continue
+            f=tar.extractfile(item)
+            name=item.name
+            if name=='manifest.json':
+                manifest=json.load(f)
+            elif re.fullmatch('[a-f0-9]{64}.json',name):
+                raw=f.read()
+                ident='sha256:'+hashlib.sha256(raw).hexdigest()
+                require(ident[7:]+'.json'==name,'Wrong config hash')
+                configs[name]=(ident,json.loads(raw)['rootfs']['diff_ids'])
+            elif name.endswith('/layer.tar'):
+                digests[name]='sha256:'+sha(f)
+    require(manifest and {configs[row['Config']][0] for row in manifest}==wanted,'Missing rollback')
+    for row in manifest:
+        require([digests[layer] for layer in row['Layers']]==configs[row['Config']][1],'Layer changed')
+
+
+def preserve():
+    ids=rollbacks()
+    require(len(ids)==2 and all(re.fullmatch('sha256:[a-f0-9]{64}',v) for v in ids),'Rollback IDs')
+    archive=OFFLINE/'php-rollback.tar.gz'
+    if archive.exists():
+        require(archive.resolve()==archive,'Symlink')
+        command('gzip','-t',str(archive))
+        validate_export(archive,ids)
+    else:
+        require(disk()['avail']>2300*1048576,'Disk full')
+        with tempfile.TemporaryDirectory(dir=str(OFFLINE)) as tmp:
+            out=Path(tmp)/'export.gz'
+            export(out,['docker','image','save',*sorted(ids)])
+            validate_export(out,ids)
+            os.link(str(out),str(archive))
+    return archive.stat().st_blocks*512
+
+
+def protected(con):
+    return {image for image,state in con.values()}
+
+
+def remove_images(r):
+    with contextlib.ExitStack() as stack:
+        release_locks(stack)
+        original=context()[0]
+        used=protected(original)
+        before=set(images())
+        require(used<=before and len(used)>=9,'Unknown live images')
+        r['before_count']=len(before)
+        r['active']=len({image for image,state in original.values() if state=='true'})
+        r['held']=len(used)
+        r['before_archive']=disk()['avail']
+        r['rollback_bytes']=preserve()
+        r['before_docker']=disk()['avail']
+        require(rollbacks().isdisjoint(used) and original==context()[0] and set(images())==before,'Concurrent changes')
+        # Docker prunes only unused images. --force skips its interactive prompt.
+        # Neither command deletes containers, networks or volumes.
+        docker('image','prune','--all','--force')
+        r['after_images']=disk()['avail']
+        require(original==context()[0] and used<=set(images()),'Container changed')
+        docker('builder','prune','--all','--force')
+        after=set(images())
+        r['removed']=len(before-after)
+        r['remaining']=len(after)
+        r['unused']=len(after-used)
+        r['after_cache']=disk()['avail']
+        require(original==context()[0] and used<=after,'Container changed')
+        return True
+
+
+def run():
+    report={'root':disk(),'started':int(time.time())}
+    private()
+    if fail(report,'healthy',health):
+        fail(report,'core',clean_core)
+        fail(report,'images',remove_images,report)
+        fail(report,'after',health)
+    report['end']=disk()
+    print(json.dumps(report))
+    return int(bool(report.get('errors')))
 
 
 if __name__=='__main__':
-    startup()
+    os.nice(10)
+    raise SystemExit(run())
