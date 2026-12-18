@@ -262,6 +262,171 @@ def backup():
         report['free_end'] = space()
 
 
+WORLD = r"""
+chdir('/web/yii2');
+define('YII_DEBUG',false); define('YII_ENV','prod');
+require 'vendor/autoload.php'; require 'vendor/yiisoft/yii2/Yii.php'; require 'common/config/bootstrap.php';
+require 'console/config/bootstrap.php';
+$config=yii\helpers\ArrayHelper::merge(require 'common/config/main.php',getLocalConfig('common/config/main-local.php'),
+    require 'console/config/main.php',getLocalConfig('console/config/main-local.php'));
+$app=new yii\console\Application(productionDatabaseConfig($config));
+$db=$app->db;
+if ($db->createCommand('SHOW transaction_read_only')->queryScalar()!=='off') exit(2);
+$transaction=$db->beginTransaction();
+try {
+    $db->createCommand('CREATE TEMPORARY TABLE test_pg16_heartbeat (id integer primary key) ON COMMIT DROP')->execute();
+    $db->createCommand('INSERT INTO test_pg16_heartbeat VALUES(16)')->execute();
+    $got=(int)$db->createCommand('SELECT id FROM test_pg16_heartbeat')->queryScalar();
+} finally {
+    $transaction->rollBack();
+}
+if ($got!==16 || !$db->createCommand("SELECT to_regclass('pg_temp.test_pg16_heartbeat') IS NULL")->queryScalar()) exit(5);
+$db->createCommand('SET default_transaction_read_only=on')->execute();
+$id=\common\modules\world\models\Registry::worldId();
+if (!$id) exit(3);
+$query=new \common\modules\world\models\domain\WorldQuery($db, new \common\modules\world\models\domain\WorldAccessPolicy(0));
+$root=$query->snapshot($id);
+if ($root['id']!==$id || !is_array($root['children']) || !$root['children_loaded'] || !is_array($root['map']['cells'])) exit(4);
+echo 'checked';
+"""
+
+def pgready(name):
+    for _ in range(50):
+        if sp.call(['docker','exec',name,'pg_isready','-t','1','-h','127.0.0.1','-U','postgres','-d','postgres'],
+                   stdout=sp.DEVNULL,stderr=sp.DEVNULL)==0:
+            return
+        time.sleep(1)
+    raise RuntimeError('Database not ready')
+
+
+def role(name,work):
+    # The source has a single non-admin role. Use the existing application secret via stdin,
+    # never the old MD5 verifier or executable superuser SQL from the roles archive.
+    pw, = [v.split('=',1)[1] for v in info(PHP)['Config']['Env'] if v.startswith('PG_DB_PASSWORD=')]
+    check(pw and not re.search(r'[\r\n\x00]',pw))
+    settings = [v for v in (work/'roles.sql').read_text().splitlines() if v.startswith('ALTER ROLE ablaki_app SET ')]
+    check(all(re.fullmatch(r'ALTER ROLE ablaki_app SET search_path TO [a-z_, "$]+;',v) for v in settings))
+    cmd = """SET log_min_error_statement=panic; SET log_statement='none'; SET standard_conforming_strings=on;
+        SET password_encryption='scram-sha-256';
+        CREATE ROLE ablaki_app LOGIN PASSWORD '{}';
+        """.format(pw.replace("'","''"))
+    iv.run(sqlcmd(name,'postgres'),cmd+'\n'.join(settings))
+    check(iv.psql(name,'postgres',"""SELECT count(*) FROM pg_authid WHERE rolname IN ('postgres','ablaki_app')
+          AND rolpassword LIKE 'SCRAM-SHA-256$%';""")=='2')
+
+
+def stop_stage(name,nonce):
+    if name not in env.existing_names():
+        return
+    cfg = info(name)
+    check(cfg['Config']['Labels'].get('ru.ablaki.pg-stage')==nonce and
+          cfg['HostConfig']['NetworkMode']=='none')
+    if cfg['State']['Running']:
+        docker('stop','-t','45',name)
+    code = info(name)['State']['ExitCode']
+    docker('rm',name)
+    check(code==0)
+
+
+def isolated_probe(name):
+    phase('application-probe')
+    prefix = ['docker','run','--rm','--network','container:'+name,'--volumes-from',PHP+':ro',
+              '--env-file',str(ROOT/'.env'),'-e','PG_DB_HOST=127.0.0.1','-e','PG_DB_PORT=5432',
+              '--user','www-data','--entrypoint','php',info(PHP)['Image'],'-d','display_errors=0']
+    for app in ('api','backend','frontend','console'):
+        db = json.loads(iv.run(prefix+['-r',iv.YII,app],timeout=25))['database']
+        check((db['db'],db['role'],db['addr'].split('/')[0],db['port'])==(DB,'ablaki_app','127.0.0.1',5432))
+    check(iv.run(prefix+['-r',WORLD],timeout=25)=='checked')
+    report['app_probe']=True
+
+
+def verify_rows(name,work,frozen):
+    phase('check-rows')
+    expected = (work/'manifest').read_text()
+    actual = iv.run(sqlcmd(name),OPTIONS+MANIFEST+(SEQUENCES if frozen else ''),timeout=215)
+    if actual!=expected:
+        changed = [s.split('|')[0] for s in expected.splitlines() if s not in set(actual.splitlines())]
+        report['differences'] = [len(changed),changed[:15]]
+        raise RuntimeError('Restore mismatch')
+    report['tables'] = actual.count('table:')
+    report['rows'] = sum(int(s.split('|')[1]) for s in actual.splitlines() if s.startswith('table:'))
+    phase('check-sequences')
+    sequences = iv.run(sqlcmd(name),SEQUENCES)
+    report['seq'] = sequences.count('seq:')
+    check(report['seq']>0)
+    if not frozen:
+        listing=docker('exec', name, 'pg_restore','-l','/run/app.dump')
+        items=[x for x in listing.splitlines() if ' SEQUENCE SET ' in x]
+        settings=iv.run(['docker','exec','-i',name,'pg_restore','-L','/dev/stdin','-f','-','/run/app.dump'],'\n'.join(items)+'\n')
+        states=re.findall(r"SELECT pg_catalog\.setval\('public\.([A-Za-z0-9_]+)', (-?\d+), (true|false)\);",settings)
+        check(len(states)==len(items) and sorted('seq:'+a+'|'+b+'|'+c[0] for a,b,c in states)==sorted(sequences.splitlines()))
+
+def validate16(name):
+    check(iv.psql(name,DB,"""SELECT current_setting('server_version_num'),current_setting('data_checksums'),
+        pg_is_in_recovery(),pg_get_userbyid(datdba),datcollate,datctype,pg_encoding_to_char(encoding),
+        (SELECT release_sha FROM ablaki_cutover.receipt WHERE id=1),
+        (SELECT count(*) FROM pg_extension WHERE extname='citext' AND extnamespace='ablaki_types'::regnamespace),
+        (SELECT count(*) FROM pg_hba_file_rules WHERE error IS NOT NULL OR (type<>'local' AND auth_method<>'scram-sha-256'))
+        FROM pg_database WHERE datname=current_database();""")==
+        '160016|on|f|postgres|en_US.utf8|en_US.utf8|UTF8|'+RECEIPT+'|1|0')
+
+
+def restore(work,frozen=False):
+    phase('check-files')
+    verify_files(work)
+    phase('init16')
+    nonce = secrets.token_hex(12)
+    name = 'ablaki-restore-'+nonce
+    vol = V16 if frozen else 'ablaki-rehearsal-'+nonce
+    check(vol not in docker('volume','ls','-q').splitlines() and name not in env.existing_names())
+    check(docker('volume','create','--label',LABEL+'='+token(),'--label','ru.ablaki.pg-stage='+nonce,vol)==vol)
+    try:
+        docker('run','-d','--name',name,'--network','none','--label','ru.ablaki.pg-stage='+nonce,
+               '-v',vol+':/var/lib/postgresql/data','-v',str(OWNER)+':/run/secrets/pg-owner:ro',
+               '-v',str(work/'app.dump')+':/run/app.dump:ro',
+               '-e','PGDATA='+PGDATA,'-e','POSTGRES_PASSWORD_FILE=/run/secrets/pg-owner',
+               '-e','POSTGRES_INITDB_ARGS=--locale=en_US.utf8 --encoding=UTF8 --data-checksums --auth-host=scram-sha-256',
+               IMAGE,'postgres','-c','max_wal_size=512MB','-c','min_wal_size=80MB','-c','shared_buffers=64MB')
+        pgready(name)
+        phase('role')
+        role(name,work)
+        phase('restore')
+        cmd = ['docker','exec',name,'pg_restore','-w','-U','postgres','-d','postgres','--exit-on-error','--create','/run/app.dump']
+        result = sp.run(cmd,stdout=sp.DEVNULL,stderr=sp.PIPE,timeout=320)
+        if result.returncode:
+            report['restore_error']=[k for k in ('permission denied','does not exist','already exists','encoding',
+                'invalid','could not','extension','constraint','search_path','syntax','duplicate','collation',
+                'out of memory','No space left','COPY','CREATE TABLE','INDEX','schema','function','operator')
+                if k.encode() in result.stderr]
+            check(False)
+        phase('analyze')
+        iv.run(sqlcmd(name),'ANALYZE;',timeout=135)
+        validate16(name)
+        verify_rows(name,work,frozen)
+        isolated_probe(name)
+        report['free_full'] = space()
+        check(space()>1500)
+        phase('restored')
+    finally:
+        stop_stage(name,nonce)
+        if not frozen:
+            check(docker('volume','inspect','-f','{{index .Labels "ru.ablaki.pg-stage"}}',vol)==nonce)
+            check(not docker('ps','-aq','--filter','volume='+vol))
+            docker('volume','rm',vol)
+    return nonce
+
+
+def rehearsal():
+    with lock():
+        preflight()
+        work = BACKUPS/sys.argv[2]
+        check(re.fullmatch(r'online11-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}',sys.argv[2]))
+        report['backup']=work.name
+        restore(work)
+        check(iv.dotenv()['authenticated_in_production'])
+        report['free_end']=space()
+        phase('verified')
+        (work/'rehearsal.json').write_text(json.dumps(report))
 
 
 
@@ -274,7 +439,7 @@ if __name__ == '__main__':
         check(Path.cwd().resolve()==ROOT)
         import inventory as iv
         import environment as env
-        {'--backup':backup}[sys.argv[1]]()
+        {'--backup':backup,'--rehearse':rehearsal}[sys.argv[1]]()
         rc = 0
     except Exception as exc:
         report['error'] = [type(exc).__name__,getattr(exc,'returncode',None),[f.lineno for f in traceback.extract_tb(exc.__traceback__)]]
