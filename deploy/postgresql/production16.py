@@ -1,6 +1,7 @@
 """One-time production maintenance. Execute from the live release root on the VDS."""
 import fcntl
 import hashlib
+import http.client
 import json
 import secrets
 import select
@@ -24,7 +25,7 @@ SOCKET = 'ablaki-world-socket-production'
 NGINX = 'apiablakinru_nginx_1'
 IMAGE = 'postgres@sha256:dd2bf3ce2dc83a81674cf7f217fcfd8a5009a4b325dda5b843bfee82a06cff6f'
 NET = 'apiablakinru_default'
-SHA = '07ef8fb76c6443d7717ae1e1961309e86c3ff435'
+SHA = '309bd71b0dd64b9cdf309cf172d4acad1ad3e5cb'
 LABEL = 'ru.ablaki.pg-production'
 START = time.monotonic()
 report = {'root':'production', 'times':{}}
@@ -371,11 +372,11 @@ def validate16(name):
         '160016|on|f|postgres|en_US.utf8|en_US.utf8|UTF8|'+RECEIPT+'|1|0')
 
 
-def restore(work,frozen=False):
+def restore(work,frozen=False,nonce=None):
     phase('check-files')
     verify_files(work)
     phase('init16')
-    nonce = secrets.token_hex(12)
+    nonce = nonce or secrets.token_hex(12)
     name = 'ablaki-restore-'+nonce
     vol = V16 if frozen else 'ablaki-rehearsal-'+nonce
     check(vol not in docker('volume','ls','-q').splitlines() and name not in env.existing_names())
@@ -392,7 +393,7 @@ def restore(work,frozen=False):
         role(name,work)
         phase('restore')
         cmd = ['docker','exec',name,'pg_restore','-w','-U','postgres','-d','postgres','--exit-on-error','--create','/run/app.dump']
-        result = sp.run(cmd,stdout=sp.DEVNULL,stderr=sp.PIPE,timeout=320)
+        result = sp.run(cmd,stdout=sp.DEVNULL,stderr=sp.PIPE,timeout=385)
         if result.returncode:
             report['restore_error']=[k for k in ('permission denied','does not exist','already exists','encoding',
                 'invalid','could not','extension','constraint','search_path','syntax','duplicate','collation',
@@ -569,7 +570,81 @@ def expired(signum,frame):
     raise RuntimeError('Maintenance deadline reached')
 
 
-import http.client
+def exclusive(path):
+    h = path.open()
+    fcntl.flock(h,fcntl.LOCK_EX | fcntl.LOCK_NB)
+    return h
+
+
+def discard_unadmitted(nonce):
+    if ACTIVE.exists() or ACTIVE.is_symlink() or V16 not in docker('volume','ls','-q').splitlines():
+        return
+    check(docker('volume','inspect','-f','{{index .Labels "ru.ablaki.pg-stage"}}',V16)==nonce)
+    check(docker('volume','inspect','-f','{{index .Labels "ru.ablaki.pg-production"}}',V16)==token())
+    check(not docker('ps','-aq','--filter','volume='+V16))
+    check(info(PRIMARY)['State']['Running'] and docker('ps','--filter','volume='+SOURCE,'--format','{{.Names}}')==PRIMARY)
+    docker('volume','rm',V16)
+
+
+def preparation():
+    # The operation is never a deployment hook. Require an operator-provided window and a measured restore.
+    check(len(sys.argv)==5 and sys.argv[2]==SHA and sys.argv[4].isdigit())
+    window=int(sys.argv[4])
+    check(600<=window<=1800 and hasattr(env,'start_existing'))
+    check(re.fullmatch(r'online11-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}',sys.argv[3]))
+    rehearsal_path=BACKUPS/sys.argv[3]
+    control=ROOT/'yii2/common/runtime/financial-maintenance'
+    with lock(), exclusive(STATE.parent/'world-socket.lock'), exclusive(ROOT/'.php-runtime-upgrade/upgrade.lock'):
+        check(not any((control/f).exists() for f in ('paused','world-release.pending','rating-precision.pending',
+                                                     'world-activation.pending')))
+        original=preflight()
+        check(original['HostConfig']['RestartPolicy']['Name']=='unless-stopped')
+        check(PRIMARY+'-11-retired' not in env.existing_names())
+        verify_files(rehearsal_path)
+        verified=json.loads((rehearsal_path/'rehearsal.json').read_text())
+        check(verified['sha256']==report['sha256'] and verified['phase']=='verified' and verified['app_probe'])
+        capture_seconds=(rehearsal_path/'sha256.json').stat().st_mtime-(rehearsal_path/'roles.sql').stat().st_mtime
+        check(capture_seconds>0 and verified['times']['verified']+capture_seconds+135<window)
+        check(time.time()-(rehearsal_path/'rehearsal.json').stat().st_mtime<86400)
+        env.finish(SHA)
+        smoke()
+        report['preparation_seconds']=round(capture_seconds+verified['times']['verified'],1)
+        if sys.argv[1]=='--check-window':
+            phase('ready')
+            return
+        check(sys.argv[1]=='--switch')
+        work=create_work('final11')
+        nonce=secrets.token_hex(12)
+        signal.signal(signal.SIGHUP,signal.SIG_IGN)
+        signal.signal(signal.SIGALRM,expired)
+        phase('begin-window')
+        signal.alarm(window-90)
+        try:
+            drain(original)
+            stopped_capture(original,work,nonce)
+            restore(work,True,nonce)
+            activate(original,work,nonce)
+        except BaseException:
+            signal.alarm(0)
+            report['interrupted_at']=report['phase']
+            if not ACTIVE.exists() and not ACTIVE.is_symlink():
+                undo(original,nonce)
+                resume()
+                discard_unadmitted(nonce)
+                smoke()
+            else:
+                resume()
+                smoke()
+            raise
+        finally:
+            signal.alarm(0)
+        resume()
+        report['outage_seconds']=round(report['times']['resumed']-report['times']['begin-window'],1)
+        env.finish(SHA)
+        smoke()
+        verify_files(work)
+        phase('production16-verified')
+        (work/'result.json').write_text(json.dumps(report))
 
 
 def request(port,path,expected,body=None):
@@ -652,7 +727,8 @@ if __name__ == '__main__':
         check(Path.cwd().resolve()==ROOT)
         import inventory as iv
         import environment as env
-        {'--backup':backup,'--rehearse':rehearsal,'--health':smoke}[sys.argv[1]]()
+        {'--backup':backup,'--rehearse':rehearsal,'--health':smoke,
+         '--check-window':preparation,'--switch':preparation}[sys.argv[1]]()
         rc = 0
     except Exception as exc:
         report['error'] = [type(exc).__name__,getattr(exc,'returncode',None),[f.lineno for f in traceback.extract_tb(exc.__traceback__)]]
