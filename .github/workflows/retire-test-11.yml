@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   disk:
-    name: Check isolated test volume and services
+    name: Retire offline PG11 on test
     if: github.repository == 'fedornabilkin/ablaki' && github.ref == 'refs/heads/ops/test-retire11-1218' && github.run_attempt == 1
     runs-on: ubuntu-22.04
     timeout-minutes: 9
@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Validate test health and recovery copies
+      - name: Check test, retire only old test volume and recheck
         shell: bash
         env:
           DEPLOY_HOST: ${{ secrets.TEST_BACKEND_DEPLOY_HOST }}
@@ -63,6 +63,8 @@ jobs:
           -----END CERTIFICATE-----
           CERT
           # The repository is public. Do not publish even test instance metadata in plaintext.
+          python3 -B deploy/postgresql/test_retention.py
+          python3 -B deploy/postgresql/test_remove_once.py
           python3 - <<'PY' > "$RUNNER_TEMP/checked.py"
           from pathlib import Path
           import ast
@@ -75,7 +77,7 @@ jobs:
           print("    sys.path.insert(0,tmp)\n    runpy.run_module('retire11_once',run_name='__main__')")
           PY
           rc=0
-          "${remote[@]}" 'cd /var/code/ablaki && test "$(pwd -P)" = /var/code/ablaki && ionice -c3 python3 -IB - --preview' < "$RUNNER_TEMP/checked.py" > "$RUNNER_TEMP/totals" 2>"$RUNNER_TEMP/diagnostics" || rc=$?
+          "${remote[@]}" 'cd /var/code/ablaki && test "$(pwd -P)" = /var/code/ablaki && ionice -c3 python3 -IB - --retire-checked-test-11' < "$RUNNER_TEMP/checked.py" > "$RUNNER_TEMP/totals" 2>"$RUNNER_TEMP/diagnostics" || rc=$?
           python3 -c 'import json,sys; assert "root" in json.load(open(sys.argv[1]))' "$RUNNER_TEMP/totals"
           # A corrupted CMS envelope cannot be partially decoded. Keep redundant sealed copies of the same counters.
           for copy in 1 2 3 4 5; do
