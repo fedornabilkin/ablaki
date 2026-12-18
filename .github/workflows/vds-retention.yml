@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   disk:
-    name: Verify rollback and journal retention
+    name: Preview application retention
     if: github.repository == 'fedornabilkin/ablaki' && github.ref == 'refs/heads/ops/vds-rotation-1218' && github.run_attempt == 1
     runs-on: ubuntu-22.04
     timeout-minutes: 9
@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Apply system journal limit if authorized and verify backups
+      - name: Preview rotation without deleting any files
         shell: bash
         env:
           DEPLOY_HOST: ${{ secrets.BACKEND_DEPLOY_HOST }}
@@ -63,7 +63,7 @@ jobs:
           -----END CERTIFICATE-----
           CERT
           # The repository is public. Do not publish even aggregate production data in plaintext.
-          "${remote[@]}" 'cd /var/www/api.ablakin.ru && test "$(pwd -P)" = /var/www/api.ablakin.ru && ionice -c3 python3 -B -' < deploy/postgresql/retention_check.py > "$RUNNER_TEMP/totals"
+          "${remote[@]}" 'cd /var/www/api.ablakin.ru && test "$(pwd -P)" = /var/www/api.ablakin.ru && ionice -c3 python3 -B -' < deploy/maintenance/rotate.py > "$RUNNER_TEMP/totals"
           python3 -c 'import json,sys; assert "root" in json.load(open(sys.argv[1]))' "$RUNNER_TEMP/totals"
           # A corrupted CMS envelope cannot be partially decoded. Keep redundant sealed copies of the same counters.
           for copy in 1 2 3 4; do
