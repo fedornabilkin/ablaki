@@ -66,52 +66,50 @@ def marker(p):
     return t if re.fullmatch('[a-f0-9]{40}',t) else None
 
 
-def releases(root):
-    sizes=du(root,depth=2)
-    result={'total':mb(sizes.get(root,0))}
-    for kind in ['releases','incoming']:
-        path=root+'/'+kind
-        if not os.path.isdir(path): continue
-        active=marker(root+'/releases/.current')
-        result['active']=int(bool(active and os.path.isdir(root+'/releases/'+active)))
-        versions=[]
-        for entry in os.scandir(path):
-            if entry.is_dir(follow_symlinks=False) and re.fullmatch('[a-f0-9]{40}',entry.name):
-                ready=root+'/releases/'+entry.name+'.ready'
-                ready_time=os.stat(ready).st_mtime if os.path.isfile(ready) else 0
-                t=max(ready_time,entry.stat().st_mtime)
-                versions.append((t,entry.name,sizes.get(entry.path,0),ready_time))
-        versions.sort(reverse=True)
-        result[kind]=[mb(sizes.get(path,0)),len(versions),mb(sum(n for t,k,n,r in versions))]
-        # Protect the current marker, latest five directories, and the most recent five ready releases.
-        protect={active}|{k for t,k,n,r in versions[:5]}|{k for t,k,n,r in sorted(versions,key=lambda v:v[3],reverse=True)[:5]}
-        for days in [1,7,14,30,60]:
-            old=[(k,n,r) for t,k,n,r in versions if k not in protect and t<time.time()-86400*days]
-            result[kind+str(days)]=[len(old),mb(sum(n for k,n,r in old)),mb(sum(n for k,n,r in old if r))]
+
+def footprint(base):
+    out={}
+    d=du(base,depth=3)
+    for path,b in d.items():
+        if b<15*MiB or path==base: continue
+        rel=path[len(base)+1:]
+        names=rel.split('/')
+        if re.fullmatch('[a-f0-9]{40}',names[0]): continue
+        if names[0].startswith('pre-automation-'):
+            names[0]='pre-automation'
+        if len(names)>2 and names[-1] not in ['node_modules','vendor','.git','runtime','assets','project','public','uploads','dist','.cache','cache']: continue
+        if not all(re.fullmatch('[a-zA-Z0-9._-]{1,34}',name) for name in names): continue
+        out['/'.join(names)]=mb(b)
+    out['total']=mb(d.get(base,0))
+    out['direct_files']=mb(sum(e.stat().st_blocks*512 for e in os.scandir(base) if e.is_file(follow_symlinks=False)))
+    return out
+
+
+def deployed():
+    result={}
+    for role,root in [('prod','/var/www/ablakin.ru'),('test','/var/code/ablaki-front')]:
+        path='/opt/ablaki-frontend'+('-test' if role=='test' else '')+'/releases'
+        sha=marker(path+'/.current')
+        result[role]=int(bool(sha and sha==marker(root+'/deploy-version.txt')==marker(path+'/'+sha+'/deploy-version.txt')))
     return result
 
 
-def debug():
-    path='/var/code/ablaki/yii2/console/runtime/debug'
-    times=[]
-    for parent,folders,files in os.walk(path):
-        for f in files:
-            try: st=os.lstat(os.path.join(parent,f))
-            except OSError: continue
-            if stat.S_ISREG(st.st_mode):
-                times.append((time.time()-st.st_mtime,st.st_blocks*512,f.endswith('.data')))
-    return {str(age):[len([t for t,b,d in times if t>age]),mb(sum(b for t,b,d in times if t>age)),
-                      mb(sum(b for t,b,d in times if t>age and d))] for age in [0,600,3600,86400,7*86400,30*86400]}
+def mounts():
+    result=[]
+    live=command(['docker','ps','--format','{{.Names}}']).splitlines()
+    sources=command(['docker','inspect','--format','{{range .Mounts}}{{println .Source}}{{end}}',*live]).splitlines()
+    for path in ['/var/code/ablaki-front-source','/opt/ablaki-backend/releases','/opt/ablaki-frontend/releases']:
+        result.append(sum(1 for s in sources if s and (s==path or s.startswith(path+'/') or path.startswith(s+'/'))))
+    return result
 
 
 def main():
     report['started']=int(time.time())
+    for path in ['/var/code/ablaki-front-source','/opt/ablaki-backend/releases','/opt/ablaki-frontend/releases']:
+        collect(path,footprint,path)
+    collect('deployed',deployed)
+    collect('bind_count',mounts)
     report['root']=space('/')
-    for base in ['ablaki-frontend','ablaki-frontend-test','ablaki-backend','ablaki-backend-test']:
-        collect(base,releases,'/opt/'+base)
-    collect('debug',debug)
-    d=du('/var/code/ablaki-front-source',depth=1)
-    report['front']={os.path.basename(k):mb(n) for k,n in d.items() if os.path.basename(k) in ['.git','node_modules','dist','.cache','build','.npm']}
     collect('lsn',lambda:int(sql("SELECT pg_wal_lsn_diff(pg_current_wal_lsn(),'0/0')")))
     report['finish']=int(time.time())
     print(json.dumps(report,sort_keys=True))
