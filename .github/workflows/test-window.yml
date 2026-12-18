@@ -1,12 +1,12 @@
-name: Test PostgreSQL release
+name: Test PostgreSQL smoke
 on:
   push:
-    branches: ['ops/test-postgres-verify-1218']
+    branches: ['ops/test-postgres-smoke-1218']
 permissions:
   contents: read
 jobs:
   test:
-    if: github.repository == 'fedornabilkin/ablaki' && github.event.created && github.run_attempt == 1 && github.ref == 'refs/heads/ops/test-postgres-verify-1218'
+    if: github.repository == 'fedornabilkin/ablaki' && github.event.created && github.run_attempt == 1 && github.ref == 'refs/heads/ops/test-postgres-smoke-1218'
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     environment: test-backend
@@ -20,7 +20,7 @@ jobs:
         with:
           persist-credentials: false
       - id: run
-        name: release PostgreSQL on test
+        name: smoke PostgreSQL on test
         env:
           HOST: ${{ secrets.TEST_BACKEND_DEPLOY_HOST }}
           PORT: ${{ secrets.TEST_BACKEND_DEPLOY_PORT }}
@@ -44,7 +44,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "937241c1e2909141f05c7ee3fcd6c0da0d4a1ed6"
           stage=$(mktemp -d /opt/ablaki-backend-test/pg16-tools.XXXXXXXX)
           tar xf - -C "$stage"
-          nohup python3 -B "$stage/verify16.py" --repeat-checked-test 937241c1e2909141f05c7ee3fcd6c0da0d4a1ed6 </dev/null >"$stage/progress" 2>&1 &
+          nohup python3 -B "$stage/verify16.py" --check 937241c1e2909141f05c7ee3fcd6c0da0d4a1ed6 </dev/null >"$stage/progress" 2>&1 &
           pid=$!
           rc=0
           wait "$pid" || rc=$?
@@ -57,6 +57,6 @@ jobs:
     needs: test
     if: always()
     runs-on: ubuntu-22.04
-    name: Test release · ${{ needs.test.outputs.status }}
+    name: Test smoke · ${{ needs.test.outputs.status }}
     steps:
       - run: echo 'Test database operation finished.'

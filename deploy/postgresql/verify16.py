@@ -34,6 +34,7 @@ def request(port,path,expected,body=None):
         con.request('GET' if body is None else 'POST',path,body,
                     headers={'Content-Type':'application/json','Accept':'application/json'})
         response=con.getresponse()
+        mark('http'+str(response.status))
         need(response.status==expected,'Unexpected status')
         return json.loads(response.read().decode('utf-8'))
     finally:
@@ -46,7 +47,7 @@ def smoke():
     mark('api')
     port=int(run(['docker-compose','port','nginx','80']).rsplit(':',1)[1])
     need('users' in request(port,'/v1/stat',200),'Stat failed')
-    request(port,'/api/login',401,'{}')
+    request(port,'/login',401,'{}')
     mark('auth401')
     square=request(port,'/v1/world/square',200)
     need(square['city_id'] and square['id'],'Missing public square')
@@ -65,6 +66,15 @@ $config=yii\helpers\ArrayHelper::merge(require 'common/config/main.php',getLocal
 $app=new yii\console\Application(productionDatabaseConfig($config));
 $db=$app->db;
 if ($db->createCommand('SHOW transaction_read_only')->queryScalar()!=='off') exit(2);
+$transaction=$db->beginTransaction();
+try {
+    $db->createCommand('CREATE TEMPORARY TABLE test_pg16_heartbeat (id integer primary key) ON COMMIT DROP')->execute();
+    $db->createCommand('INSERT INTO test_pg16_heartbeat VALUES(16)')->execute();
+    $got=(int)$db->createCommand('SELECT id FROM test_pg16_heartbeat')->queryScalar();
+} finally {
+    $transaction->rollBack();
+}
+if ($got!==16 || !$db->createCommand("SELECT to_regclass('pg_temp.test_pg16_heartbeat') IS NULL")->queryScalar()) exit(5);
 $db->createCommand('SET default_transaction_read_only=on')->execute();
 $id=\common\modules\world\models\Registry::worldId();
 if (!$id) exit(3);
@@ -74,7 +84,7 @@ if ($root['id']!==$id || !is_array($root['children']) || !$root['children_loaded
 echo 'checked';
 """
     need(docker('exec','--user','www-data',PHP,'php','-d','display_errors=0','-r',program)=='checked','Map error')
-    mark('map')
+    mark('write-rollback-map')
     data=psql(TEST,env(inspect(TEST))['POSTGRES_DB'],"""
         SELECT NOT EXISTS(SELECT 1 FROM world_node n LEFT JOIN world_node_closure c
           ON c.ancestor_id=n.id AND c.descendant_id=n.id AND c.distance=0 WHERE c.descendant_id IS NULL),
