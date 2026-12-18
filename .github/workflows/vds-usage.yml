@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Measure directories and Docker storage
+      - name: Distinguish old copies from current releases
         shell: bash
         env:
           DEPLOY_HOST: ${{ secrets.BACKEND_DEPLOY_HOST }}
