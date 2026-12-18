@@ -59,62 +59,36 @@ def du(*paths,depth=0):
 
 
 
-def marker(p):
-    if not os.path.isfile(p) or os.path.islink(p): return None
-    with open(p,'r') as f:
-        t=f.read(60).strip()
-    return t if re.fullmatch('[a-f0-9]{40}',t) else None
-
-
-
-def footprint(base):
-    out={}
-    d=du(base,depth=3)
-    for path,b in d.items():
-        if b<15*MiB or path==base: continue
-        rel=path[len(base)+1:]
-        names=rel.split('/')
-        if re.fullmatch('[a-f0-9]{40}',names[0]): continue
-        if names[0].startswith('pre-automation-'):
-            names[0]='pre-automation'
-        if len(names)>2 and names[-1] not in ['node_modules','vendor','.git','runtime','assets','project','public','uploads','dist','.cache','cache']: continue
-        if not all(re.fullmatch('[a-zA-Z0-9._-]{1,34}',name) for name in names): continue
-        out['/'.join(names)]=mb(b)
-    out['total']=mb(d.get(base,0))
-    out['direct_files']=mb(sum(e.stat().st_blocks*512 for e in os.scandir(base) if e.is_file(follow_symlinks=False)))
-    return out
-
-
-def deployed():
-    result={}
-    for role,root in [('prod','/var/www/ablakin.ru'),('test','/var/code/ablaki-front')]:
-        path='/opt/ablaki-frontend'+('-test' if role=='test' else '')+'/releases'
-        sha=marker(path+'/.current')
-        result[role]=int(bool(sha and sha==marker(root+'/deploy-version.txt')==marker(path+'/'+sha+'/deploy-version.txt')))
-    return result
-
-
-def mounts():
-    result=[]
-    live=command(['docker','ps','--format','{{.Names}}']).splitlines()
-    sources=command(['docker','inspect','--format','{{range .Mounts}}{{println .Source}}{{end}}',*live]).splitlines()
-    for path in ['/var/code/ablaki-front-source','/opt/ablaki-backend/releases','/opt/ablaki-frontend/releases']:
-        result.append(sum(1 for s in sources if s and (s==path or s.startswith(path+'/') or path.startswith(s+'/'))))
-    return result
-
-
-def main():
-    report['started']=int(time.time())
-    for path in ['/var/code/ablaki-front-source','/opt/ablaki-backend/releases','/opt/ablaki-frontend/releases']:
-        collect(path,footprint,path)
-    collect('deployed',deployed)
-    collect('bind_count',mounts)
-    report['root']=space('/')
-    collect('lsn',lambda:int(sql("SELECT pg_wal_lsn_diff(pg_current_wal_lsn(),'0/0')")))
-    report['finish']=int(time.time())
-    print(json.dumps(report,sort_keys=True))
+def dependencies():
+    report['types']={}
+    for role,root in [('web','/opt/ablaki-frontend/releases'),('source','/var/code/ablaki-front-source'),('backend','/opt/ablaki-backend/releases')]:
+        folders=collections.Counter()
+        old=[]
+        sizes=du(root,depth=5)
+        for directory,n in sizes.items():
+            f=directory[len(root)+1:]
+            if not f: continue
+            top=f.split('/')[0]
+            if role=='web' and re.fullmatch('[a-f0-9]{40}',top): continue
+            if '/' not in f:
+                if n>MiB*10: old.append(mb(n))
+                continue
+            if os.path.basename(f) not in ('node_modules','vendor','.git','runtime','logs','.cache','dist','uploads','assets','.npm','public','build','storage'): continue
+            if any(k in f.split('/')[:-1] for k in ['vendor','node_modules','.git','.cache','dist','public','build']): continue
+            if n<MiB*5: continue
+            key=os.path.basename(f)
+            parent=os.path.dirname(directory)
+            lock=any(os.path.isfile(os.path.join(parent,k)) for k in ('package-lock.json','yarn.lock','pnpm-lock.yaml','composer.lock'))
+            if key=='node_modules' or key=='vendor':
+                key+='-lock' if lock else '-unlocked'
+            folders[key]+=n
+        report['types'][role]={'copies':sorted(old,reverse=True)[:10],'parts':{k:mb(n) for k,n in folders.items()}}
+    return 1
 
 
 if __name__=='__main__':
     os.nice(15)
-    main()
+    collect('dependencies',dependencies)
+    report['root']=space('/')
+    report['finish']=int(time.time())
+    print(json.dumps(report,sort_keys=True))
