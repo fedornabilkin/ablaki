@@ -30,28 +30,55 @@ def inspect(name, fmt):
     return docker('inspect', '-f', fmt, name)
 
 
+IMAGE16 = 'postgres@sha256:dd2bf3ce2dc83a81674cf7f217fcfd8a5009a4b325dda5b843bfee82a06cff6f'
+DATA11 = PRIMARY + '-data'
+DATA16 = PRIMARY + '-16-data'
+
+
+def production_volume(token):
+    marker = STATE / 'active16'
+    require(not marker.is_symlink(), 'Unexpected production PostgreSQL marker')
+    if marker.exists():
+        require(marker.is_file() and marker.read_text().strip() == token, 'Invalid PostgreSQL 16 admission')
+        require(not docker('ps','-q','--filter','volume='+DATA11), 'Production PostgreSQL 11 still running')
+        return DATA16, 16, IMAGE16
+    require(DATA16 not in docker('volume','ls','-q').splitlines(),
+            'PostgreSQL 16 volume exists without admission. Refusing automatic fallback')
+    return DATA11, 11, 'postgres:11'
+
+
+def start_existing(volume, major, image, token):
+    require(not docker('ps','-aq','--filter','volume='+volume), 'Production volume already attached')
+    # Never run initdb from the release runner, even on a correctly labelled but empty volume.
+    docker('run','-d','--name',PRIMARY,'--network','apiablakinru_default','--restart','unless-stopped',
+           '--label','ru.ablaki.pg-production='+token,'-v',volume+':/var/lib/postgresql/data',
+           '-e','PGDATA=/var/lib/postgresql/data/pgdata','--user','postgres','--entrypoint','sh',image,
+           '-ec','test "$(cat "$PGDATA/PG_VERSION")" = "$1" && exec postgres','pg-existing',str(major))
+
+
 def check_primary():
     token = (STATE / 'id').read_text().strip()
     require(re.fullmatch('[0-9a-f]{64}', token), 'Invalid production ownership marker')
     label = '{{index .Labels "ru.ablaki.pg-production"}}'
-    volume = 'ablaki-pg-production-data'
+    volume, major, image = production_volume(token)
     require(docker('volume','inspect','-f',label,volume) == token, 'Unexpected production PostgreSQL volume')
     if PRIMARY not in existing_names():
-        owner = STATE / 'owner'
-        require(owner.is_file() and owner.stat().st_size > 0, 'Production PostgreSQL owner secret missing')
-        docker('run','-d','--name',PRIMARY,'--network','apiablakinru_default','--restart','unless-stopped',
-               '--label','ru.ablaki.pg-production='+token,'-v',volume+':/var/lib/postgresql/data',
-               '-e','PGDATA=/var/lib/postgresql/data/pgdata','-v',str(owner)+':/run/secrets/pg-owner:ro',
-               '-e','POSTGRES_PASSWORD_FILE=/run/secrets/pg-owner','-e','POSTGRES_DB=ablaki_production','postgres:11')
+        start_existing(volume, major, image, token)
     require(inspect(PRIMARY, '{{index .Config.Labels "ru.ablaki.pg-production"}}') == token and
             inspect(PRIMARY,'{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Name}}{{end}}{{end}}') == volume,
             'Unexpected production PostgreSQL storage')
+    require(inspect(PRIMARY,'{{.Image}}') == docker('image','inspect','--format','{{.Id}}',image),
+            'Unexpected production PostgreSQL image')
     if inspect(PRIMARY, '{{.State.Running}}') != 'true':
         docker('start',PRIMARY)
     for _ in range(60):
         if subprocess.call(['docker','exec',PRIMARY,'pg_isready','-q','-h','127.0.0.1']) == 0:
             break
         time.sleep(1)
+    else:
+        raise RuntimeError('Production PostgreSQL not ready')
+    version = psql(PRIMARY, 'ablaki_production', "SELECT current_setting('server_version_num')::int/10000;")
+    require(version == str(major), 'Production PostgreSQL version mismatch')
     receipt = psql(PRIMARY, 'ablaki_production', 'SELECT release_sha FROM ablaki_cutover.receipt WHERE id=1;')
     require(receipt == '868d8aff5bdfc404f716141291f13ebaf09d942e', 'Production import receipt mismatch')
     env = dotenv()
