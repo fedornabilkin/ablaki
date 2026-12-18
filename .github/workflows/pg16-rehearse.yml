@@ -1,0 +1,46 @@
+name: Test PostgreSQL restore
+on:
+  push:
+    branches: ['ops/test-postgres-rehearse']
+permissions:
+  contents: read
+jobs:
+  test:
+    if: github.repository == 'fedornabilkin/ablaki' && github.ref == 'refs/heads/ops/test-postgres-rehearse'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    environment: test-backend
+    concurrency:
+      group: test-backend
+      cancel-in-progress: false
+    outputs:
+      status: ${{ steps.run.outputs.status }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: run
+        name: restore PostgreSQL on test
+        env:
+          HOST: ${{ secrets.TEST_BACKEND_DEPLOY_HOST }}
+          PORT: ${{ secrets.TEST_BACKEND_DEPLOY_PORT }}
+          LOGIN: ${{ secrets.TEST_BACKEND_DEPLOY_USER }}
+          KEY: ${{ secrets.TEST_BACKEND_DEPLOY_SSH_KEY }}
+          HOSTS: ${{ secrets.TEST_BACKEND_DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          [[ "$HOST" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ && "$LOGIN" =~ ^[a-z_][a-z0-9_-]*$ && "$PORT" =~ ^[0-9]{1,5}$ ]]
+          cd "$GITHUB_WORKSPACE"
+          printf '%s\n' "$KEY" | tr -d '\r' > "$RUNNER_TEMP/key"
+          printf '%s\n' "$HOSTS" | tr -d '\r' > "$RUNNER_TEMP/hosts"
+          unset KEY HOSTS
+          remote=(ssh -i "$RUNNER_TEMP/key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -p "$PORT" "$LOGIN@$HOST")
+          tar -C deploy/postgresql -cf - inventory.py test_cluster.py rehearse16.py | "${remote[@]}" 'set -eu; umask 077; cd /var/code/ablaki; stage=$(mktemp -d /opt/ablaki-backend-test/pg16-tools.XXXXXXXX); trap "rm -f -- $stage/inventory.py $stage/test_cluster.py $stage/rehearse16.py; rmdir -- $stage" EXIT; tar xf - -C "$stage"; python3 -B "$stage/rehearse16.py" </dev/null' | tee "$GITHUB_OUTPUT"
+  summary:
+    needs: test
+    if: always()
+    runs-on: ubuntu-22.04
+    name: Test restore · ${{ needs.test.outputs.status }}
+    steps:
+      - run: echo 'Test database operation finished.'
