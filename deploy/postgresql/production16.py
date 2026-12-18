@@ -429,8 +429,221 @@ def rehearsal():
         (work/'rehearsal.json').write_text(json.dumps(report))
 
 
+def drain(original):
+    require = env.require
+    docker('exec',PHP,'service','cron','stop')
+    # Drain incoming traffic and the current worker batch first. Stop the in-container cron last.
+    docker('stop','--time','60',NGINX,WORKER)
+    require(all(info(n)['State']['ExitCode']!=137 for n in (NGINX,WORKER)), 'Drain timed out')
+    phase('web-drained')
+    # Node as PID 1 inherits PHP-FPM's SIGQUIT. The gateway exits on bridge exit.
+    # Disconnect the in-container CLI only after requests and active DB writes have drained.
+    ws=info(SOCKET)
+    require(ws['Config']['Labels'].get('ablaki.world.socket')=='production','Unknown gateway')
+    ip=ws['NetworkSettings']['Networks'][NET]['IPAddress']
+    for _ in range(20):
+        if iv.psql(PRIMARY,DB,"SELECT count(*) FROM pg_stat_activity WHERE client_addr=inet '%s' AND xact_start IS NOT NULL;" % ip)=='0':
+            break
+        time.sleep(1)
+    else:
+        raise RuntimeError('Gateway transaction still busy')
+    docker('exec','-d',SOCKET,'sh','-ec',r"""
+        sleep 2
+        for file in /proc/[0-9]*/comm; do
+            [ "$(cat "$file" 2>/dev/null)" = php ] || continue
+            pid=${file%/comm}
+            tr '\000' ' ' < "$pid/cmdline" | grep -q 'yii realtime/serve' || continue
+            kill -TERM "${pid##*/}"
+        done""")
+    docker('stop','--signal','SIGTERM','--time','14',SOCKET)
+    require(not info(SOCKET)['State']['Running'] and info(SOCKET)['State']['ExitCode']!=137, 'Gateway failed to drain')
+    phase('gateway-drained')
+    for _ in range(25):
+        if 'php' not in docker('exec',PHP,'sh','-c','cat /proc/[0-9]*/comm').splitlines():
+            break
+        time.sleep(1)
+    else:
+        raise RuntimeError('CLI still running')
+    docker('stop','--time','45',PHP)
+    check(info(PHP)['State']['ExitCode']!=137)
+    clients=iv.psql(PRIMARY,DB,"""SELECT count(*) FROM pg_stat_activity
+        WHERE backend_type='client backend' AND pid<>pg_backend_pid();""")
+    require(clients=='0' and info(PRIMARY)['Id']==original['Id'], 'Additional writers')
+    docker('stop','--time','60',PRIMARY)
+    require(info(PRIMARY)['State']['ExitCode']==0,'Unexpected PostgreSQL shutdown')
+
+    phase('source-stopped')
 
 
+def stopped_capture(original, work, nonce):
+    # No public interface and no app network. Only a read-only server on the exact PG11 data.
+    name = 'ablaki-offline-'+nonce
+    check(not info(PRIMARY)['State']['Running'] and info(PRIMARY)['Id']==original['Id'])
+    check(not docker('ps','-q','--filter','volume='+SOURCE))
+    try:
+        docker('run','-d','--name',name,'--label','ru.ablaki.pg-stage='+nonce,'--network','none',
+               '--volumes-from',PRIMARY,'--user','postgres','-e','PGDATA='+PGDATA,
+               '--entrypoint','postgres',original['Image'],'-c','default_transaction_read_only=on')
+        pgready(name)
+        capture(name,work,True)
+    finally:
+        stop_stage(name,nonce)
+    check(not docker('ps','-q','--filter','volume='+SOURCE))
+
+
+def activate(original,work,nonce):
+    phase('change-primary')
+    check(info(PRIMARY)['Id']==original['Id'] and not info(PRIMARY)['State']['Running'])
+    check(not any(info(n)['State']['Running'] for n in NETWORK_SERVICES))
+    check(not docker('ps','-q','--filter','volume='+SOURCE))
+    check(docker('volume','inspect','-f','{{index .Labels "ru.ablaki.pg-stage"}}',V16)==nonce)
+    docker('update','--restart=no',PRIMARY)
+    retired=PRIMARY+'-11-retired'
+    docker('rename',PRIMARY,retired)
+    env.start_existing(V16,16,IMAGE,token())
+    pgready(PRIMARY)
+    validate16(PRIMARY)
+    isolated_probe(PRIMARY)
+    check(not docker('ps','-q','--filter','volume='+SOURCE))
+    check(info(retired)['Id']==original['Id'])
+    check(not any(info(n)['State']['Running'] for n in NETWORK_SERVICES))
+    phase('admitting')
+    # Once active16 exists, even a failed application check must never restart 11.
+    marker = work/'admission'
+    with marker.open('x') as out:
+        out.write(token()+'\n')
+        out.flush()
+        os.fsync(out.fileno())
+    os.link(str(marker),str(ACTIVE))
+    directory = os.open(str(STATE),os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+    phase('admitted')
+
+
+def undo(original,nonce):
+    check(not ACTIVE.exists() and not ACTIVE.is_symlink())
+    phase('revert-to-11')
+    retired=PRIMARY+'-11-retired'
+    if PRIMARY in env.existing_names() and info(PRIMARY)['Id']!=original['Id']:
+        candidate=info(PRIMARY)
+        check(candidate['Config']['Labels'][LABEL]==token() and
+              any(m.get('Name')==V16 for m in candidate['Mounts']))
+        check(not any(info(n)['State']['Running'] for n in NETWORK_SERVICES))
+        docker('stop','-t','40',PRIMARY)
+        docker('rm',PRIMARY)
+    if retired in env.existing_names():
+        check(info(retired)['Id']==original['Id'])
+        docker('rename',retired,PRIMARY)
+    check(info(PRIMARY)['Id']==original['Id'])
+    stop_stage('ablaki-offline-'+nonce,nonce)
+    check(not docker('ps','-q','--filter','volume='+SOURCE) or info(PRIMARY)['State']['Running'])
+    docker('update','--restart=unless-stopped',PRIMARY)
+    if not info(PRIMARY)['State']['Running']:
+        docker('start',PRIMARY)
+    pgready(PRIMARY)
+    check(iv.psql(PRIMARY,DB,"SELECT current_setting('server_version_num');")=='110016')
+    phase('returned-to-11')
+
+
+def resume():
+    phase('resume')
+    for n in (PHP,WORKER,SOCKET,NGINX):
+        if not info(n)['State']['Running']:
+            docker('start',n)
+        if n==PHP:
+            for _ in range(65):
+                if sp.call(['docker','exec',PHP,'php','-r',"exit(@fsockopen('127.0.0.1',9000)?0:1);"],
+                           stdout=sp.DEVNULL,stderr=sp.DEVNULL)==0:
+                    break
+                time.sleep(1)
+            else:
+                raise RuntimeError('FPM did not start')
+            docker('exec',PHP,'service','cron','start')
+    phase('resumed')
+
+
+def expired(signum,frame):
+    raise RuntimeError('Maintenance deadline reached')
+
+
+import http.client
+
+
+def request(port,path,expected,body=None):
+    con=http.client.HTTPConnection('127.0.0.1',port,timeout=10)
+    try:
+        con.request('GET' if body is None else 'POST',path,body,
+                    headers={'Content-Type':'application/json','Accept':'application/json'})
+        response=con.getresponse()
+        report.setdefault('http',{})[path]=response.status
+        check(response.status==expected)
+        return json.loads(response.read().decode('utf-8'))
+    finally:
+        con.close()
+
+def web(prod):
+    base = Path('/opt/ablaki-frontend' if prod else '/opt/ablaki-frontend-test') / 'releases'
+    root = Path('/var/www/ablakin.ru' if prod else '/var/code/ablaki-front')
+    current = (base / '.current').read_text().strip()
+    if not re.fullmatch('[a-f0-9]{40}',current):
+        return False
+    url = 'https://ablakin.ru' if prod else 'http://127.0.0.1:3181'
+    def fetch(uri):
+        opts = ['--resolve','ablakin.ru:443:127.0.0.1'] if prod else []
+        return sp.check_output(['curl', '-fsS', '--max-time', '10', '--noproxy', '*', *opts, url+uri],timeout=13,stderr=sp.PIPE).strip()
+    if current.encode() != fetch('/deploy-version.txt') or (root / 'deploy-version.txt').read_text().strip() != current:
+        return False
+    js = re.search(rb'src="(/assets/[A-Za-z0-9._/-]+\.js)"',fetch('/')).group(1).decode()
+    if '..' in js:
+        return False
+    return (base / current / js[1:]).read_bytes().strip() == fetch(js) == (root / js[1:]).read_bytes().strip()
+
+
+
+def smoke():
+    phase('check-live')
+    major = iv.psql(PRIMARY,DB,"SELECT current_setting('server_version_num');")
+    report['version']=major
+    check(major==('160016' if ACTIVE.is_file() else '110016'))
+    if ACTIVE.is_file():
+        check(ACTIVE.read_text().strip()==token() and not docker('ps','-q','--filter','volume='+SOURCE))
+        validate16(PRIMARY)
+    check(iv.dotenv()['authenticated_in_production'])
+    address=info(PRIMARY)['NetworkSettings']['Networks'][NET]['IPAddress']
+    for name, apps in [(PHP,['api','backend','frontend','console']), (WORKER,['console']), (SOCKET,['console'])]:
+        check(env.env_works(name))
+        for app in apps:
+            db=iv.yii(name,app)['database']
+            check(db['db']==DB and db['role']=='ablaki_app' and db['cutover_receipt'] and db['addr'].split('/')[0]==address)
+    report['routes']=6
+    phase('world')
+    port=int(iv.run(['docker-compose','port','nginx','80']).rsplit(':',1)[1])
+    check('users' in request(port,'/v1/stat',200))
+    request(port,'/login',401,'{}')
+    square=request(port,'/v1/world/square',200)
+    check(square['city_id'] and square['id'])
+    program=WORLD[:WORLD.index('if ($db->createCommand')] + WORLD[WORLD.index("$db->createCommand('SET default_transaction_read_only"):]
+    check(docker('exec','--user','www-data',PHP,'php','-d','display_errors=0','-r',program)=='checked')
+    data=iv.psql(PRIMARY,DB,"""
+        SELECT NOT EXISTS(SELECT 1 FROM world_node n LEFT JOIN world_node_closure c
+          ON c.ancestor_id=n.id AND c.descendant_id=n.id AND c.distance=0 WHERE c.descendant_id IS NULL),
+          NOT EXISTS(SELECT 1 FROM world_node n LEFT JOIN world_node_closure c ON c.ancestor_id=n.parent_id
+          AND c.descendant_id=n.id AND c.distance=1 WHERE n.parent_id IS NOT NULL AND c.descendant_id IS NULL);
+        """)
+    report['tree']=data=='t|t'
+    check(report['tree'])
+    check('cron' in docker('exec',PHP,'sh','-c','cat /proc/[0-9]*/comm').split())
+    phase('release')
+    iv.run(['python3','-B','deploy/tests/deployed_release_api.py','production',SHA],timeout=135)
+    phase('socket')
+    docker('exec',SOCKET,'node','check-chronicle.mjs','https://api.ablakin.ru','https://ablakin.ru','https://ablakin.ru')
+    phase('frontend')
+    check(web(True))
+    report['free_end']=space()
+    phase('healthy')
 
 if __name__ == '__main__':
     os.umask(0o077)
@@ -439,7 +652,7 @@ if __name__ == '__main__':
         check(Path.cwd().resolve()==ROOT)
         import inventory as iv
         import environment as env
-        {'--backup':backup,'--rehearse':rehearsal}[sys.argv[1]]()
+        {'--backup':backup,'--rehearse':rehearsal,'--health':smoke}[sys.argv[1]]()
         rc = 0
     except Exception as exc:
         report['error'] = [type(exc).__name__,getattr(exc,'returncode',None),[f.lineno for f in traceback.extract_tb(exc.__traceback__)]]
