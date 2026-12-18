@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   disk:
-    name: Check live API, world, socket, worker and frontend
+    name: Check the maintenance window without stopping production
     if: github.repository == 'fedornabilkin/ablaki' && github.ref == 'refs/heads/ops/production16-1218' && github.run_attempt == 1
     runs-on: ubuntu-22.04
     timeout-minutes: 40
@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Check live API, world, socket, worker and frontend
+      - name: Check the maintenance window without stopping production
         shell: bash
         env:
           DEPLOY_HOST: ${{ secrets.BACKEND_DEPLOY_HOST }}
@@ -64,7 +64,7 @@ jobs:
           CERT
           # The repository is public. Do not publish even aggregate production data in plaintext.
           rc=0
-          "${remote[@]}" 'cd /var/www/api.ablakin.ru && test "$(pwd -P)" = /var/www/api.ablakin.ru && python3 -IB - --health' < deploy/postgresql/production16.py > "$RUNNER_TEMP/totals" 2>"$RUNNER_TEMP/diagnostics" || rc=$?
+          "${remote[@]}" 'cd /var/www/api.ablakin.ru && test "$(pwd -P)" = /var/www/api.ablakin.ru && python3 -IB - --check-window 309bd71b0dd64b9cdf309cf172d4acad1ad3e5cb online11-20261218T211612Z-cfb3de42 600' < deploy/postgresql/production16.py > "$RUNNER_TEMP/totals" 2>"$RUNNER_TEMP/diagnostics" || rc=$?
           python3 -c 'import json,sys; assert "root" in json.load(open(sys.argv[1]))' "$RUNNER_TEMP/totals"
           gzip -c "$RUNNER_TEMP/totals" | split -b 1650 -d - "$RUNNER_TEMP/report-"
           test ! -f "$RUNNER_TEMP/report-04"
