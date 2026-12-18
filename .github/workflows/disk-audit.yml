@@ -65,5 +65,8 @@ jobs:
           # The repository is public. Do not publish even aggregate production data in plaintext.
           "${remote[@]}" 'cd /var/www/api.ablakin.ru && test "$(pwd -P)" = /var/www/api.ablakin.ru && ionice -c3 python3 -B -' < deploy/postgresql/disk_audit.py > "$RUNNER_TEMP/totals"
           python3 -c 'import json,sys; assert "root" in json.load(open(sys.argv[1]))' "$RUNNER_TEMP/totals"
-          sealed=$(gzip -c "$RUNNER_TEMP/totals" | openssl cms -encrypt -binary -aes-256-cbc -outform DER "$RUNNER_TEMP/reader.crt" | python3 -c 'import sys; print(sys.stdin.buffer.read().hex().upper())')
-          echo "::notice title=Capacity report::$sealed"
+          # A corrupted CMS envelope cannot be partially decoded. Keep redundant sealed copies of the same counters.
+          for copy in 1 2 3 4; do
+            sealed=$(gzip -c "$RUNNER_TEMP/totals" | openssl cms -encrypt -binary -aes-256-cbc -outform DER "$RUNNER_TEMP/reader.crt" | base64 -w0)
+            echo "::notice title=Capacity report $copy::$sealed"
+          done
