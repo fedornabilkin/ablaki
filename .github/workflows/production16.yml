@@ -6,19 +6,19 @@ permissions:
   contents: read
 jobs:
   disk:
-    name: Measure the target and check for waits without changing the cluster
+    name: Confirm verified recovery of a live PostgreSQL 16 backup
     if: github.repository == 'fedornabilkin/ablaki' && github.ref == 'refs/heads/ops/production16-1218' && github.run_attempt == 1
     runs-on: ubuntu-22.04
     timeout-minutes: 40
     environment: production-backend
     concurrency:
-      group: production-db-readiness
+      group: production-backend
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Measure the target and check for waits without changing the cluster
+      - name: Confirm verified recovery of a live PostgreSQL 16 backup
         shell: bash
         env:
           DEPLOY_HOST: ${{ secrets.BACKEND_DEPLOY_HOST }}
@@ -64,7 +64,7 @@ jobs:
           CERT
           # The repository is public. Do not publish even aggregate production data in plaintext.
           rc=0
-          "${remote[@]}" 'cd /var/www/api.ablakin.ru && test "$(pwd -P)" = /var/www/api.ablakin.ru && python3 -IB - --read' < deploy/postgresql/monitor16.py > "$RUNNER_TEMP/totals" 2>"$RUNNER_TEMP/diagnostics" || rc=$?
+          "${remote[@]}" 'cd /var/www/api.ablakin.ru && test "$(pwd -P)" = /var/www/api.ablakin.ru && python3 -IB - --backup16' < deploy/postgresql/production16.py > "$RUNNER_TEMP/totals" 2>"$RUNNER_TEMP/diagnostics" || rc=$?
           python3 -c 'import json,sys; assert "root" in json.load(open(sys.argv[1]))' "$RUNNER_TEMP/totals"
           gzip -c "$RUNNER_TEMP/totals" | split -b 1650 -d - "$RUNNER_TEMP/report-"
           test ! -f "$RUNNER_TEMP/report-04"
