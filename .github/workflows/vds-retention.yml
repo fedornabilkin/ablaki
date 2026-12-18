@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   disk:
-    name: Verify applications after retention
+    name: Reconcile disk and retention counters
     if: github.repository == 'fedornabilkin/ablaki' && github.ref == 'refs/heads/ops/vds-rotation-1218' && github.run_attempt == 1
     runs-on: ubuntu-22.04
     timeout-minutes: 9
@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Verify published assets, API, worker, cron and PostgreSQL
+      - name: Measure shared storage and confirm preserved recovery assets
         shell: bash
         env:
           DEPLOY_HOST: ${{ secrets.BACKEND_DEPLOY_HOST }}

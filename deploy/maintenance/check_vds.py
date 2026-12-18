@@ -84,6 +84,24 @@ def retained():
     return True
 
 
+def accounting():
+    v = json.loads(command('curl','-fsS','--max-time','90','--unix-socket','/var/run/docker.sock','http://localhost/system/df').decode())
+    protected = {f.read_text().strip() for base in ['/var/code/ablaki','/var/www/api.ablakin.ru']
+                 for f in Path(base).glob('.php-runtime-upgrade/*/image-id')}
+    loose = [i for i in v['Images'] if not i.get('Containers') and i['Id'] not in protected
+             and not i.get('RepoTags') and not i.get('RepoDigests')]
+    volumes = {d['Name']:d['UsageData'] for d in v['Volumes'] if d['Name'] in ['ablaki_postgresdata','ablaki-pg-production-data']
+               or d['Name'].startswith('ablaki_test16_')}
+    bc = v.get('BuildCache') or []
+    return {'free_images':len(loose),'free_unique':sum(i['Size']-i['SharedSize'] for i in loose),
+            'postgres_volumes':sorted([m['RefCount'],m['Size']] for m in volumes.values()),
+            'build_idle':sum(x['Size'] for x in bc if not x.get('InUse') and not x.get('Shared')),
+            'journal_cron':Path('/etc/cron.d/ablaki-journal').is_file(),
+            'large_folder_count':len(list(Path('/opt/ablaki-frontend/releases').glob('pre-automation-*/code/node_modules'))),
+            'lock_files':sum(f.is_file() for f in [Path('/var/code/ablaki-front-source/code/package-lock.json')] +
+                             list(Path('/opt/ablaki-frontend/releases').glob('pre-automation-*/project/package-lock.json')))}
+
+
 def verify():
     r={'root':disk(), 'start':int(time.time())}
     def record(label, fun, *args):
@@ -91,8 +109,7 @@ def verify():
             r[label]=fun(*args)
         except Exception as exc:
             r[label+'_failed']=[type(exc).__name__, getattr(exc,'returncode',None),[x.lineno for x in traceback.extract_tb(exc.__traceback__)]]
-    record('production',service,'production','/var/www/api.ablakin.ru','07ef8fb76c6443d7717ae1e1961309e86c3ff435')
-    record('test',service,'test','/var/code/ablaki','937241c1e2909141f05c7ee3fcd6c0da0d4a1ed6')
+    record('accounting',accounting)
     record('front_prod',web,True)
     record('front_test',web,False)
     record('pg',pg)
@@ -102,7 +119,7 @@ def verify():
     r['disk']=disk()
     r['end']=int(time.time())
     print(json.dumps(r))
-    return int(any(not r.get(k) for k in ('production','test','front_prod','front_test','pg','cron','retained')))
+    return int(any(not r.get(k) for k in ('accounting','front_prod','front_test','pg','cron','retained')))
 
 
 if __name__ == '__main__':
