@@ -95,6 +95,13 @@ def drill():
     environment.start_existing(p.V16,16,p.IMAGE,token)
     p.pgready(p.PRIMARY)
     assert inventory.run(cmd,password+"\nSELECT sum(amount) FROM world_node;\n")=='60.00'
+    check_active=p.current16()
+    assert p.report['source_offline'] and p.report['pg16_writable']
+    backup=p.create_work('online16')
+    p.capture(p.PRIMARY,backup,False)
+    p.restore(backup)
+    assert p.current16()==check_active
+    print('Online PG16 snapshot restored with the original service running',flush=True)
     print('Admission, SCRAM auth, next sequence, refused rollback and persistent PG16 data verified',flush=True)
 
 

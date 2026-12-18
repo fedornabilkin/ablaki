@@ -720,6 +720,63 @@ def smoke():
     report['free_end']=space()
     phase('healthy')
 
+def current16():
+    phase('check-cluster')
+    check(ACTIVE.is_file() and not ACTIVE.is_symlink() and ACTIVE.read_text().strip()==token())
+    check(not BACKUPS.is_symlink() and (BACKUPS.stat().st_mode & 0o077)==0)
+    primary=info(PRIMARY)
+    retired=info(PRIMARY+'-11-retired')
+    check(primary['State']['Running'] and primary['Config']['Labels'][LABEL]==token())
+    check(primary['Image']==docker('image','inspect','--format','{{.Id}}',IMAGE))
+    check(primary['HostConfig']['RestartPolicy']['Name']=='unless-stopped')
+    check(not retired['State']['Running'] and retired['HostConfig']['RestartPolicy']['Name']=='no')
+    check(retired['Config']['Labels'][LABEL]==token())
+    check(not any(primary['NetworkSettings']['Ports'].values()))
+    check(docker('ps','-a','--filter','volume='+V16,'--format','{{.Names}}')==PRIMARY)
+    check(docker('ps','-a','--filter','volume='+SOURCE,'--format','{{.Names}}')==PRIMARY+'-11-retired')
+    check(not docker('ps','-q','--filter','volume='+SOURCE))
+    validate16(PRIMARY)
+    status = iv.run(sqlcmd(PRIMARY),"""SELECT current_setting('transaction_read_only'),
+        current_setting('default_transaction_read_only'),pg_is_in_recovery(),
+        (SELECT count(*) FROM pg_prepared_xacts),
+        (SELECT count(*) FROM pg_replication_slots),
+        (SELECT count(*) FROM pg_index WHERE NOT indisvalid OR NOT indisready),
+        (SELECT count(*) FROM pg_authid WHERE rolname IN ('postgres','ablaki_app')
+          AND rolpassword LIKE 'SCRAM-SHA-256$%');""")
+    check(status=='off|off|f|0|0|0|2')
+    report['source_offline']=True
+    report['pg16_writable']=True
+    report['pg16_bytes']=int(iv.psql(PRIMARY,DB,'SELECT pg_database_size(current_database());'))
+    report['committed_changes']=int(iv.psql(PRIMARY,DB,"""SELECT tup_inserted+tup_updated+tup_deleted
+        FROM pg_stat_database WHERE datname=current_database();"""))
+    return primary['Id']
+
+
+def audit16():
+    with lock():
+        ident=current16()
+        smoke()
+        check(current16()==ident)
+        phase('healthy16')
+
+
+def backup16():
+    # Keep both PG11 archives intact. The only snapshot source here is the admitted primary.
+    with lock():
+        ident=current16()
+        check(space()>3*report['pg16_bytes']//2**20+1200)
+        check(iv.run(['git','-c','safe.directory='+str(ROOT),'rev-parse','HEAD'])==SHA)
+        check(iv.dotenv()['authenticated_in_production'])
+        work=create_work('online16')
+        capture(PRIMARY,work,False)
+        check(current16()==ident)
+        restore(work)
+        check(current16()==ident)
+        smoke()
+        phase('backup16-verified')
+        (work/'rehearsal.json').write_text(json.dumps(report))
+
+
 if __name__ == '__main__':
     os.umask(0o077)
     rc = 1
@@ -727,7 +784,7 @@ if __name__ == '__main__':
         check(Path.cwd().resolve()==ROOT)
         import inventory as iv
         import environment as env
-        {'--backup':backup,'--rehearse':rehearsal,'--health':smoke,
+        {'--audit16':audit16,'--backup16':backup16,'--backup':backup,'--rehearse':rehearsal,'--health':smoke,
          '--check-window':preparation,'--switch':preparation}[sys.argv[1]]()
         rc = 0
     except Exception as exc:
