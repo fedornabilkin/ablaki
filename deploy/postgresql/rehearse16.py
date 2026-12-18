@@ -148,7 +148,33 @@ def verify_files(work):
         need(digest(work/name) == checks[name], 'Backup checksum mismatch')
 
 
-def restore(work, e, token, frozen=False):
+def application_probe(name, e):
+    """Use a fresh PHP process with a read-only mount and only the clone's loopback."""
+    from inventory import YII
+    from test_cluster import PHP
+
+    mark('yii16')
+    php = inspect(PHP)
+    need(env(php)['WORLD_TEST_MODE']=='1', 'Test PHP missing')
+    prefix = ['docker','run','--rm','--network','container:'+name,'--volumes-from',PHP+':ro',
+              '--env-file',str(ROOT/'.env'),'-e','PG_DB_HOST=127.0.0.1','-e','PG_DB_PORT=5432',
+              '-e','PGOPTIONS=-c default_transaction_read_only=on','-e','WORLD_TEST_SETUP=confirmed-test-checkout',
+              '--user','www-data','--entrypoint','php',php['Image'],'-d','display_errors=0']
+    for app in ('api','backend','frontend','console'):
+        info = json.loads(run(prefix+['-r',YII,app],timeout=25))['database']
+        need((info['db'],info['role'],info['addr'].split('/')[0],info['port']) ==
+             (e['POSTGRES_DB'],e['POSTGRES_USER'],'127.0.0.1',5432), 'Wrong isolated app route')
+    legacy = (ROOT / 'yii2/tests/release/fixtures/release-api-legacy.txt').read_text().splitlines()
+    additional = sorted(p.stem for p in (ROOT / 'yii2/console/migrations').glob('m*.php')
+                        if 'migrations/' + p.name not in legacy)
+    state = json.loads(run(prefix+['/web/yii2/yii','release/migration-status',','.join(additional)]))
+    need(state['postgresql_major']==16 and state['pending_migrations']==[], 'Unexpected migration status')
+    state = json.loads(run(prefix+['/web/yii2/yii','release/test-state']))
+    need(state['ready'] and state['npc_ready'] and state['wallet_ready'], 'World not ready on PG16')
+
+
+
+def restore(work, e, token, frozen=False, probe=None):
     """Create a fresh volume. Never run application workers on the copy."""
     mark('restore-volume')
     verify_files(work)
@@ -165,7 +191,7 @@ def restore(work, e, token, frozen=False):
                '-v',vol+':/data/postgres','-v',str(password)+':/run/init.secret:ro',
                '-v',str(work/'app.dump')+':/run/app.dump:ro',
                '-e','PGDATA=/data/postgres/pgdata','-e','POSTGRES_USER='+user,'-e','POSTGRES_DB='+db,
-               '-e','POSTGRES_PASSWORD_FILE=/run/init.secret','-e','POSTGRES_INITDB_ARGS=--locale=en_US.utf8 --encoding=UTF8 --data-checksums',
+               '-e','POSTGRES_PASSWORD_FILE=/run/init.secret','-e','POSTGRES_INITDB_ARGS=--locale=en_US.utf8 --encoding=UTF8 --data-checksums --auth-host=scram-sha-256',
                IMAGE,'postgres','-c','max_wal_size=128MB','-c','min_wal_size=32MB','-c','shared_buffers=32MB')
         for _ in range(75):
             if sp.call(['docker','exec',name,'pg_isready','-h','127.0.0.1','-U',user,'-d',db],
@@ -197,6 +223,8 @@ def restore(work, e, token, frozen=False):
             settings=run(['docker','exec','-i',name,'pg_restore','-L','/dev/stdin','-f','-','/run/app.dump'],'\n'.join(items)+'\n')
             states=re.findall(r"SELECT pg_catalog\.setval\('public\.([A-Za-z0-9_]+)', (-?\d+), (true|false)\);",settings)
             need(len(states)==len(items) and sorted('seq:'+a+'|'+b+'|'+c[0] for a,b,c in states)==sorted(sequences.splitlines()),'Sequence mismatch')
+        if probe:
+            probe(name,e)
         need(shutil.disk_usage(CONTROL).free > 500*MIB,'Insufficient space after restore')
         return 'PG16.16 tables{} sequences{} dump{}MiB free{}MiB'.format(
             actual.count('table:'),sequences.count('seq:'),(work/'app.dump').stat().st_size//MIB,shutil.disk_usage(CONTROL).free//MIB)
@@ -240,9 +268,9 @@ def rehearsal():
     try:
         compose_check(work,token)
         capture(db,work)
-        result=restore(work,env(db),token)
+        result=restore(work,env(db),token,probe=application_probe)
         routes(verify_cluster(None))
-        mark('restored '+result)
+        mark('Yii ready '+result)
     finally:
         # Only the random networkless scratch restore from this invocation is disposable.
         vol=volume(token)
