@@ -56,17 +56,19 @@ def survey():
     for k,q in [
         ('cluster',"SELECT current_user,current_setting('server_version'),current_setting('wal_level'),current_setting('data_checksums'),current_setting('archive_mode'),pg_is_in_recovery(),pg_database_size(current_database())"),
         ('db',"SELECT datname,pg_get_userbyid(datdba),datcollate,datctype,pg_encoding_to_char(encoding),datacl FROM pg_database WHERE NOT datistemplate"),
-        ('roles',"SELECT rolname,rolsuper,rolcreaterole,rolcreatedb,rolcanlogin,rolreplication,rolbypassrls,rolvaliduntil IS NULL,rolconfig IS NULL,rolpassword like 'md5%' FROM pg_authid WHERE rolname !~ '^pg_'"),
+        ('roles',"SELECT rolname,rolsuper,rolcreaterole,rolcreatedb,rolcanlogin,rolreplication,rolbypassrls,rolvaliduntil IS NULL,rolpassword like 'md5%' FROM pg_authid WHERE rolname !~ '^pg_'"),
         ('schemas',"SELECT nspname,pg_get_userbyid(nspowner),nspacl FROM pg_namespace WHERE nspname !~ '^pg_' and nspname <> 'information_schema'"),
         ('extras',"SELECT (SELECT count(*) FROM pg_db_role_setting),(SELECT count(*) FROM pg_replication_slots),(SELECT count(*) FROM pg_tablespace WHERE spcname !~ '^pg_'),(SELECT count(*) FROM pg_auth_members),(SELECT count(*) FROM pg_prepared_xacts),(SELECT count(*) FROM pg_largeobject_metadata)"),
         ('tables',"SELECT nspname,pg_get_userbyid(relowner),relkind,relpersistence,count(*) FROM pg_class join pg_namespace on relnamespace=pg_namespace.oid WHERE nspname !~ '^pg_' and nspname <> 'information_schema' group by 1,2,3,4"),
         ('ext',"SELECT extname,extversion,pg_get_userbyid(extowner),extnamespace::regnamespace FROM pg_extension"),
         ('hba',"SELECT type,auth_method,error is null FROM pg_hba_file_rules"),
         ('users',"SELECT datname,usename,state,count(*) FROM pg_stat_activity WHERE backend_type='client backend' group by 1,2,3"),
+        ('more',"SELECT (SELECT count(*) FROM pg_default_acl),(SELECT count(*) FROM pg_event_trigger),(SELECT count(*) FROM pg_publication),(SELECT count(*) FROM pg_subscription),(SELECT count(*) FROM pg_class WHERE relrowsecurity),(SELECT count(*) FROM pg_class WHERE relacl IS NOT NULL AND relnamespace='public'::regnamespace)"),
         ('size',"SELECT pg_total_relation_size(oid),reltuples::bigint FROM pg_class WHERE relkind='r' ORDER BY 1 DESC LIMIT 5")
     ]:
         phase(k)
-        report[k] = iv.psql(PRIMARY,DB,q+';').splitlines()
+        value = iv.probe(iv.psql,PRIMARY,DB,q+';')
+        report[k] = value.splitlines() if isinstance(value,str) else value
     phase('application')
     report['dotenv'] = iv.dotenv().get('authenticated_in_production')
     report['apps'] = {name:env.env_works(name) for name in (PHP,WORKER,SOCKET)}
