@@ -8,11 +8,15 @@ def info(c):return json.loads(docker('inspect',c))[0]
 def env(c):return dict(x.split('=',1) for x in c['Config']['Env'])
 def mark(x):print('status='+x,flush=True)
 mark('checkout')
-assert run(['git','branch','--show-current'])=='test'
+assert run(['git','symbolic-ref','--quiet','--short','HEAD'])=='test'
+mark('docker')
 db=info(TEST)
 e=env(db)
+mark('labels')
 assert e['PGDATA']=='/data/postgres' and db['Config']['Labels']['com.docker.compose.project']=='ablaki'
+mark('volume')
 vol=next(m['Name'] for m in db['Mounts'] if m['Destination']==e['PGDATA'])
+mark('name')
 name=e['POSTGRES_DB']
 assert name!='ablaki_production'
 mark('query')
@@ -29,6 +33,7 @@ data=psql(TEST,name,"""select current_setting('server_version_num'),current_sett
 current_setting('lc_collate'),current_setting('server_encoding'),
 current_user=(select pg_get_userbyid(datdba) from pg_database where datname=current_database()),
 current_setting('archive_mode'),current_setting('data_checksums');""").split('|')
+mark('metrics')
 v,wal,mb,extra,roles,ext,tables,clients,spaces,lo,slots,prepared,loc,enc,owner,archive,checks=data
 assert all(re.fullmatch('[a-zA-Z0-9._-]+',v) for v in data)
 free=int(docker('exec',TEST,'sh','-ec',"df -Pk /data/postgres|tail -1").split()[3])//1024
