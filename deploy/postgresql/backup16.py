@@ -7,7 +7,7 @@ import sys
 import traceback
 from switch_test import SHA
 import rehearse16 as u
-from test_cluster import (context, TEST, CONTROL, SOURCE, LABEL, env, run, routes,
+from test_cluster import (context, TEST, CONTROL, LABEL, env, run, routes,
                           verify_cluster, psql, volume, need)
 
 def backup():
@@ -18,8 +18,7 @@ def backup():
     need(not CONTROL.is_symlink() and (CONTROL.stat().st_mode & 0o077)==0,'Unexpected permissions')
     source=verify_cluster(token)
     routes(source)
-    need(not u.docker('ps','-q','--filter','volume='+SOURCE),'Source active')
-    u.docker('volume','inspect',SOURCE)
+    u.source_retired(token)
     origin=CONTROL/('backup-'+token)
     u.verify_files(origin)
     e=env(source)

@@ -10,7 +10,7 @@ import select
 import traceback
 import time
 from pathlib import Path
-from test_cluster import (CONTROL, IMAGE, LABEL, ROOT, TEST, override,
+from test_cluster import (CONTROL, IMAGE, LABEL, ROOT, SOURCE, TEST, override,
                           context, env, inspect, need, psql, routes, run, verify_cluster, volume)
 
 START = time.monotonic()
@@ -54,6 +54,21 @@ def mark(stage):
 
 def docker(*args):
     return run(['docker', *args], timeout=180)
+
+
+def source_retired(token):
+    """Missing PG11 is valid only for the specific admitted cluster that retired it."""
+    marker = CONTROL / 'retired11'
+    need(not marker.is_symlink() and (CONTROL / 'admit16').read_text().strip() == token,
+         'Invalid retirement context')
+    present = SOURCE in docker('volume', 'ls', '-q').splitlines()
+    if marker.exists():
+        need(marker.is_file() and marker.read_text().strip() == token and not present,
+             'Retired volume recreated or mismatched retirement')
+        return True
+    need(present and not docker('ps', '-aq', '--filter', 'volume=' + SOURCE),
+         'PG11 missing without retirement or attached')
+    return False
 
 
 def sqlcmd(container, user, database):
