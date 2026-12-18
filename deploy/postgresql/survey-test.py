@@ -47,6 +47,35 @@ mark(pg)
 for item in apps:
  try:
   r=yii(item,'api' if item==apps[0] else 'console')['database']
-  pg+=' '+str(int(r['db']==name and r['role']==e['POSTGRES_USER'] and r['addr']==db['NetworkSettings']['Networks']['ablaki_default']['IPAddress']))
+  pg+=' '+''.join(str(int(o)) for o in [r['db']==name,r['role']==e['POSTGRES_USER'],r['addr'].split('/')[0]==db['NetworkSettings']['Networks']['ablaki_default']['IPAddress'],r['port']==5432])
  except Exception:pg+=' x'
 mark(pg+' sha'+run(['git','rev-parse','--short','HEAD']))
+from shutil import disk_usage
+def df(path):return disk_usage(path).free//1048576
+net=json.loads(docker('network','inspect','ablaki_default'))[0]['Containers']
+known=apps+['ablaki_nginx_1',TEST]
+safe=all(n['Name'] in known for n in net.values())
+disk=df('/opt/ablaki-backend-test')
+image=run(['docker','images','postgres','--format','{{.Tag}}']).split()
+pin='postgres@sha256:dd2bf3ce2dc83a81674cf7f217fcfd8a5009a4b325dda5b843bfee82a06cff6f'
+ready=any(pin in json.loads(docker('image','inspect','postgres:'+t))[0]['RepoDigests'] for t in image if t.startswith('16'))
+defaults=psql(TEST,name,"""select count(*) filter(where datname!=current_database()),count(*) filter(where client_addr is not null and not (client_addr << '192.168.22.0/24'::cidr)) from pg_stat_activity where backend_type='client backend';
+select count(*) from pg_db_role_setting;
+select count(*) from pg_namespace where nspname !~ '^pg_' and nspname not in ('information_schema','public');
+select count(*) from pg_class where relnamespace='public'::regnamespace and relkind in ('m','f','p');
+select count(*) from pg_class where relnamespace='public'::regnamespace and relkind='r' and relpersistence != 'p';
+select count(*) from pg_tables where schemaname='public' and tableowner<>current_user;
+select count(*) from pg_default_acl;
+select count(*) from pg_database where datname='postgres' and pg_database_size(datname)>20971520;
+select count(*) from pg_stat_activity where backend_type='client backend' and current_user<>usename;
+select count(*) from pg_roles where rolname=current_user and rolsuper;
+select count(*) from pg_roles where rolname=current_user and rolname='postgres';
+""")
+assert re.fullmatch('[0-9|\n]+',defaults)
+cb=Path('/opt/ablaki-backend-test/backups')
+b=sum(1 for p in cb.iterdir() if p.is_file() and p.stat().st_size>10000) if cb.is_dir() else 0
+ver=run(['docker-compose','version','--short'])
+assert re.fullmatch('[0-9.]+',ver)
+attrs=[safe, ready, '16' in image, Path('docker-compose.override.yaml').exists(), Path('docker-compose.yml').exists(), Path('/var/code/ablaki/.env').is_symlink(), name=='postgres',e['POSTGRES_USER']==name, Path('/opt/ablaki-backend-test').stat().st_dev==Path('/var/code/ablaki').stat().st_dev]
+flags=''.join(str(int(x)) for x in attrs)
+mark('routes'+pg.split(' net')[1]+' flags'+flags+' counts '+defaults.replace('\n','-')+' ctlFree'+str(disk)+'MiB backups'+str(b)+' compose'+ver+' docker'+docker('version','--format','{{.Server.Version}}')+' py'+str(sys.version_info[:2]))
