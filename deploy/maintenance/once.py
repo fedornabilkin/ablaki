@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess as sp
 import sys
+import stat
 import time
 import traceback
 
@@ -83,13 +84,54 @@ def manifest(path):
     return tuple(hashlib.sha256(f.read_bytes()).hexdigest() for f in files) == MODULES[path]
 
 
+def node_size(target, cutoff, stats):
+    # Old npm versions can hardlink several bins inside the same node_modules.
+    # Require the entire set of linked names to be inside this exact disposable tree.
+    directory(target)
+    dev = target.parent.stat().st_dev
+    if not shutil.rmtree.avoids_symlink_attacks:
+        raise RuntimeError('fd-safe rmtree required')
+    with open('/proc/self/mountinfo') as stream:
+        for line in stream:
+            mount = line.split()[4]
+            if mount == str(target) or mount.startswith(str(target) + '/'):
+                raise ValueError('Nested mount')
+    links, expected = collections.Counter(), {}
+    def visit(path):
+        st = path.lstat()
+        if st.st_dev != dev or st.st_mtime >= cutoff:
+            raise RuntimeError('Recent or mounted')
+        size = st.st_blocks * 512
+        if stat.S_ISDIR(st.st_mode):
+            if not os.access(str(path), os.W_OK | os.X_OK):
+                raise PermissionError('Unwritable')
+            return size + sum(visit(p) for p in path.iterdir())
+        if stat.S_ISLNK(st.st_mode):
+            return size
+        if not stat.S_ISREG(st.st_mode):
+            stats['special'] += 1
+            raise ValueError('Special file')
+        if st.st_nlink > 1:
+            links[st.st_ino] += 1
+            expected[st.st_ino] = st.st_nlink
+            if links[st.st_ino] > 1:
+                return 0
+        return size
+    size = visit(target)
+    stats['linked'] += len(links)
+    if dict(links) != expected:
+        stats['external'] += sum(1 for k,v in expected.items() if links[k] != v)
+        raise ValueError('Linked outside dependencies')
+    return size
+
+
 def dependencies(folder, cutoff, stats, apply):
     target = folder / 'node_modules'
     if not target.exists():
         return
     if not manifest(folder):
         raise RuntimeError('Dependency inputs changed')
-    size = tree_size(target, cutoff, allow_links=True)
+    size = node_size(target, cutoff, stats)
     idle(target, mounts()[1])
     if apply:
         if not manifest(folder):
