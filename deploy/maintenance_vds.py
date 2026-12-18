@@ -181,6 +181,28 @@ def release_locks(stack):
         stack.enter_context(rotation.locked(lock))
 
 
+def clean_core():
+    if not LEGACY.exists():
+        return 0
+    unmounted(LEGACY)
+    base=LEGACY.parent.parent
+    args=['git','--no-optional-locks','-c','core.fsmonitor=false','-C',str(base)]
+    require(command(*args,'rev-parse','--show-toplevel').decode()==str(base),'Wrong checkout')
+    require(sp.run(args+['ls-files','--error-unmatch','--','code/core'],stderr=sp.DEVNULL,stdout=sp.DEVNULL).returncode==1,'Tracked file')
+    with os.fdopen(os.open(str(LEGACY),os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),'rb',buffering=0) as f:
+        fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        ident=f.read(18)
+        meta=os.fstat(f.fileno())
+        require(stat.S_ISREG(meta.st_mode) and meta.st_nlink==1 and meta.st_size==635846656 and
+                meta.st_blocks*512==549748736 and int(meta.st_mtime)==1673037657,'Changed file')
+        require(ident[:4]==b'\x7fELF' and ident[4] in (1,2) and ident[5] in (1,2)
+                and struct.unpack('<H' if ident[5]==1 else '>H',ident[16:18])[0]==4,'Not a dump')
+        owners=command('/bin/fuser',str(LEGACY)).split()
+        require(owners==[str(os.getpid()).encode()] and meta==LEGACY.lstat(),'File open or replaced')
+        LEGACY.unlink()
+        return meta.st_blocks*512
+
+
 def sha(stream):
     h=hashlib.sha256()
     for chunk in iter(lambda:stream.read(1024*1024),b''):
@@ -199,232 +221,85 @@ def export(out, args):
     command('gzip','-t',str(out))
 
 
-def node_size(target, cutoff, stats):
-    # Old npm versions can hardlink several bins inside the same node_modules.
-    # Require the entire set of linked names to be inside this exact disposable tree.
-    rotation.directory(target)
-    dev = target.parent.stat().st_dev
-    if not shutil.rmtree.avoids_symlink_attacks:
-        raise RuntimeError('fd-safe rmtree required')
-    with open('/proc/self/mountinfo') as stream:
-        for line in stream:
-            mount = line.split()[4]
-            if mount == str(target) or mount.startswith(str(target) + '/'):
-                raise ValueError('Nested mount')
-    links, expected = collections.Counter(), {}
-    def visit(path):
-        st = path.lstat()
-        if st.st_dev != dev or st.st_mtime >= cutoff:
-            raise RuntimeError('Recent or mounted')
-        size = st.st_blocks * 512
-        if stat.S_ISDIR(st.st_mode):
-            if not os.access(str(path), os.W_OK | os.X_OK):
-                raise PermissionError('Unwritable')
-            return size + sum(visit(p) for p in path.iterdir())
-        if stat.S_ISLNK(st.st_mode):
-            return size
-        if not stat.S_ISREG(st.st_mode):
-            stats['special'] += 1
-            raise ValueError('Special file')
-        if st.st_nlink > 1:
-            links[st.st_ino] += 1
-            expected[st.st_ino] = st.st_nlink
-            if links[st.st_ino] > 1:
-                return 0
-        return size
-    size = visit(target)
-    stats['linked'] += len(links)
-    if dict(links) != expected:
-        stats['external'] += sum(1 for k,v in expected.items() if links[k] != v)
-        raise ValueError('Linked outside dependencies')
-    return size
+def validate_export(archive,wanted):
+    digests,configs={},{}
+    manifest=None
+    with tarfile.open(str(archive),'r|gz') as tar:
+        for item in tar:
+            if not item.isfile():continue
+            f=tar.extractfile(item)
+            name=item.name
+            if name=='manifest.json':
+                manifest=json.load(f)
+            elif re.fullmatch(r'[a-f0-9]{64}\.json',name):
+                raw=f.read()
+                ident='sha256:'+hashlib.sha256(raw).hexdigest()
+                require(ident[7:]+'.json'==name,'Wrong config hash')
+                configs[name]=(ident,json.loads(raw)['rootfs']['diff_ids'])
+            elif name.endswith('/layer.tar'):
+                digests[name]='sha256:'+sha(f)
+    require(manifest and {configs[row['Config']][0] for row in manifest}==wanted,'Missing rollback')
+    for row in manifest:
+        require([digests[layer] for layer in row['Layers']]==configs[row['Config']][1],'Layer changed')
 
 
-
-DAY=86400
-OLDSITE=VS/'releases/pre-automation-20260905T104831Z'
-VSROOT=WWW/'vsqr.ru'
-
-
-def sha_file(path):
-    with path.open('rb') as f:
-        return sha(f)
-
-
-def check_idle(path):
-    unmounted(path)
-    state=sp.run(['lsof','-nP','-t','+D',str(path)],stdout=sp.PIPE,stderr=sp.PIPE,timeout=140)
-    require(state.returncode==1 and not state.stdout and b'cannot' not in state.stderr
-            and b'WARNING' not in state.stderr,'Busy folder')
-
-
-def compare(tree, package):
-    command('gzip','--test',str(package))
-    command('tar','--compare','--gzip','--file',str(package),'--directory',str(tree.parent),'--',tree.name)
-
-
-def permitted(tree):
-    return tree in NODES or tree==OLDSITE or (tree.name=='vendor' and tree.parent.parent==BACK/'releases'
-           and re.fullmatch(r'f6971008[0-9a-f]{32}\.[a-zA-Z0-9]{8}',tree.parent.name))
-
-
-def archive_dir(tree,apply,seen):
-    require(permitted(tree),'Unknown legacy folder')
-    if not tree.exists():return {'absent':True}
-    cutoff=time.time()-60*DAY
-    stats=collections.Counter()
-    size=node_size(tree,cutoff,stats)
-    require(size>100*1048576,'Unexpected size')
-    check_idle(tree)
-    report={'source':size,'internal_links':stats['linked']}
-    if not apply:
-        return report
-    require(disk()['avail']>size+1073741824,'Insufficient space')
-    # Preserve the exact relative path, including the enclosing release, under a private recovery directory.
-    saved=OFFLINE/str(tree.relative_to('/'))
-    saved.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
-    require(saved.parent.resolve()==saved.parent,'Unsafe archive root')
-    archive=saved.with_name(saved.name+'.tar.gz')
-    require(not archive.is_symlink(),'Unexpected symlink')
-    if not archive.exists():
+def preserve():
+    ids=rollbacks()
+    require(len(ids)==2 and all(re.fullmatch('sha256:[a-f0-9]{64}',v) for v in ids),'Rollback IDs')
+    archive=OFFLINE/'php-rollback.tar.gz'
+    if archive.exists():
+        require(archive.resolve()==archive,'Symlink')
+        command('gzip','-t',str(archive))
+        validate_export(archive,ids)
+    else:
+        require(disk()['avail']>2300*1048576,'Disk full')
         with tempfile.TemporaryDirectory(dir=str(OFFLINE)) as tmp:
-            out=Path(tmp)/'tree.tar.gz'
-            export(out,['tar','--sort=name','--numeric-owner','--format=gnu','-cf','-','-C',str(tree.parent),'--',tree.name])
-            digest=sha_file(out)
-            if out.stat().st_blocks*512>size*0.90:
-                report['no_gain']=True
-                return report
-            if digest in seen:
-                require(sha_file(seen[digest])==digest,'Archive changed')
-                os.link(str(seen[digest]),str(archive))
-            else:
-                os.link(str(out),str(archive))
-    digest=sha_file(archive)
-    compare(tree,archive)
-    require(node_size(tree,cutoff,collections.Counter())==size,'Tree changed')
-    check_idle(tree)
-    # Recreate the stream, including its complete file list, to detect additions as well as modifications.
-    with sp.Popen(['tar','--sort=name','--numeric-owner','--format=gnu','-cf','-','-C',str(tree.parent),'--',tree.name],
-                  stdout=sp.PIPE,stderr=sp.DEVNULL) as reader:
-        current=sha(reader.stdout)
-        require(reader.wait(timeout=90)==0,'Archive read error')
-    with gzip.open(str(archive),'rb') as f:
-        require(current==sha(f),'Incomplete archive')
-    with archive.with_name(archive.name+'.sha256').open('w') as f:
-        f.write(digest+'  '+archive.name+'\n')
-        f.flush()
-        os.fsync(f.fileno())
-    report['stored']=archive.stat().st_blocks*512 if digest not in seen else 0
-    seen[digest]=archive
-    require(tree.resolve()==tree and permitted(tree),'Path changed')
-    shutil.rmtree(str(tree))
-    report['removed']=not tree.exists()
-    return report
+            out=Path(tmp)/'export.gz'
+            export(out,['docker','image','save',*sorted(ids)])
+            validate_export(out,ids)
+            os.link(str(out),str(archive))
+    return archive.stat().st_blocks*512
 
 
-def legacy_vendor_folders():
-    found=[]
-    for parent in sorted((BACK/'releases').iterdir()):
-        if not parent.is_dir() or parent.is_symlink():continue
-        if parent.name.startswith('f6971008') and (parent/'vendor').is_dir():
-            found.append(parent/'vendor')
-    return found
+def protected(con):
+    return {image for image,state in con.values()}
 
 
-def incoming(apply):
-    releases=sorted((BACK/'incoming').iterdir())
-    entries=[p for p in releases if re.fullmatch(r'(?:f6971008|69fdc65b|dac8bfd5)[a-f0-9]{32}',p.name) and p.is_dir()]
-    if not entries:return {}
-    present={}
-    total=0
-    for p in entries:
-        f=p/'vendor.tar.gz'
-        if not f.exists():continue
-        checksum=p/'vendor.tar.gz.sha256'
-        require(f.resolve()==f and rotation.regular(f) and rotation.regular(checksum)
-                and checksum.stat().st_size<512 and f.stat().st_mtime<time.time()-60*DAY,'Unexpected archive')
-        digest=sha_file(f)
-        require(digest==checksum.read_text().split()[0],'Bad input checksum')
-        command('gzip','--test',str(f))
-        total+=f.stat().st_blocks*512
-        present.setdefault(digest,[]).append(f)
-    # Retain a recoverable full copy of every distinct input. Move only exact duplicates out of staging.
-    result={'unique':len(present),'count':sum(map(len,present.values())),'source':total,'removed':0}
-    if apply:
-        for digest,files in present.items():
-            if len(files)<2:continue
-            for f in files:
-                check_idle(f.parent)
-            backup=OFFLINE/'incoming'/digest
-            backup.mkdir(parents=True,mode=0o700,exist_ok=True)
-            require(backup.resolve()==backup,'Bad path')
-            target=backup/'vendor.tar.gz'
-            if not target.exists():
-                with tempfile.TemporaryDirectory(dir=str(OFFLINE)) as tmp:
-                    copy=Path(tmp)/'vendor.tar.gz'
-                    shutil.copyfile(str(files[0]),str(copy))
-                    require(sha_file(copy)==digest,'Archive mismatch')
-                    os.link(str(copy),str(target))
-            require(rotation.regular(target) and sha_file(target)==digest,'Bad backup file')
-            for f in files:
-                record=backup/f.parent.name
-                if not record.exists():
-                    record.write_text(str(f)+'\n')
-                require(f.resolve()==f and sha_file(f)==digest,'Archive modified')
-                f.unlink()
-                result['removed']+=1
-    return result
-
-def oldsite(apply,seen):
-    with rotation.locked(VS/'releases/.deploy.lock'):
-        current=rotation.active(VS/'releases',VSROOT)
-        require(rotation.ready(VS/'releases',current),'Missing live release')
-        ready=OLDSITE.with_name(OLDSITE.name+'.ready')
-        if ready.exists():
-            require(rotation.regular(ready) and ready.read_text().strip()=='pre-automation','Unexpected restore marker')
-        ret=archive_dir(OLDSITE,apply,seen)
-        if ret.get('removed') and ready.exists():
-            saved=OFFLINE/ready.relative_to('/')
-            require(not saved.exists(),'Already archived')
-            ready.rename(saved)
-        require(rotation.active(VS/'releases',VSROOT)==current,'Release changed')
-        return ret
-
-
-def old_releases(apply):
-    state=collections.Counter()
-    rotation.frontend(VS,VSROOT,int(time.time())-14*DAY,state,apply)
-    return state
-
-
-def operate(report,apply):
-    seen={}
+def remove_images(r):
     with contextlib.ExitStack() as stack:
         release_locks(stack)
-        stack.enter_context(rotation.locked(FE/'releases/.deploy.lock'))
-        current=rotation.active(FE/'releases',WWW/'ablakin.ru')
-        for n,target in enumerate(NODES):
-            fail(report,'node'+str(n),archive_dir,target,apply,seen)
-        require(rotation.active(FE/'releases',WWW/'ablakin.ru')==current,'Release changed')
-        targets=legacy_vendor_folders()
-        report['vendor_dirs']=len(targets)
-        report['names']=[[len(p.parent.name),int(bool(permitted(p)))] for p in targets]
-        for n,target in enumerate(targets):
-            fail(report,'vendor'+str(n),archive_dir,target,apply,seen)
-        fail(report,'incoming',incoming,apply)
-        fail(report,'oldsite',oldsite,apply,seen)
-        fail(report,'releases',old_releases,apply)
-    return True
+        original=context()[0]
+        used=protected(original)
+        before=set(images())
+        require(used<=before and len(used)>=9,'Unknown live images')
+        r['before_count']=len(before)
+        r['active']=len({image for image,state in original.values() if state=='true'})
+        r['held']=len(used)
+        r['before_archive']=disk()['avail']
+        r['rollback_bytes']=preserve()
+        r['before_docker']=disk()['avail']
+        require(rollbacks().isdisjoint(used) and original==context()[0] and set(images())==before,'Concurrent changes')
+        # Docker prunes only unused images. --force skips its interactive prompt.
+        # Neither command deletes containers, networks or volumes.
+        docker('image','prune','--all','--force')
+        r['after_images']=disk()['avail']
+        require(original==context()[0] and used<=set(images()),'Container changed')
+        docker('builder','prune','--all','--force')
+        after=set(images())
+        r['removed']=len(before-after)
+        r['remaining']=len(after)
+        r['unused']=len(after-used)
+        r['after_cache']=disk()['avail']
+        require(original==context()[0] and used<=after,'Container changed')
+        return True
 
 
 def run():
     report={'root':disk(),'started':int(time.time())}
     private()
-    active=sys.argv[1:]==['--compress-reviewed-archives']
-    require(active or sys.argv[1:]==['--preview'],'Unknown invocation')
-    report['apply']=active
-    fail(report,'operation',operate,report,active)
-    if active:
+    if fail(report,'healthy',health):
+        fail(report,'core',clean_core)
+        fail(report,'images',remove_images,report)
         fail(report,'after',health)
     report['end']=disk()
     print(json.dumps(report))
