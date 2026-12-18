@@ -202,6 +202,65 @@ class DeployedRelease(unittest.TestCase):
                 self.assertIn('12345', docker.call_args.args[0])
 
 
+class ProductionPostgres(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        with patch.object(sys, 'path', [str(root / 'deploy/postgresql')] + sys.path):
+            import environment as postgres
+        self.pg = postgres
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        state = patch.object(postgres, 'STATE', type(root)(directory.name))
+        state.start()
+        self.addCleanup(state.stop)
+        self.token = 'b' * 64
+        (postgres.STATE / 'id').write_text(self.token)
+        self.marker = postgres.STATE / 'active16'
+
+    def test_release_follows_admission_and_never_falls_back_to_old_data(self):
+        pg = self.pg
+        with patch.object(pg, 'docker', return_value=pg.DATA11) as docker:
+            self.assertEqual(pg.production_volume(self.token), (pg.DATA11, 11, 'postgres:11'))
+            docker.return_value = pg.DATA11 + '\n' + pg.DATA16
+            with self.assertRaisesRegex(RuntimeError, 'without admission'):
+                pg.production_volume(self.token)
+            self.marker.write_text('a' * 64)
+            with self.assertRaisesRegex(RuntimeError, 'Invalid'):
+                pg.production_volume(self.token)
+            self.marker.write_text(self.token)
+            with self.assertRaisesRegex(RuntimeError, 'still running'):
+                pg.production_volume(self.token)
+            docker.return_value = ''
+            self.assertEqual(pg.production_volume(self.token), (pg.DATA16, 16, pg.IMAGE16))
+
+    def test_recreation_cannot_initialize_storage_or_join_another_writer(self):
+        pg = self.pg
+        with patch.object(pg, 'docker', return_value='other') as docker:
+            with self.assertRaisesRegex(RuntimeError, 'attached'):
+                pg.start_existing(pg.DATA16, 16, pg.IMAGE16, self.token)
+            self.assertEqual(docker.call_count, 1)
+            docker.return_value = ''
+            pg.start_existing(pg.DATA16, 16, pg.IMAGE16, self.token)
+            args = docker.call_args.args
+            self.assertIn(pg.DATA16 + ':/var/lib/postgresql/data', args)
+            self.assertIn(pg.IMAGE16, args)
+            self.assertEqual(args[args.index('--entrypoint') + 1], 'sh')
+            self.assertIn('PG_VERSION', args[-3])
+            self.assertEqual(args[-1], '16')
+
+    def test_running_server_must_match_the_admitted_major_and_volume(self):
+        pg = self.pg
+        self.marker.write_text(self.token)
+        def docker(*args):
+            return {'ps': '', 'volume': self.token, 'image': 'pinned'}[args[0]]
+        with patch.object(pg, 'docker', side_effect=docker), \
+                patch.object(pg, 'existing_names', return_value={pg.PRIMARY}), \
+                patch.object(pg, 'inspect', side_effect=[self.token, pg.DATA16, 'pinned', 'true']), \
+                patch('subprocess.call', return_value=0), patch.object(pg, 'psql', return_value='11'), \
+                self.assertRaisesRegex(RuntimeError, 'version mismatch'):
+            pg.check_primary()
+
+
 class MigrationCoverage(unittest.TestCase):
     def test_every_new_migration_has_a_release_api_case(self):
         legacy = set((fixtures / 'release-api-legacy.txt').read_text().splitlines())
