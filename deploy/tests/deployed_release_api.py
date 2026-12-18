@@ -1,11 +1,19 @@
 """Read-only checks on the release host. Compatible with the VPS system Python 3.6."""
 import argparse
+from pathlib import Path
 import json
 import re
 import subprocess
 import time
 
 from http_fixture import request, root
+
+
+def database_version(target, state, marker=Path('/opt/ablaki-backend-test/postgresql16/active')):
+    expected = 16 if target == 'test' and marker.is_file() else 11
+    if state.get('postgresql_major') != expected:
+        raise RuntimeError('Expected PostgreSQL {} for {}'.format(expected, target))
+    return expected
 
 
 def validate_chronicle(page):
@@ -65,11 +73,15 @@ def main():
     yii_version = next(p['version'] for p in packages if p['name'] == 'yiisoft/yii2')
     if state['php'] != '8.3.36' or state['yii'] != yii_version.lstrip('v'):
         raise RuntimeError('Deployed PHP or Yii version differs from the release')
+    major = database_version(args.target, state)
     address = subprocess.check_output(['docker-compose', 'port', 'nginx', '80'], cwd=str(root), timeout=10)
     port = int(address.decode().strip().rsplit(':', 1)[1])
     validate_chronicle(request(port, 'GET', '/v1/world/chronicle', 200))
     check_worker('ablaki-world-worker-' + args.target, since)
-    print('Release {} verified on {}: migration history, HTTP chronicle and fresh worker cycle.'.format(actual, args.target))
+    if args.target == 'test':
+        subprocess.run(['python3', '-B', 'deploy/postgresql/test_cluster.py', 'routes'],
+                       cwd=str(root), check=True, timeout=60)
+    print('Release {} verified on {}: PostgreSQL {}, migration history, HTTP chronicle and fresh worker cycle.'.format(actual, args.target, major))
 
 
 if __name__ == '__main__':

@@ -45,7 +45,7 @@
 
 ## Разработка и контракты
 
-- [Аудит ответов API мира](reports/2026-12-13-world-api-audit.md) и [план совместимого перехода](plan/2026-12-13-world-api-responses.md).
+- [Аудит ответов API мира](reports/2026-12-13-world-api-audit.md) и [завершённый план перехода](plan/done/2026-12-13-world-api-responses.md).
 
 - [Общие чтения и совместимость API](architecture/api-consolidation.md): вложенные история и персонаж, общий транспорт SPA, POST-команды; [карта 290 правил и 190 мест вызова](architecture/api-route-map-2026-10-31.md), [проверки и ограничения](operations/api-audit-2026-10-31.md).
 

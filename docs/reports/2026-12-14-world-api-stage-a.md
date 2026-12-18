@@ -1,6 +1,6 @@
 # Совместимость API мира перед этапом B
 
-14 декабря 2026 года · [План](../plan/2026-12-13-world-api-responses.md) · [Реестр 225 правил](2026-12-13-world-api-audit.md) · [Изменения и тесты c13cadd](https://github.com/fedornabilkin/ablaki/commit/c13cadd0b38ea128417b80d99465286a74f68365)
+14 декабря 2026 года · [План](../plan/done/2026-12-13-world-api-responses.md) · [Реестр 225 правил](2026-12-13-world-api-audit.md) · [Изменения и тесты c13cadd](https://github.com/fedornabilkin/ablaki/commit/c13cadd0b38ea128417b80d99465286a74f68365)
 
 ## Что проверяет этап A
 

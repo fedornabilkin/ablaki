@@ -55,6 +55,11 @@ if [[ -n "$expected_sha" ]]; then
   [[ "$expected_sha" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" = "$expected_sha" ]] || die 'Checkout no longer matches the checked release; use the newer run'
 fi
 
+if [[ "$target" = test && "$repo" = /var/code/ablaki && -f deploy/postgresql/test_cluster.py ]]; then
+  phase='Checking the existing test PostgreSQL service before Compose'
+  python3 -B deploy/postgresql/test_cluster.py
+fi
+
 if [[ -f deploy/php-runtime-upgrade.sh ]]; then
   phase='Installing the verified PHP runtime'
   bash deploy/php-runtime-upgrade.sh "$repo" "$target"
