@@ -1,0 +1,47 @@
+name: Test PostgreSQL survey
+on:
+  push:
+    branches: ['ops/test-postgres-survey']
+permissions:
+  contents: read
+jobs:
+  test:
+    if: github.repository == 'fedornabilkin/ablaki' && github.ref == 'refs/heads/ops/test-postgres-survey'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    environment: test-backend
+    concurrency:
+      group: test-backend
+      cancel-in-progress: false
+    outputs:
+      status: ${{ steps.run.outputs.status }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: run
+        name: survey PostgreSQL on test
+        env:
+          HOST: ${{ secrets.TEST_BACKEND_DEPLOY_HOST }}
+          PORT: ${{ secrets.TEST_BACKEND_DEPLOY_PORT }}
+          LOGIN: ${{ secrets.TEST_BACKEND_DEPLOY_USER }}
+          KEY: ${{ secrets.TEST_BACKEND_DEPLOY_SSH_KEY }}
+          HOSTS: ${{ secrets.TEST_BACKEND_DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          [[ "$HOST" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ && "$LOGIN" =~ ^[a-z_][a-z0-9_-]*$ && "$PORT" =~ ^[0-9]{1,5}$ ]]
+          cd "$GITHUB_WORKSPACE"
+          printf '%s\n' "$KEY" | tr -d '\r' > "$RUNNER_TEMP/key"
+          printf '%s\n' "$HOSTS" | tr -d '\r' > "$RUNNER_TEMP/hosts"
+          unset KEY HOSTS
+          remote=(ssh -i "$RUNNER_TEMP/key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -p "$PORT" "$LOGIN@$HOST")
+          "${remote[@]}" 'cd /var/code/ablaki && python3 -B -' < deploy/postgresql/survey-test.py | tee "$GITHUB_OUTPUT"
+  summary:
+    needs: test
+    if: always()
+    runs-on: ubuntu-22.04
+    name: Test survey · ${{ needs.test.outputs.status }}
+    steps:
+      - run: echo 'Test database operation finished.'
+
