@@ -6,19 +6,19 @@ permissions:
   contents: read
 jobs:
   disk:
-    name: Verify services, container references, recovery and free space
+    name: Read compression counters and verify published assets
     if: github.repository == 'fedornabilkin/ablaki' && github.ref == 'refs/heads/ops/vds-clean-1218' && github.run_attempt == 1
     runs-on: ubuntu-22.04
     timeout-minutes: 16
     environment: production-backend
     concurrency:
-      group: production-backend
+      group: vds-usage
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Verify services, container references, recovery and free space
+      - name: Read compression counters and verify published assets
         shell: bash
         env:
           DEPLOY_HOST: ${{ secrets.BACKEND_DEPLOY_HOST }}
