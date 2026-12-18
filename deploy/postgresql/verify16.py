@@ -7,9 +7,9 @@ import time
 import traceback
 import re
 from pathlib import Path
-from rehearse16 import mark, docker, verify_files
+from rehearse16 import mark, docker, verify_files, source_retired
 from switch_test import SHA, NGINX
-from test_cluster import (ROOT, CONTROL, PHP, SOCKET, WORKER, TEST, SOURCE, context, inspect,
+from test_cluster import (ROOT, CONTROL, PHP, SOCKET, WORKER, TEST, context, inspect,
                           verify_cluster, need, env, run, routes, psql)
 
 def active():
@@ -19,8 +19,7 @@ def active():
     pg=verify_cluster(token)
     routes(pg)
     verify_files(CONTROL/('backup-'+token))
-    docker('volume','inspect',SOURCE)
-    need(not docker('ps','-q','--filter','volume='+SOURCE),'Source active')
+    source_retired(token)
     info=psql(TEST,env(pg)['POSTGRES_DB'],"""SELECT current_setting('server_version_num'),
              current_setting('data_checksums'), current_setting('transaction_read_only'),
              current_setting('default_transaction_read_only'), pg_is_in_recovery();""")
