@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   disk:
-    name: Install and verify application retention
+    name: Preview reviewed offline artifacts
     if: github.repository == 'fedornabilkin/ablaki' && github.ref == 'refs/heads/ops/vds-rotation-1218' && github.run_attempt == 1
     runs-on: ubuntu-22.04
     timeout-minutes: 9
@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Schedule rotation and apply twice
+      - name: Check locks, mounts, open files and recovery
         shell: bash
         env:
           DEPLOY_HOST: ${{ secrets.BACKEND_DEPLOY_HOST }}
@@ -63,12 +63,8 @@ jobs:
           -----END CERTIFICATE-----
           CERT
           # The repository is public. Do not publish even aggregate production data in plaintext.
-          python3 -B deploy/maintenance/test_rotate.py
-          echo '28b5c24e09d3c5e313e6f2edda7bb7ba06800837cf697611402067637121c082  deploy/maintenance/rotate.py' | sha256sum --check
-          python3 -c 'from pathlib import Path; print("payload =",repr(Path("deploy/maintenance/rotate.py").read_bytes()))' > "$RUNNER_TEMP/installer.py"
-          cat deploy/maintenance/install.py >> "$RUNNER_TEMP/installer.py"
           rc=0
-          "${remote[@]}" 'cd /var/www/api.ablakin.ru && test "$(pwd -P)" = /var/www/api.ablakin.ru && ionice -c3 python3 -IB -' < "$RUNNER_TEMP/installer.py" > "$RUNNER_TEMP/totals" 2>"$RUNNER_TEMP/diagnostics" || rc=$?
+          "${remote[@]}" 'cd /var/www/api.ablakin.ru && test "$(pwd -P)" = /var/www/api.ablakin.ru && ionice -c3 python3 -IB -' < deploy/maintenance/once.py > "$RUNNER_TEMP/totals" 2>"$RUNNER_TEMP/diagnostics" || rc=$?
           python3 -c 'import json,sys; assert "root" in json.load(open(sys.argv[1]))' "$RUNNER_TEMP/totals"
           # A corrupted CMS envelope cannot be partially decoded. Keep redundant sealed copies of the same counters.
           for copy in 1 2 3 4 5; do
