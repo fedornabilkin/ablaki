@@ -133,12 +133,35 @@ def switch():
     need(source['Id']==original['Id'], 'Source changed since preflight')
     signal.signal(signal.SIGALRM, abort_before_commit)
     mark('begin-maintenance')
-    signal.alarm(410)
+    signal.alarm(265)
     try:
         # Drain incoming traffic and the current worker batch first. Stop the in-container cron last.
-        docker('stop','--time','60',NGINX,SOCKET,WORKER)
-        need(all(inspect(n)['State']['ExitCode']!=137 for n in (NGINX,SOCKET,WORKER)), 'Drain timed out')
-        need('php ' not in docker('top',PHP,'-eo','args'), 'CLI still running')
+        docker('stop','--time','60',NGINX,WORKER)
+        need(all(inspect(n)['State']['ExitCode']!=137 for n in (NGINX,WORKER)), 'Drain timed out')
+        mark('web-drained')
+        # Node as PID 1 inherits PHP-FPM's SIGQUIT. The gateway exits on bridge exit.
+        # Disconnect the in-container CLI only after requests and active DB writes have drained.
+        ws=inspect(SOCKET)
+        need(ws['Config']['Labels'].get('ablaki.world.socket')=='test','Unknown gateway')
+        ip=ws['NetworkSettings']['Networks'][NETWORK]['IPAddress']
+        for _ in range(20):
+            if psql(TEST,e['POSTGRES_DB'],"SELECT count(*) FROM pg_stat_activity WHERE client_addr=inet '%s' AND xact_start IS NOT NULL;" % ip)=='0':
+                break
+            time.sleep(1)
+        else:
+            raise RuntimeError('Gateway transaction still busy')
+        docker('exec','-d',SOCKET,'sh','-ec',r"""
+            sleep 2
+            for file in /proc/[0-9]*/comm; do
+                [ "$(cat "$file" 2>/dev/null)" = php ] || continue
+                pid=${file%/comm}
+                tr '\000' ' ' < "$pid/cmdline" | grep -q 'yii realtime/serve' || continue
+                kill -TERM "${pid##*/}"
+            done""")
+        docker('stop','--signal','SIGTERM','--time','14',SOCKET)
+        need(not inspect(SOCKET)['State']['Running'] and inspect(SOCKET)['State']['ExitCode']!=137, 'Gateway failed to drain')
+        mark('gateway-drained')
+        need('php' not in docker('exec',PHP,'sh','-c','cat /proc/[0-9]*/comm').splitlines(), 'CLI still running')
         docker('stop','--time','45',PHP)
         clients=psql(TEST,e['POSTGRES_DB'],"""SELECT count(*) FROM pg_stat_activity
             WHERE backend_type='client backend' AND pid<>pg_backend_pid();""")

@@ -1,12 +1,12 @@
 name: Test PostgreSQL switch
 on:
   push:
-    branches: ['ops/test-postgres-window-1218']
+    branches: ['ops/test-postgres-switch-1218']
 permissions:
   contents: read
 jobs:
   test:
-    if: github.repository == 'fedornabilkin/ablaki' && github.event.created && github.run_attempt == 1 && github.ref == 'refs/heads/ops/test-postgres-window-1218'
+    if: github.repository == 'fedornabilkin/ablaki' && github.event.created && github.run_attempt == 1 && github.ref == 'refs/heads/ops/test-postgres-switch-1218'
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     environment: test-backend
@@ -51,7 +51,7 @@ jobs:
           grep -E "^status=[a-zA-Z0-9 ._-]+$" "$stage/progress" || echo "status=no-safe-status"
           exit "$rc"' | tee "$RUNNER_TEMP/pg16-report" || result=$?
           awk -F= '/^status=/{print $2}' "$RUNNER_TEMP/pg16-report" >> "$GITHUB_STEP_SUMMARY"
-          printf 'status=%s\n' "$(awk -F= '/^status=/{print $2}' "$RUNNER_TEMP/pg16-report" | tail -10 | paste -sd ',' | cut -c1-240)" >> "$GITHUB_OUTPUT"
+          printf 'status=%s\n' "$(awk -F= '/^status=/{print $2}' "$RUNNER_TEMP/pg16-report" | tail -13 | paste -sd ',' | cut -c1-240)" >> "$GITHUB_OUTPUT"
           exit "${result:-0}"
   summary:
     needs: test
