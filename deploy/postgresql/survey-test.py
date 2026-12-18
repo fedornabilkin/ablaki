@@ -79,3 +79,27 @@ assert re.fullmatch('[0-9.]+',ver)
 attrs=[safe, ready, '16' in image, Path('docker-compose.override.yaml').exists(), Path('docker-compose.yml').exists(), Path('/var/code/ablaki/.env').is_symlink(), name=='postgres',e['POSTGRES_USER']==name, Path('/opt/ablaki-backend-test').stat().st_dev==Path('/var/code/ablaki').stat().st_dev]
 flags=''.join(str(int(x)) for x in attrs)
 mark('routes'+pg.split(' net')[1]+' flags'+flags+' counts '+defaults.replace('\n','-')+' ctlFree'+str(disk)+'MiB backups'+str(b)+' compose'+ver+' docker'+docker('version','--format','{{.Server.Version}}')+' py'+str(sys.version_info[:2]))
+assert flags[0]=='1' and all(x in pg for x in ('PG110016','1111')) and min(disk,free)>2000
+addr=','.join(x['IPv4Address'].split('/')[0] for x in net.values())
+assert re.fullmatch('[0-9.,]+',addr)
+stats=psql(TEST,name,"""select count(*), count(*) filter(where client_addr::text = any(string_to_array('%s',','))),
+count(*) filter(where backend_type='client backend' and not (client_addr::text=any(string_to_array('%s',',')))),
+count(*) filter(where state='active'),count(*) filter(where xact_start is not null)
+from pg_stat_activity where backend_type='client backend' and pid<>pg_backend_pid();
+select count(*) from pg_authid where rolname=current_user and rolpassword like 'md5%%';
+select count(*) from pg_class where relkind='S' and relnamespace='public'::regnamespace;
+select count(*) from pg_catalog.pg_database where datname=current_database() and datacl is not null;
+select count(*) from pg_collation where collprovider='i';"""%(addr,addr))
+assert re.fullmatch('[0-9|\n]+',stats)
+short='clients '+stats.replace('\n','-')
+mark(short+' pull')
+if not ready:
+ item=subprocess.run(['docker','pull',pin],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=240)
+ if item.returncode:
+  detail=item.stdout.decode().lower()
+  mark(short+' pull '+next((k for k in ('rate limit','timeout','denied','not found','manifest unknown','no space','forbidden','network','certificate') if k in detail),'failed'))
+  sys.exit(1)
+mark(short+' image')
+result=docker('run','--rm','--network','none','--entrypoint','sh',pin,'-ec','postgres -V; locale -a | grep -ix en_US.utf8')
+assert '16.16' in result and 'en_us.utf8' in result.lower()
+mark(short+' PG16.16 locale OK free'+str(df('/opt/ablaki-backend-test')))
