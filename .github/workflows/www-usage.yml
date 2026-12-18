@@ -67,10 +67,49 @@ jobs:
           "${remote[@]}" 'cd /var/www && test "$(pwd -P)" = /var/www && ionice -c3 python3 -IB -' < deploy/www_sizes.py > "$RUNNER_TEMP/totals" 2>"$RUNNER_TEMP/diagnostics" || rc=$?
           python3 -c 'import json,sys; assert "root" in json.load(open(sys.argv[1]))' "$RUNNER_TEMP/totals"
           gzip -c "$RUNNER_TEMP/totals" | split -b 1650 -d - "$RUNNER_TEMP/report-"
-          for part in "$RUNNER_TEMP"/report-*; do
-            for copy in 1 2 3 4; do
-              sealed=$(openssl cms -encrypt -binary -aes-256-cbc -outform DER -in "$part" "$RUNNER_TEMP/reader.crt" | base64 -w0)
-              echo "::notice title=Capacity report ${part##*-} $copy::$sealed"
-            done
-          done
+          test ! -f "$RUNNER_TEMP/report-04"
           exit "$rc"
+      - name: Seal private counters 00
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          part="$RUNNER_TEMP/report-00"
+          if [[ -f "$part" ]]; then
+            for copy in 1 2 3 4 5 6; do
+              sealed=$(openssl cms -encrypt -binary -aes-256-cbc -outform DER -in "$part" "$RUNNER_TEMP/reader.crt" | base64 -w0)
+              echo "::notice title=Capacity report 00 $copy::$sealed"
+            done
+          fi
+      - name: Seal private counters 01
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          part="$RUNNER_TEMP/report-01"
+          if [[ -f "$part" ]]; then
+            for copy in 1 2 3 4 5 6; do
+              sealed=$(openssl cms -encrypt -binary -aes-256-cbc -outform DER -in "$part" "$RUNNER_TEMP/reader.crt" | base64 -w0)
+              echo "::notice title=Capacity report 01 $copy::$sealed"
+            done
+          fi
+      - name: Seal private counters 02
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          part="$RUNNER_TEMP/report-02"
+          if [[ -f "$part" ]]; then
+            for copy in 1 2 3 4 5 6; do
+              sealed=$(openssl cms -encrypt -binary -aes-256-cbc -outform DER -in "$part" "$RUNNER_TEMP/reader.crt" | base64 -w0)
+              echo "::notice title=Capacity report 02 $copy::$sealed"
+            done
+          fi
+      - name: Seal private counters 03
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          part="$RUNNER_TEMP/report-03"
+          if [[ -f "$part" ]]; then
+            for copy in 1 2 3 4 5 6; do
+              sealed=$(openssl cms -encrypt -binary -aes-256-cbc -outform DER -in "$part" "$RUNNER_TEMP/reader.crt" | base64 -w0)
+              echo "::notice title=Capacity report 03 $copy::$sealed"
+            done
+          fi
