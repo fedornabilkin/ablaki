@@ -36,7 +36,7 @@ jobs:
           printf '%s\n' "$HOSTS" | tr -d '\r' > "$RUNNER_TEMP/hosts"
           unset KEY HOSTS
           remote=(ssh -i "$RUNNER_TEMP/key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/hosts" -o ConnectTimeout=15 -o ServerAliveInterval=20 -p "$PORT" "$LOGIN@$HOST")
-          "${remote[@]}" 'set -eu; cd /var/code/ablaki; test "$(git rev-parse HEAD)" = "937241c1e2909141f05c7ee3fcd6c0da0d4a1ed6"; cd /opt/ablaki-backend-test; for stage in pg16-tools.*; do if test -f "$stage/window16.py" && test -f "$stage/progress"; then grep -E "^status=[a-zA-Z0-9 ._-]+$" "$stage/progress" | tail -7; fi; done' | tee "$RUNNER_TEMP/report"
+          "${remote[@]}" 'set -eu; cd /var/code/ablaki; test "$(git rev-parse HEAD)" = "937241c1e2909141f05c7ee3fcd6c0da0d4a1ed6"; cd /opt/ablaki-backend-test; for stage in pg16-tools.*; do if test -f "$stage/window16.py" && test -f "$stage/progress"; then grep -E "^status=[a-zA-Z0-9 ._-]+$" "$stage/progress" | grep -E "^status=(begin-maintenance|gateway-drained|yii16|closed-target|open-pg16|online-PG16|resumed-PG11|failed |verified16)" | sed -E "s|PG16.16 .*MiB||g" || true; fi; done' | tee "$RUNNER_TEMP/report"
           printf 'status=%s\n' "$(awk -F= '/^status=/{print $2}' "$RUNNER_TEMP/report" | paste -sd ',' | cut -c1-240)" >> "$GITHUB_OUTPUT"
   summary:
     needs: test
