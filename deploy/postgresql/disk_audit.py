@@ -203,11 +203,25 @@ def docker_accounting():
     return out
 
 
+
+def journal():
+    sizes=collections.Counter()
+    for folder,_,names in os.walk('/var/log/journal'):
+        for name in names:
+            if not ('@' in name and name.endswith('.journal')): continue
+            st=os.stat(os.path.join(folder,name))
+            for age in [0,7,14,21,30,45,60]:
+                if (time.time()-st.st_mtime)>86400*age:
+                    sizes[str(age)]+=st.st_blocks*512
+    return {k:mb(v) for k,v in sizes.items()}
+
+
 def main():
     report['started']=int(time.time())
     report['root']=space('/')
     collect('db',db_state)
     collect('mysql',mysql_visible)
+    collect('journals',journal)
     collect('details',details)
     collect('files',backup_files)
     collect('php',runtime_sizes)
