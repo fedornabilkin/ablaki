@@ -12,7 +12,7 @@ try:
         if not (name.startswith('ablaki-restore-') or name==iv.PRIMARY):
             continue
         report['stage']=name!=iv.PRIMARY
-        report['restore']='pg_restore' in iv.run(['docker','top',name,'-eo','comm']).splitlines()
+        report['restore']='pg_restore' in iv.run(['docker','exec',name,'sh','-c','cat /proc/[0-9]*/comm 2>/dev/null || true']).splitlines()
         report['state']=iv.psql(name,'ablaki_production',"""SELECT current_setting('server_version_num'),pg_database_size(current_database()),
             (SELECT count(*) FROM pg_indexes WHERE schemaname='public'),
             (SELECT count(*) FROM pg_tables WHERE schemaname='public'),
