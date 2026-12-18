@@ -19,6 +19,7 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 35
     env:
+      ABL_EXPECT_PG_MAJOR: 11
       ABL_TEST_DSN: pgsql:host=127.0.0.1;port=5432;dbname=ablakin_ci
     services:
       postgres:
@@ -64,6 +65,7 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 20
     env:
+      ABL_EXPECT_PG_MAJOR: ${{ matrix.postgres }}
       ABL_TEST_DSN: pgsql:host=127.0.0.1;port=5432;dbname=ablakin_ci
     services:
       postgres:

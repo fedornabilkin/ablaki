@@ -5,12 +5,17 @@ import re
 import subprocess
 import sys
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from urllib.parse import urlencode
 from urllib.request import build_opener, HTTPCookieProcessor
 
 from http_fixture import php, request, root, server
-from deployed_release_api import check_worker, main as verify_deployed, validate_chronicle
+from deployed_release_api import database_version, check_worker, main as verify_deployed, validate_chronicle
+
+sys.path.insert(0, str(root / 'deploy/postgresql'))
+import test_cluster
 
 fixtures = root / 'yii2/tests/release/fixtures'
 chronicle = '/v1/world/chronicle'
@@ -67,7 +72,14 @@ class ReleaseApi(unittest.TestCase):
         # The API reports the actual CLI interpreter. The image and deployed host verify the pinned patch.
         cli_version = subprocess.check_output([php, '-r', 'echo PHP_VERSION;'], text=True).strip()
         self.assertRegex(cli_version, r'^8\.3\.\d+$')
-        self.assertEqual(state, {'pending_migrations': [], 'php': cli_version, 'yii': expected_yii})
+        major = state['postgresql_major']
+        if environment['ABLAKIN_HTTP_TEST_DSN']:
+            self.assertIn(major, (11, 16))
+            if os.environ.get('ABL_EXPECT_PG_MAJOR'):
+                self.assertEqual(major, int(os.environ['ABL_EXPECT_PG_MAJOR']))
+        else:
+            self.assertIsNone(major)
+        self.assertEqual(state, {'pending_migrations': [], 'php': cli_version, 'yii': expected_yii, 'postgresql_major': major})
 
     def test_m261106_120000_telegram_settings(self):
         def config():
@@ -173,6 +185,36 @@ class ReleaseApi(unittest.TestCase):
 
 
 class DeployedRelease(unittest.TestCase):
+    def test_postgres_switch_is_specific_to_test(self):
+        with TemporaryDirectory() as work:
+            marker = Path(work) / 'active'
+            old, new = {'postgresql_major': 11}, {'postgresql_major': 16}
+            self.assertEqual(database_version('test', old, marker), 11)
+            with self.assertRaises(RuntimeError):
+                database_version('test', new, marker)
+            marker.touch()
+            self.assertEqual(database_version('test', new, marker), 16)
+            self.assertEqual(database_version('production', old, marker), 11)
+            for target, wrong in [('test', old), ('test', {}), ('production', new)]:
+                with self.assertRaises(RuntimeError):
+                    database_version(target, wrong, marker)
+
+    def test_test_volume_must_match_marker_and_cannot_reinitialize(self):
+        token = 'a' * 32
+        config = test_cluster.override(token)
+        self.assertIn('external:', config)
+        self.assertIn('ablaki_test16_' + token, config)
+        self.assertIn('PG_VERSION', config)
+        self.assertNotIn('postgresdata:', config)
+        with self.assertRaises(RuntimeError):
+            test_cluster.override('invalid')
+        db = {'Config': {'Labels': {'com.docker.compose.project': 'ablaki', 'com.docker.compose.service': 'postgres'},
+                         'Env': []}, 'State': {'Running': True},
+              'NetworkSettings': {'Networks': {'ablaki_default': {}}},
+              'Mounts': [{'Destination': '/data/postgres', 'Name': 'ablaki_postgresdata'}]}
+        with patch.object(test_cluster, 'inspect', return_value=db), self.assertRaisesRegex(RuntimeError, 'volume'):
+            test_cluster.verify_cluster(token)
+
     def test_wrong_checkout_stops_readiness_check(self):
         with patch.object(sys, 'argv', ['probe', 'test', 'a' * 40]), \
                 patch('subprocess.check_output', return_value=b'b' * 40), self.assertRaisesRegex(RuntimeError, 'checkout'):
