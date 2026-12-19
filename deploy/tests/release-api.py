@@ -24,6 +24,11 @@ environment = dict(ABLAKIN_HTTP_TEST_DSN='', WORLD_READ='1', WORLD_WRITE='0', ST
                    TELEGRAM_AUTH_API_KEY='local-release-fixture-only-0123456789')
 
 
+def locked_yii_version():
+    packages = json.loads((root / 'yii2/composer.lock').read_text())['packages']
+    return next(p['version'] for p in packages if p['name'] == 'yiisoft/yii2').lstrip('v')
+
+
 class ReleaseApi(unittest.TestCase):
     def setUp(self):
         self.migrations = set()
@@ -67,19 +72,12 @@ class ReleaseApi(unittest.TestCase):
         self.assertEqual(json.loads(self.cli('status', extra, expected=2))['pending_migrations'], [extra])
         self.cli('mark-applied', extra)
         state = json.loads(self.cli('status', extra))
-        packages = json.loads((root / 'yii2/composer.lock').read_text())['packages']
-        expected_yii = next(p['version'] for p in packages if p['name'] == 'yiisoft/yii2').lstrip('v')
         # The API reports the actual CLI interpreter. The image and deployed host verify the pinned patch.
         cli_version = subprocess.check_output([php, '-r', 'echo PHP_VERSION;'], text=True).strip()
         self.assertRegex(cli_version, r'^8\.3\.\d+$')
-        major = state['postgresql_major']
-        if environment['ABLAKIN_HTTP_TEST_DSN']:
-            self.assertIn(major, (11, 16))
-            if os.environ.get('ABL_EXPECT_PG_MAJOR'):
-                self.assertEqual(major, int(os.environ['ABL_EXPECT_PG_MAJOR']))
-        else:
-            self.assertIsNone(major)
-        self.assertEqual(state, {'pending_migrations': [], 'php': cli_version, 'yii': expected_yii, 'postgresql_major': major})
+        major = 16 if environment['ABLAKIN_HTTP_TEST_DSN'] else None
+        self.assertEqual(state, {'pending_migrations': [], 'php': cli_version, 'yii': locked_yii_version(),
+                                 'postgresql_major': major})
 
     def test_m261106_120000_telegram_settings(self):
         def config():
@@ -192,10 +190,11 @@ class DeployedRelease(unittest.TestCase):
             self.assertEqual(database_version('test', old, marker), 11)
             with self.assertRaises(RuntimeError):
                 database_version('test', new, marker)
+            self.assertEqual(database_version('production', new, marker), 16)
             marker.touch()
             self.assertEqual(database_version('test', new, marker), 16)
-            self.assertEqual(database_version('production', old, marker), 11)
-            for target, wrong in [('test', old), ('test', {}), ('production', new)]:
+            self.assertEqual(database_version('production', new, marker), 16)
+            for target, wrong in [('test', old), ('test', {}), ('production', old)]:
                 with self.assertRaises(RuntimeError):
                     database_version(target, wrong, marker)
 
@@ -223,8 +222,9 @@ class DeployedRelease(unittest.TestCase):
     def test_pending_migration_and_wrong_runtime_fail_readiness(self):
         for state, code, error in [
                 ({'pending_migrations': ['m270101_100000_release_fixture']}, 2, 'm270101'),
-                ({'pending_migrations': [], 'php': '8.1.0', 'yii': '2.0.55'}, 0, 'version'),
-                ({'pending_migrations': [], 'php': '8.3.37', 'yii': '2.0.55'}, 0, 'version')]:
+                ({'pending_migrations': [], 'php': '8.1.0', 'yii': locked_yii_version()}, 0, 'version'),
+                ({'pending_migrations': [], 'php': '8.3.37', 'yii': locked_yii_version()}, 0, 'version'),
+                ({'pending_migrations': [], 'php': '8.3.36', 'yii': '0.0.0'}, 0, 'version')]:
             result = subprocess.CompletedProcess([], code, json.dumps(state).encode())
             with self.subTest(state=state), patch.object(sys, 'argv', ['probe', 'test', 'a' * 40]), \
                     patch('subprocess.check_output', return_value=b'a' * 40), \
@@ -242,6 +242,65 @@ class DeployedRelease(unittest.TestCase):
                 else:
                     check_worker('fixture-worker', 12345, timeout=0)
                 self.assertIn('12345', docker.call_args.args[0])
+
+
+class ProductionPostgres(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        with patch.object(sys, 'path', [str(root / 'deploy/postgresql')] + sys.path):
+            import environment as postgres
+        self.pg = postgres
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        state = patch.object(postgres, 'STATE', type(root)(directory.name))
+        state.start()
+        self.addCleanup(state.stop)
+        self.token = 'b' * 64
+        (postgres.STATE / 'id').write_text(self.token)
+        self.marker = postgres.STATE / 'active16'
+
+    def test_release_follows_admission_and_never_falls_back_to_old_data(self):
+        pg = self.pg
+        with patch.object(pg, 'docker', return_value=pg.DATA11) as docker:
+            self.assertEqual(pg.production_volume(self.token), (pg.DATA11, 11, 'postgres:11'))
+            docker.return_value = pg.DATA11 + '\n' + pg.DATA16
+            with self.assertRaisesRegex(RuntimeError, 'without admission'):
+                pg.production_volume(self.token)
+            self.marker.write_text('a' * 64)
+            with self.assertRaisesRegex(RuntimeError, 'Invalid'):
+                pg.production_volume(self.token)
+            self.marker.write_text(self.token)
+            with self.assertRaisesRegex(RuntimeError, 'still running'):
+                pg.production_volume(self.token)
+            docker.return_value = ''
+            self.assertEqual(pg.production_volume(self.token), (pg.DATA16, 16, pg.IMAGE16))
+
+    def test_recreation_cannot_initialize_storage_or_join_another_writer(self):
+        pg = self.pg
+        with patch.object(pg, 'docker', return_value='other') as docker:
+            with self.assertRaisesRegex(RuntimeError, 'attached'):
+                pg.start_existing(pg.DATA16, 16, pg.IMAGE16, self.token)
+            self.assertEqual(docker.call_count, 1)
+            docker.return_value = ''
+            pg.start_existing(pg.DATA16, 16, pg.IMAGE16, self.token)
+            args = docker.call_args.args
+            self.assertIn(pg.DATA16 + ':/var/lib/postgresql/data', args)
+            self.assertIn(pg.IMAGE16, args)
+            self.assertEqual(args[args.index('--entrypoint') + 1], 'sh')
+            self.assertIn('PG_VERSION', args[-3])
+            self.assertEqual(args[-1], '16')
+
+    def test_running_server_must_match_the_admitted_major_and_volume(self):
+        pg = self.pg
+        self.marker.write_text(self.token)
+        def docker(*args):
+            return {'ps': '', 'volume': self.token, 'image': 'pinned'}[args[0]]
+        with patch.object(pg, 'docker', side_effect=docker), \
+                patch.object(pg, 'existing_names', return_value={pg.PRIMARY}), \
+                patch.object(pg, 'inspect', side_effect=[self.token, pg.DATA16, 'pinned', 'true']), \
+                patch('subprocess.call', return_value=0), patch.object(pg, 'psql', return_value='11'), \
+                self.assertRaisesRegex(RuntimeError, 'version mismatch'):
+            pg.check_primary()
 
 
 class MigrationCoverage(unittest.TestCase):

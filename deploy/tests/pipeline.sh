@@ -4,7 +4,7 @@ set -Eeuo pipefail
 source_root=$(cd "$(dirname "$0")/../.." && pwd)
 test_root=$(mktemp -d)
 trap 'rm -rf -- "$test_root"' EXIT
-# Trace the runner without a database. The complete PG11 workflow must cover the
+# Trace the runner without a database. The complete PG16 workflow must cover the
 # standalone suites exactly once, including all minimum checks in local isolated runs.
 (
   mkdir "$test_root/trace-bin"
@@ -26,10 +26,20 @@ TRACE
   bash "$runner" minimum > "$test_root/minimum"
   test -z "$(comm -23 <(sort "$test_root/minimum") <(sort "$test_root/standalone"))"
   bash "$runner" database >> "$test_root/standalone"
-  for group in core regression database-suites; do bash "$runner" "$group"; done > "$test_root/pg11"
-  diff -u <(sort -u "$test_root/standalone") <(sort "$test_root/pg11")
+  workflow="$source_root/.github/workflows/backend.yml"
+  full="$source_root/.github/workflows/backend-full.yml"
+  for path in "$workflow" "$full"; do
+    [[ "$(awk '$1 == "image:" && $2 ~ /^postgres:/ {print $2}' "$path")" = postgres:16 ]]
+  done
+  grep -Fq 'run: bash deploy/backend-checks.sh core' "$workflow"
+  grep -Fq 'run: bash deploy/backend-checks.sh "${{ matrix.suite }}"' "$full"
+  groups=$(sed -n 's/^ *suite: \[\(.*\)\]$/\1/p' "$full" | tr ',' ' ')
+  [[ -n "$groups" ]]
+  for group in core $groups; do bash "$runner" "$group"; done > "$test_root/pg16"
+  diff -u <(sort -u "$test_root/standalone") <(sort "$test_root/pg16")
+  [[ "$(grep -Fxc 'release-api.py' "$test_root/pg16")" = 1 ]]
 )
-printf 'PASS complete PostgreSQL 11 suite selection without duplicate runs\n'
+printf 'PASS complete PostgreSQL 16 suite selection without duplicate runs\n'
 # Real Git regression: a historical CRLF blob with newer eol=lf attributes
 # remains dirty after stash. The target blob must be staged before fast-forward.
 (

@@ -16,8 +16,8 @@ regression_suites=(
     frontend-lists game-overview five-game forum-gift forum-install topic68-economy
     worker-barrier-test world-economy-gameplay user-cleanup world-domain-regression
 )
-# These also support standalone local fixtures. In CI only the database matrix runs them.
-shared_suites=(world-unified-budget world-telegram-reward world-npc-funding world-rating user-activity)
+economy_suites=(world-unified-budget world-rating user-activity)
+npc_suites=(world-npc-funding world-npc-production-stock)
 
 run_core() {
     python3 ../deploy/unit-tests.py
@@ -26,7 +26,14 @@ run_core() {
     run_suites "${minimum_suites[@]}"
 }
 
-case "${1:?Choose unit, api, release-api, minimum, core, isolated, regression, database or database-suites}" in
+run_economy() {
+    run_suites world-test-credits target-database
+    # The race fixture follows the target database checks in the same schema.
+    php tests/release/world-economy-race.php
+    run_suites "${economy_suites[@]}"
+}
+
+case "${1:?Choose unit, api, release-api, minimum, core, isolated, regression, database, database-economy or database-npc}" in
   unit)
     python3 ../deploy/unit-tests.py
     ;;
@@ -46,21 +53,25 @@ case "${1:?Choose unit, api, release-api, minimum, core, isolated, regression, d
     ;;
   isolated)
     if [[ "${CORE_CHECKED:-false}" != true ]]; then run_core; fi
-    run_suites "${regression_suites[@]}" "${shared_suites[@]}"
+    run_suites "${regression_suites[@]}" world-telegram-reward "${economy_suites[@]}" world-npc-funding
     ;;
   regression)
-    run_suites "${regression_suites[@]}"
+    run_suites "${regression_suites[@]}" world-telegram-reward
     ;;
-  database|database-suites)
+  database-economy)
     [[ -n "${ABL_TEST_DSN:-}" ]]
-    run_suites world-test-credits
-    php tests/release/reset-ci-database.php
-    php tests/release/target-database.php
-    php tests/release/world-economy-race.php
-    run_suites "${shared_suites[@]}" world-npc-production-stock
-    if [[ "$1" == database ]]; then
-      python3 -B ../deploy/tests/release-api.py --database
-    fi
+    run_economy
+    ;;
+  database-npc)
+    [[ -n "${ABL_TEST_DSN:-}" ]]
+    run_suites "${npc_suites[@]}"
+    ;;
+  database)
+    # Standalone entry point retains every database check, including the release API.
+    [[ -n "${ABL_TEST_DSN:-}" ]]
+    run_economy
+    run_suites world-telegram-reward "${npc_suites[@]}"
+    python3 -B ../deploy/tests/release-api.py --database
     ;;
   *) exit 2 ;;
 esac

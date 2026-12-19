@@ -43,7 +43,7 @@ def published_base(target):
 
 
 def classify(paths, known=True, force=False):
-    plan = dict(checks=False, publish=False, runtime=False, database=False, portable=False, additive=False)
+    plan = dict(checks=False, publish=False, runtime=False, database=False, additive=False)
     if force or not known:
         return dict.fromkeys(plan, True)
     for path in paths:
@@ -54,6 +54,10 @@ def classify(paths, known=True, force=False):
                     'deploy/release-timing.py', 'deploy/tests/release-timing.py'):
             continue  # The plan job checks the selector, operator tools and API collection.
         plan['checks'] = True
+        # Changes to CI itself run all checks, including the images, without releasing the application.
+        if path == '.github/workflows/backend.yml':
+            plan.update(runtime=True, database=True)
+            continue
         # A manual read-only inventory has no files loaded by the application or the release runner.
         if path in ('.github/workflows/database-inventory.yml', 'deploy/postgresql/world-autonomy.sql'):
             continue
@@ -65,7 +69,7 @@ def classify(paths, known=True, force=False):
             continue
         if path.startswith('yii2/tests/') or path in ('.github/workflows/backend-full.yml',
                 'deploy/backend-checks.sh', 'deploy/tests/http_fixture.py', 'deploy/tests/release-api.py'):
-            plan['database'] = plan['portable'] = True
+            plan['database'] = True
             continue
         plan['publish'] = True
         if path == 'yii2/api/components/ListSerializer.php':
@@ -75,14 +79,12 @@ def classify(paths, known=True, force=False):
             continue
         if path.startswith('yii2/') and path not in ('yii2/composer.json', 'yii2/composer.lock'):
             plan['database'] = True
-            if any(part in path for part in ('/migrations/', '/world-migrations/', '/config/', '/models/', '/services/', '/support/', '/commands/', '/controllers/')) or path == 'yii2/yii':
-                plan['portable'] = True
             if '/migrations/' in path or path.endswith(('CraftSeed.php', 'CraftSetupController.php', 'ActivitySetupController.php', 'ForumSetupController.php')):
                 plan['additive'] = True
             continue
         # Runtime, dependencies, deployment automation and unknown files require
-        # the full matrix. New categories cannot silently bypass release checks.
-        plan.update(checks=True, runtime=True, database=True, portable=True)
+        # all checks. New categories cannot silently bypass release checks.
+        plan.update(checks=True, runtime=True, database=True)
     return plan
 
 

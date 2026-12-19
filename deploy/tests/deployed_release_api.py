@@ -10,7 +10,7 @@ from http_fixture import request, root
 
 
 def database_version(target, state, marker=Path('/opt/ablaki-backend-test/postgresql16/active')):
-    expected = 16 if target == 'test' and marker.is_file() else 11
+    expected = 11 if target == 'test' and not marker.is_file() else 16
     if state.get('postgresql_major') != expected:
         raise RuntimeError('Expected PostgreSQL {} for {}'.format(expected, target))
     return expected
