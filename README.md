@@ -1,6 +1,6 @@
 # Облакин — backend
 
-PHP 8.3.36 / Yii 2.0.55: JSON API, админка, серверный UI и консольные команды. Приложения и Composer находятся в `yii2/`; общие домены — `yii2/common/modules/`, сервисы — `yii2/common/services/`.
+PHP 8.3.36 / Yii 2.0.56: JSON API, админка, серверный UI и консольные команды. Приложения и Composer находятся в `yii2/`; общие домены — `yii2/common/modules/`, сервисы — `yii2/common/services/`.
 
 [Документация проекта](docs/README.md) · [Коллекция API](docs/operations/insomnia.md)
 
