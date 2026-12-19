@@ -339,6 +339,10 @@ MOCK
 cat > "$test_root/world-bin/curl" <<'MOCK'
 #!/usr/bin/env bash
 set -eu
+if [[ "${TEST_FAIL:-}" = live_* ]]; then
+  if [[ "$TEST_FAIL" = live_prod_html ]]; then echo '<html>Error</html>'; else echo '{"users":1}'; fi
+  exit 0
+fi
 [[ "$TEST_WORLD_FAIL" != http ]] || exit 22
 output=''
 write=false
@@ -509,7 +513,7 @@ case "$1" in
 esac
 MOCK
 chmod +x "$test_root/bin/"*
-for scenario in runtime_warm runtime_build runtime_install runtime_start runtime_production runtime_test runtime_multiple live_success live_rollback live_mismatch live_prod_success live_prod_rollback; do
+for scenario in runtime_warm runtime_build runtime_install runtime_start runtime_production runtime_test runtime_multiple live_success live_rollback live_mismatch live_prod_success live_prod_rollback live_prod_html; do
   TEST_FAIL=$scenario
   TEST_REPO="$test_root/$scenario"
   mkdir -p "$TEST_REPO/.git" "$TEST_REPO/yii2/vendor" "$TEST_REPO/.php-runtime-upgrade" "$TEST_REPO/docker"
@@ -528,6 +532,8 @@ for scenario in runtime_warm runtime_build runtime_install runtime_start runtime
   [[ "$scenario" != runtime_test ]] || target=test
   if [[ "$scenario" = live_* ]]; then
     target=test
+    chmod 755 "$TEST_REPO/yii2/vendor"
+    chmod 644 "$TEST_REPO/yii2/vendor/autoload.php"
     mkdir "$TEST_REPO/deploy"
     cp "$source_root/deploy/exchange-vendor.py" "$TEST_REPO/deploy/"
     TEST_PREVIOUS_LOCK=$(sha256sum "$TEST_REPO/yii2/composer.lock" | cut -d' ' -f1)
@@ -542,7 +548,7 @@ for scenario in runtime_warm runtime_build runtime_install runtime_start runtime
     cp "$TEST_REPO/.php-runtime-upgrade/active" "$TEST_REPO/before"
   fi
   status=0
-  bash "$source_root/deploy/php-runtime-upgrade.sh" "$TEST_REPO" "$target" "${runtime_args[@]}" > "$TEST_REPO/output.log" 2>&1 || status=$?
+  (umask 077; bash "$source_root/deploy/php-runtime-upgrade.sh" "$TEST_REPO" "$target" "${runtime_args[@]}") > "$TEST_REPO/output.log" 2>&1 || status=$?
   unset TEST_PREVIOUS_LOCK
   case "$scenario" in
     live_*)
@@ -554,6 +560,8 @@ for scenario in runtime_warm runtime_build runtime_install runtime_start runtime
       fi
       if [[ "$scenario" = live_*success ]]; then
         [[ "$status" = 0 ]] || { cat "$TEST_REPO/output.log"; exit 1; }
+        grep -q '^compose run .*--user www-data .*php -r' "$TEST_LOG"
+        [[ "$(stat -c %a "$TEST_REPO/yii2/vendor")" = 755 && "$(stat -c %a "$TEST_REPO/yii2/vendor/autoload.php")" = 644 ]]
         [[ "$(cat "$TEST_REPO/yii2/vendor/autoload.php")" = 'new vendor' ]]
         [[ "$(cat "$TEST_REPO"/.php-runtime-upgrade/*/staged-vendor/autoload.php)" = 'existing vendor' ]]
         ! cmp -s "$TEST_REPO/.php-runtime-upgrade/active" "$TEST_REPO/before"

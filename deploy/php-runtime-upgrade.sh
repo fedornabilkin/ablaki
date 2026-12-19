@@ -91,8 +91,13 @@ rollback() {
   exit "$code"
 }
 trap rollback ERR
-mkdir -p "$backup/staged-vendor"
-if [[ "$live" = true ]]; then cp -R yii2/vendor/. "$backup/staged-vendor/"; fi
+# The operator may have umask 077. Preserve the running app's read permissions
+# on the vendor copy without relaxing the parent backup or any other files.
+(
+  umask 022
+  mkdir "$backup/staged-vendor"
+  if [[ "$live" = true ]]; then cp -R yii2/vendor/. "$backup/staged-vendor/"; fi
+)
 staged_mount="$backup/staged-vendor:/web/yii2/vendor"
 options=(install --no-interaction --prefer-dist --no-progress --optimize-autoloader)
 if [[ "$target" = production ]]; then options+=(--no-dev); fi
@@ -101,6 +106,8 @@ docker-compose run --rm --no-deps -T -v "$staged_mount" -e COMPOSER_ALLOW_SUPERU
 docker-compose run --rm --no-deps -T -v "$staged_mount" --entrypoint composer php check-platform-reqs
 docker-compose run --rm --no-deps -T -v "$staged_mount" --entrypoint php php -r 'require "/web/yii2/vendor/autoload.php"; if (PHP_VERSION !== "8.3.36" || ini_get("session.upload_progress.enabled") !== "0") exit(1); foreach (["pdo_pgsql","intl","gd","mbstring","zip"] as $extension) if (!extension_loaded($extension)) exit(1);'
 if [[ "$live" = true ]]; then
+  verify_yii='require "vendor/autoload.php"; require "vendor/yiisoft/yii2/Yii.php"; foreach (json_decode(file_get_contents("composer.lock"), true)["packages"] as $p) if ($p["name"] === "yiisoft/yii2") exit(Yii::getVersion() === ltrim($p["version"], "v") ? 0 : 1); exit(1);'
+  docker-compose run --rm --no-deps -T --user www-data -v "$staged_mount" --entrypoint php php -r "$verify_yii"
   if [[ "$target" = production ]]; then
     docker-compose run --rm --no-deps -T -v "$staged_mount" --entrypoint php php /web/yii2/yii release/migration-status >/dev/null
   else
@@ -110,9 +117,10 @@ if [[ "$live" = true ]]; then
   fi
   python3 -B deploy/exchange-vendor.py "$backup/staged-vendor"
   exchanged=true
-  docker-compose exec -T php php -r 'require "vendor/autoload.php"; require "vendor/yiisoft/yii2/Yii.php"; foreach (json_decode(file_get_contents("composer.lock"), true)["packages"] as $p) if ($p["name"] === "yiisoft/yii2") exit(Yii::getVersion() === ltrim($p["version"], "v") ? 0 : 1); exit(1);'
+  docker-compose exec -T --user www-data php php -r "$verify_yii"
   port=$(docker-compose port nginx 80)
-  curl --fail --silent --show-error --max-time 10 "http://127.0.0.1:${port##*:}/v1/stat" >/dev/null
+  curl --fail --silent --show-error --max-time 10 "http://127.0.0.1:${port##*:}/v1/stat" |
+    python3 -c 'import json,sys; data=json.load(sys.stdin); sys.exit(0 if isinstance(data,dict) and "users" in data else 1)'
   printf '%s\n' "$fingerprint" > "$state/active.new"
   mv -- "$state/active.new" "$state/active"
   trap - ERR
