@@ -9,6 +9,8 @@ repo=${1:?Repository path is required}
 branch=${2:-master}
 target=${3:-production}
 expected_sha=${4:-}
+release_base=${5:-}
+unset TEST_PREVIOUS_LOCK
 [[ "$target" = production || "$target" = test ]] || die 'Invalid deployment environment'
 [[ "$target" != production || "$branch" = master ]] || die 'Production only accepts master'
 [[ "$repo" = /* && "$repo" != / && -d "$repo/.git" ]] || die 'An existing checkout is required'
@@ -58,6 +60,18 @@ fi
 if [[ "$target" = test && "$repo" = /var/code/ablaki && -f deploy/postgresql/test_cluster.py ]]; then
   phase='Checking the existing test PostgreSQL service before Compose'
   python3 -B deploy/postgresql/test_cluster.py
+  # Use the last successful release even on retries after the checkout advanced.
+  if [[ -f /opt/ablaki-backend-test/postgresql16/active ]]; then
+    phase='Checking the live test release base'
+    [[ "$release_base" =~ ^[0-9a-f]{40}$ ]] || die 'Live test needs a verified release base'
+    git merge-base --is-ancestor "$release_base" HEAD
+    if ! git diff --quiet "$release_base" HEAD -- yii2/composer.lock; then
+      git diff --quiet "$release_base" HEAD -- docker docker-compose.yaml yii2 ':!yii2/composer.lock' ':!yii2/tests' || die 'Release the dependency patch separately'
+      [[ ! -e /opt/ablaki-backend-test/world-activation.pending ]] || die 'Pending world activation'
+      TEST_PREVIOUS_LOCK=$(git show "$release_base:yii2/composer.lock" | sha256sum | cut -d' ' -f1)
+      export TEST_PREVIOUS_LOCK
+    fi
+  fi
 fi
 
 if [[ -f deploy/php-runtime-upgrade.sh ]]; then
@@ -71,11 +85,13 @@ if [[ "$target" = test && "$repo" = /var/code/ablaki && -f /opt/ablaki-backend-t
   exit 0
 fi
 
-phase='make up'
-printf '[backend-deploy] make up\n'
-make up
+if [[ -z "${TEST_PREVIOUS_LOCK:-}" ]]; then
+  phase='make up'
+  printf '[backend-deploy] make up\n'
+  make up
+fi
 if [[ "$target" = test && "$repo" = /var/code/ablaki && -f deploy/world-open-test.sh ]]; then
   phase='Test readiness and changed profile'
   bash deploy/world-open-test.sh "${PROFILE_MODE:-changed}" "${PROFILE_AUTHOR:-fedornabilkin}"
 fi
-printf '[backend-deploy] git pull and make up completed\n'
+printf '[backend-deploy] Release ready\n'

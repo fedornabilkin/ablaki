@@ -12,7 +12,8 @@ state="$repo/.php-runtime-upgrade"
 mkdir -p "$state"
 exec 8>"$state/upgrade.lock"
 flock -n 8
-fingerprint=$(sha256sum docker/php/Dockerfile docker/php/runtime.ini docker/php/security-fpm.conf docker/php/entrypoint.sh docker/composer/Dockerfile docker/composer/entrypoint.sh yii2/composer.json yii2/composer.lock | sha256sum | cut -d' ' -f1)
+inputs=$(sha256sum docker/php/Dockerfile docker/php/runtime.ini docker/php/security-fpm.conf docker/php/entrypoint.sh docker/composer/Dockerfile docker/composer/entrypoint.sh yii2/composer.json yii2/composer.lock)
+fingerprint=$(printf '%s\n' "$inputs" | sha256sum | cut -d' ' -f1)
 service_container() {
   local ids candidate oneoff selected=''
   ids=$(docker-compose ps -q "$1") || return
@@ -44,20 +45,31 @@ if [[ "$target" = test ]] && docker container inspect "$worker" >/dev/null 2>&1;
   [[ "$(docker inspect -f '{{index .Config.Labels "ablaki.world.worker"}}' "$worker")" = test ]]
   worker_running=$(docker inspect -f '{{.State.Running}}' "$worker")
 fi
-# Build successfully before stopping live requests or moving their dependencies.
-docker-compose build --pull php composer
+live=false
+if [[ "$target" = test && -n "${TEST_PREVIOUS_LOCK:-}" ]]; then
+  # A dependency-only update must reuse the running PHP image and all other inputs.
+  [[ "$TEST_PREVIOUS_LOCK" =~ ^[0-9a-f]{64}$ && "$old_running" = true && "$nginx_running" = true && "$version" = "$required" ]]
+  previous=$(printf '%s\n' "$inputs" | sed "s/^[0-9a-f]*  yii2\/composer.lock$/$TEST_PREVIOUS_LOCK  yii2\/composer.lock/" | sha256sum | cut -d' ' -f1)
+  [[ -f "$state/active" && "$(cat "$state/active")" = "$previous" && -f yii2/vendor/autoload.php ]]
+  live=true
+else
+  docker-compose build --pull php composer
+fi
 backup="$state/$(date -u '+%Y%m%dT%H%M%SZ')-$$"
 [[ "$backup" = "$repo/.php-runtime-upgrade/"* && ! -e "$backup" ]]
 mkdir -p "$backup"
 printf '%s\n' "$old_image" > "$backup/image-id"
 printf '%s\n' "$old_ref" > "$backup/image-reference"
 [[ ! -L yii2/vendor ]]
-writers_stopped=false; vendor_moved=false
+writers_stopped=false; vendor_moved=false; exchanged=false
 rollback() {
   code=$?
   trap - ERR
   set +e
   printf '::error::PHP runtime upgrade failed; restoring the previous image and vendor\n' >&2
+  if [[ "$exchanged" = true ]]; then
+    python3 -B deploy/exchange-vendor.py "$backup/staged-vendor" || printf '::error::Cannot restore previous vendor\n' >&2
+  fi
   if [[ "$writers_stopped" = true ]]; then
     docker-compose stop -t 60 php
     [[ ! -e yii2/vendor ]] || mv -- yii2/vendor "$backup/failed-vendor"
@@ -72,6 +84,7 @@ rollback() {
 }
 trap rollback ERR
 mkdir -p "$backup/staged-vendor"
+if [[ "$live" = true ]]; then cp -R yii2/vendor/. "$backup/staged-vendor/"; fi
 staged_mount="$backup/staged-vendor:/web/yii2/vendor"
 options=(install --no-interaction --prefer-dist --no-progress --optimize-autoloader)
 if [[ "$target" = production ]]; then options+=(--no-dev); fi
@@ -79,6 +92,21 @@ if [[ "$target" = production ]]; then options+=(--no-dev); fi
 docker-compose run --rm --no-deps -T -v "$staged_mount" -e COMPOSER_ALLOW_SUPERUSER=1 --entrypoint composer php "${options[@]}"
 docker-compose run --rm --no-deps -T -v "$staged_mount" --entrypoint composer php check-platform-reqs
 docker-compose run --rm --no-deps -T -v "$staged_mount" --entrypoint php php -r 'require "/web/yii2/vendor/autoload.php"; if (PHP_VERSION !== "8.3.36" || ini_get("session.upload_progress.enabled") !== "0") exit(1); foreach (["pdo_pgsql","intl","gd","mbstring","zip"] as $extension) if (!extension_loaded($extension)) exit(1);'
+if [[ "$live" = true ]]; then
+  docker-compose run --rm --no-deps -T -v "$staged_mount" --entrypoint php \
+    -e WORLD_INSTALL=confirmed-world-install -e WORLD_TEST_SETUP=confirmed-test-checkout -e WORLD_TEST_MODE=1 \
+    php /web/yii2/yii release/test-state >/dev/null
+  python3 -B deploy/exchange-vendor.py "$backup/staged-vendor"
+  exchanged=true
+  docker-compose exec -T php php -r 'require "vendor/autoload.php"; require "vendor/yiisoft/yii2/Yii.php"; foreach (json_decode(file_get_contents("composer.lock"), true)["packages"] as $p) if ($p["name"] === "yiisoft/yii2") exit(Yii::getVersion() === ltrim($p["version"], "v") ? 0 : 1); exit(1);'
+  port=$(docker-compose port nginx 80)
+  curl --fail --silent --show-error --max-time 10 "http://127.0.0.1:${port##*:}/v1/stat" >/dev/null
+  printf '%s\n' "$fingerprint" > "$state/active.new"
+  mv -- "$state/active.new" "$state/active"
+  trap - ERR
+  printf '[php-runtime] Live vendor update verified. Previous vendor retained at %s/staged-vendor\n' "$backup"
+  exit 0
+fi
 writers_stopped=true
 if [[ "$worker_running" = true ]]; then docker stop --time 60 "$worker"; fi
 docker-compose stop -t 60 nginx php composer

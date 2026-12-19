@@ -329,6 +329,7 @@ jobs:
             repo_root='/var/www/api.ablakin.ru'
           fi
           [[ "$GITHUB_REF_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ && "$GITHUB_REF_NAME" != *..* ]]
+          [[ -z "$RELEASE_BASE" || "$RELEASE_BASE" =~ ^[a-f0-9]{40}$ ]]
           options=(-i "$HOME/.ssh/deploy_key" -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o ServerAliveInterval=30 -o ServerAliveCountMax=6)
           if ! ssh "${options[@]}" -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" "test -d '$deploy_root' && test -w '$deploy_root'"; then
             echo "::error::Verify SSH access and that $deploy_root exists and is writable by the deployment user."
@@ -341,12 +342,26 @@ jobs:
           fi
           if [[ "$TARGET" = production ]]; then
             [[ "$GITHUB_REF_NAME" = master ]]
-            [[ -z "$RELEASE_BASE" || "$RELEASE_BASE" =~ ^[a-f0-9]{40}$ ]]
             scp "${options[@]}" -P "$DEPLOY_PORT" deploy/production-release.sh "$DEPLOY_USER@$DEPLOY_HOST:$deploy_root/"
             ssh "${options[@]}" -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" "bash '$deploy_root/production-release.sh' '$GITHUB_SHA' '$RELEASE_BASE'"
           else
+            # Observe the public API throughout the test checkout and vendor switch.
+            url=http://94.250.251.94:3180/v1/stat
+            curl -fsS --max-time 10 "$url" -o /dev/null
+            (
+              while true; do
+                curl -fsS --max-time 10 "$url" -o /dev/null && echo ok || echo failed
+                sleep 2
+              done
+            ) > "$RUNNER_TEMP/test-availability" &
+            monitor=$!
+            trap 'kill "$monitor" 2>/dev/null || true' EXIT
             ssh "${options[@]}" -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" \
-              "bash '$deploy_root/backend-deploy.sh' '$repo_root' '$GITHUB_REF_NAME' '$TARGET' '$GITHUB_SHA'"
+              "bash '$deploy_root/backend-deploy.sh' '$repo_root' '$GITHUB_REF_NAME' '$TARGET' '$GITHUB_SHA' '$RELEASE_BASE'"
+            kill "$monitor"
+            wait "$monitor" || true
+            trap - EXIT
+            echo "::notice::Test API probes during update: $(grep -c '^ok$' "$RUNNER_TEMP/test-availability") successful, $(grep -c '^failed$' "$RUNNER_TEMP/test-availability") failed"
           fi
       - name: Apply additive activity, craft and forum migrations
         shell: bash
@@ -433,6 +448,13 @@ jobs:
           fi
           VERIFY
           printf '### Backend ready: `%s`\n\nRequired checks and server readiness passed.\n' "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+      - name: Check public test site, API and socket
+        if: env.TARGET == 'test'
+        run: |
+          curl -fsS --max-time 10 http://94.250.251.94:3181/ -o "$RUNNER_TEMP/test-index"
+          grep -iq '<html' "$RUNNER_TEMP/test-index"
+          curl -fsS --max-time 10 http://94.250.251.94:3180/v1/stat | python3 -c 'import json,sys; assert "users" in json.load(sys.stdin)'
+          python3 deploy/socket-preflight.py test
   full_after:
     name: Extended checks after test deployment
     needs: [deploy, plan]
