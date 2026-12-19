@@ -34,7 +34,7 @@ printf 'make %s\n' "$*" >> "$FIXTURE_LOG"
 MOCK
 chmod +x "$fixture/bin/"*
 export PATH="$fixture/bin:$PATH"
-for scenario in tooling proxy app world world_profile world_failure world_correction world_drain_resume world_drain_changed world_no_socket world_foreign_socket stale_pending runtime_mode runtime_content paused missing changed_base changed_compose unchecked; do
+for scenario in tooling proxy app patch mixed_patch unknown_patch world world_profile world_failure world_correction world_drain_resume world_drain_changed world_no_socket world_foreign_socket stale_pending runtime_mode runtime_content paused missing changed_base changed_compose unchecked; do
   repo="$fixture/$scenario"
   git init -q --bare "$repo-origin"
   git init -q -b master "$repo"
@@ -47,12 +47,18 @@ for scenario in tooling proxy app world world_profile world_failure world_correc
   chmod 755 yii2/api/runtime/.gitignore
   printf 'services: {}\n' > docker-compose.yaml
   printf 'echo runtime >> "$FIXTURE_LOG"\n' > deploy/php-runtime-upgrade.sh
+  echo previous > yii2/composer.lock
   git add .; git commit -qm published
   base=$(git rev-parse HEAD)
   git remote add origin "$repo-origin"; git push -q -u origin master
   case "$scenario" in
     proxy) echo proxy > docker/nginx/test.conf ;;
     app) echo application > yii2/code.php ;;
+    *patch)
+      echo new > yii2/composer.lock
+      echo 'echo "live $2 $3" >> "$FIXTURE_LOG"' > deploy/php-runtime-upgrade.sh
+      if [[ "$scenario" = mixed_patch ]]; then echo changed > yii2/code.php; fi
+      ;;
     world|world_failure|world_correction|world_drain_resume|world_drain_changed|world_no_socket|world_foreign_socket) echo migration > yii2/console/world-migrations/m261107_test.php ;;
     world_profile) echo profile > yii2/common/modules/world/data/economy/closed-test-v1.json ;;
     changed_compose) echo changed >> docker-compose.yaml ;;
@@ -81,6 +87,7 @@ for scenario in tooling proxy app world world_profile world_failure world_correc
   if [[ "$scenario" = stale_pending ]]; then touch "$control/paused"; printf '%040d\n' 3 > "$control/world-release.pending"; fi
   [[ "$scenario" != missing ]] || rm "$control/world-activation-verified.json"
   [[ "$scenario" != changed_base ]] || base=$target
+  [[ "$scenario" != unknown_patch ]] || base=''
   [[ "$scenario" != unchecked ]] || target=$(printf '%040d' 2)
   export FIXTURE_LOG="$repo/commands.log"
   export FIXTURE_SCENARIO="$scenario"
@@ -90,13 +97,17 @@ for scenario in tooling proxy app world world_profile world_failure world_correc
   status=0
   bash "$fixture/runner.sh" "$target" "$base" > "$fixture/$scenario.log" 2>&1 || status=$?
   case "$scenario" in
-    tooling|proxy|app|world|world_profile|world_drain_resume|world_no_socket|runtime_mode)
+    tooling|proxy|app|patch|world|world_profile|world_drain_resume|world_no_socket|runtime_mode)
       [[ "$status" = 0 ]] || { cat "$fixture/$scenario.log"; exit 1; }
       [[ "$(git rev-parse HEAD)" = "$target" ]]
       case "$scenario" in
         tooling) [[ ! -f "$FIXTURE_LOG" ]] ;;
         proxy) grep -Fxq 'compose exec -T nginx nginx -s reload' "$FIXTURE_LOG"; ! grep -q runtime "$FIXTURE_LOG" ;;
         app) grep -Fxq runtime "$FIXTURE_LOG"; grep -Fxq 'make up' "$FIXTURE_LOG" ;;
+        patch)
+          [[ "$(cat "$FIXTURE_LOG")" = "live production $(echo previous | sha256sum | cut -d' ' -f1)" ]]
+          [[ ! -e "$control/paused" ]]
+          ;;
         runtime_mode) git diff --quiet -- yii2/api/runtime/.gitignore; grep -q 'Restored unchanged runtime sentinel mode' "$fixture/$scenario.log" ;;
         world|world_profile|world_drain_resume|world_no_socket)
           publish=0; [[ "$scenario" != world_profile ]] || publish=1

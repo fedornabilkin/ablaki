@@ -221,6 +221,24 @@ class ProductionPostgres(unittest.TestCase):
         (postgres.STATE / 'id').write_text(self.token)
         self.marker = postgres.STATE / 'active16'
 
+    def test_dependency_release_verifies_live_services_without_refresh(self):
+        pg = self.pg
+        sha = 'a' * 40
+        with patch.object(pg, 'finish') as verify, patch.object(pg, 'inspect', return_value='true') as inspect, \
+                patch.object(pg, 'docker') as docker:
+            with self.assertRaisesRegex(RuntimeError, 'not active'):
+                pg.verify_live(sha)
+            self.marker.write_text(self.token)
+            for name in (pg.PRIMARY, pg.PHP, pg.WORKER, pg.SOCKET):
+                inspect.side_effect = lambda service, fmt: 'false' if service == name else 'true'
+                with self.assertRaisesRegex(RuntimeError, 'not running'):
+                    pg.verify_live(sha)
+            verify.assert_not_called()
+            inspect.side_effect = None
+            pg.verify_live(sha)
+            verify.assert_called_once_with(sha)
+            docker.assert_not_called()
+
     def test_release_follows_admission_and_never_falls_back_to_old_data(self):
         pg = self.pg
         with patch.object(pg, 'docker', return_value=pg.DATA11) as docker:

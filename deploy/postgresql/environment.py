@@ -173,11 +173,21 @@ def finish(sha):
                     'Unexpected live route on '+name+'/'+app)
 
 
+def verify_live(sha):
+    # The release runner holds the operator lock. Never drain or recreate a service here.
+    require((STATE / 'active16').is_file(), 'PostgreSQL 16 is not active')
+    for name in (PRIMARY, PHP, WORKER, SOCKET):
+        require(inspect(name, '{{.State.Running}}') == 'true', 'Service not running: ' + name)
+    finish(sha)
+
+
 if __name__ == '__main__':
-    require(Path.cwd().resolve()==ROOT and sys.argv[1] in ('prepare','worker','finish'),'Unexpected deployment context')
+    require(Path.cwd().resolve()==ROOT and sys.argv[1] in ('prepare','worker','finish','verify-live'),'Unexpected deployment context')
     if sys.argv[1]=='prepare':
         # The release runner already holds the operator lock.
         prepare()
+    elif sys.argv[1]=='verify-live':
+        verify_live(sys.argv[2])
     elif sys.argv[1]=='worker':
         refresh_worker()
     else:

@@ -82,12 +82,21 @@ jobs:
           CHECKS_ONLY: ${{ inputs.checks_only }}
           MAINTENANCE: ${{ inputs.economy_test && inputs.economy_test != 'skip' }}
         run: python3 deploy/release-plan.py
-      - name: Check public world socket before release checks
+      - name: Check public site, API and socket before release checks
         if: steps.plan.outputs.publish == 'true'
         env:
           TARGET: ${{ (github.ref == 'refs/heads/test' && 'test') || inputs.target || 'production' }}
         run: |
-          python3 deploy/socket-preflight.py "$TARGET"
+          bash deploy/public-check.sh "$TARGET"
+      - name: Verify the test site before promoting dependency changes
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feature/') && steps.plan.outputs.target == 'production' && steps.plan.outputs.base != ''
+        env:
+          BASE: ${{ steps.plan.outputs.base }}
+        run: |
+          if ! git diff --quiet "$BASE" HEAD -- yii2/composer.lock; then
+            bash deploy/public-check.sh test
+            bash deploy/public-check.sh production
+          fi
   minimum:
     name: Minimum release checks
     needs: plan
@@ -329,6 +338,7 @@ jobs:
             repo_root='/var/www/api.ablakin.ru'
           fi
           [[ "$GITHUB_REF_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ && "$GITHUB_REF_NAME" != *..* ]]
+          [[ -z "$RELEASE_BASE" || "$RELEASE_BASE" =~ ^[a-f0-9]{40}$ ]]
           options=(-i "$HOME/.ssh/deploy_key" -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o ServerAliveInterval=30 -o ServerAliveCountMax=6)
           if ! ssh "${options[@]}" -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" "test -d '$deploy_root' && test -w '$deploy_root'"; then
             echo "::error::Verify SSH access and that $deploy_root exists and is writable by the deployment user."
@@ -339,14 +349,34 @@ jobs:
             scp "${options[@]}" -P "$DEPLOY_PORT" deploy/craft-prepare-test.sh "$DEPLOY_USER@$DEPLOY_HOST:$deploy_root/craft-prepare-test.sh"
             ssh "${options[@]}" -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" "bash '$deploy_root/craft-prepare-test.sh'"
           fi
+          site=http://94.250.251.94:3181/
+          api=http://94.250.251.94:3180/v1/stat
           if [[ "$TARGET" = production ]]; then
             [[ "$GITHUB_REF_NAME" = master ]]
-            [[ -z "$RELEASE_BASE" || "$RELEASE_BASE" =~ ^[a-f0-9]{40}$ ]]
             scp "${options[@]}" -P "$DEPLOY_PORT" deploy/production-release.sh "$DEPLOY_USER@$DEPLOY_HOST:$deploy_root/"
+            site=https://ablakin.ru/
+            api=https://api.ablakin.ru/v1/stat
+          fi
+          log="$RUNNER_TEMP/availability"
+          (
+            while true; do
+              curl -fsS --max-time 10 "$api" -o /dev/null && echo api-ok || echo api-failed
+              curl -fsSL --max-time 10 "$site" -o /dev/null && echo site-ok || echo site-failed
+              sleep 2
+            done
+          ) > "$log" &
+          monitor=$!
+          report() {
+            kill "$monitor" 2>/dev/null || true
+            wait "$monitor" || true
+            echo "::notice::$TARGET availability: $(grep -c '^api-ok' "$log") API, $(grep -c '^site-ok' "$log") site, $(grep -c 'failed$' "$log") failed"
+          }
+          trap report EXIT
+          if [[ "$TARGET" = production ]]; then
             ssh "${options[@]}" -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" "bash '$deploy_root/production-release.sh' '$GITHUB_SHA' '$RELEASE_BASE'"
           else
             ssh "${options[@]}" -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" \
-              "bash '$deploy_root/backend-deploy.sh' '$repo_root' '$GITHUB_REF_NAME' '$TARGET' '$GITHUB_SHA'"
+              "bash '$deploy_root/backend-deploy.sh' '$repo_root' '$GITHUB_REF_NAME' '$TARGET' '$GITHUB_SHA' '$RELEASE_BASE'"
           fi
       - name: Apply additive activity, craft and forum migrations
         shell: bash
@@ -433,6 +463,8 @@ jobs:
           fi
           VERIFY
           printf '### Backend ready: `%s`\n\nRequired checks and server readiness passed.\n' "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+      - name: Check public site, API and socket
+        run: bash deploy/public-check.sh "$TARGET"
   full_after:
     name: Extended checks after test deployment
     needs: [deploy, plan]

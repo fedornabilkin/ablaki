@@ -67,7 +67,6 @@ if docker container inspect "$name" >/dev/null 2>&1; then
   owns_socket "$name"
   if [[ "$(docker inspect -f '{{index .Config.Labels "ablaki.source"}}|{{.Image}}|{{.State.Running}}' "$name")" != "$sha|$(docker image inspect -f '{{.Id}}' "$image")|true" ]]; then
     docker rename "$name" "$previous"
-    docker stop --time 10 "$previous"
   fi
 fi
 if ! docker container inspect "$name" >/dev/null 2>&1; then
@@ -79,6 +78,20 @@ if ! docker container inspect "$name" >/dev/null 2>&1; then
     --mount "type=bind,src=$PWD/yii2/console/runtime,dst=/web/yii2/console/runtime" \
     -e WORLD_SOCKET_LISTEN_HOST=0.0.0.0 -e "WORLD_SOCKET_ORIGINS=$origin" \
     -e WORLD_SOCKET_YII=/web/yii2/yii "$image" >/dev/null
+fi
+if docker container inspect "$previous" >/dev/null 2>&1; then
+  # Test the new listener directly. The shared DNS alias can still reach the old gateway.
+  owns_socket "$previous"
+  ready=false
+  for attempt in {1..5}; do
+    if docker exec "$name" node check-chronicle.mjs "$api" "$origin" http://127.0.0.1:5275; then
+      ready=true
+      break
+    fi
+    sleep 2
+  done
+  [[ "$ready" = true ]] || { echo '::error::Replacement WebSocket not ready' >&2; exit 1; }
+  docker stop --time 10 "$previous"
 fi
 docker-compose exec -T nginx nginx -t
 docker-compose exec -T nginx nginx -s reload

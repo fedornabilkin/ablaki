@@ -19,7 +19,13 @@ profile_marker="$deploy_root/world-profile.sha256"
 worker=ablaki-world-worker-test
 world=false
 [[ ! -f yii2/common/modules/world/Module.php ]] || world=true
-fingerprint=$(git ls-files -z -- 'yii2/console/*migrations/*.php' 'yii2/console/controllers/*SetupController.php' 'yii2/common/modules/*/commands/*SetupController.php' 'yii2/common/modules/world/models/domain/*Setup.php' 'yii2/common/modules/world/models/domain/*Catalog.php' 'yii2/common/modules/world/models/domain/WorldSeeder.php' 'yii2/common/modules/world/models/domain/TestWorldDefaults.php' 'yii2/common/modules/world/models/domain/DefaultTreasuryPolicy.php' 'yii2/common/modules/world/models/migration/*.php' 'yii2/common/modules/world/data/*.php' 'yii2/common/modules/craft/data/*' 'yii2/common/modules/world/modules/craft/data/*' 'yii2/common/modules/world/models/domain/WorldFlags.php' 'yii2/common/modules/world/models/RegistryConfiguration.php' 'yii2/common/modules/world/modules/craft/models/domain/Storage*.php' 'yii2/common/modules/world/modules/economy/models/domain/Wallet*.php' 'yii2/common/config/*.php' 'yii2/console/config/*.php' 'yii2/composer.lock' | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)
+inputs=$(git ls-files -z -- 'yii2/console/*migrations/*.php' 'yii2/console/controllers/*SetupController.php' 'yii2/common/modules/*/commands/*SetupController.php' 'yii2/common/modules/world/models/domain/*Setup.php' 'yii2/common/modules/world/models/domain/*Catalog.php' 'yii2/common/modules/world/models/domain/WorldSeeder.php' 'yii2/common/modules/world/models/domain/TestWorldDefaults.php' 'yii2/common/modules/world/models/domain/DefaultTreasuryPolicy.php' 'yii2/common/modules/world/models/migration/*.php' 'yii2/common/modules/world/data/*.php' 'yii2/common/modules/craft/data/*' 'yii2/common/modules/world/modules/craft/data/*' 'yii2/common/modules/world/models/domain/WorldFlags.php' 'yii2/common/modules/world/models/RegistryConfiguration.php' 'yii2/common/modules/world/modules/craft/models/domain/Storage*.php' 'yii2/common/modules/world/modules/economy/models/domain/Wallet*.php' 'yii2/common/config/*.php' 'yii2/console/config/*.php' 'yii2/composer.lock' | sort -z | xargs -0 sha256sum)
+fingerprint=$(printf '%s\n' "$inputs" | sha256sum | cut -d' ' -f1)
+previous=$fingerprint
+if [[ -n "${TEST_PREVIOUS_LOCK:-}" ]]; then
+  [[ "$TEST_PREVIOUS_LOCK" =~ ^[0-9a-f]{64}$ ]]
+  previous=$(printf '%s\n' "$inputs" | sed "s|^[0-9a-f]*  yii2/composer.lock$|$TEST_PREVIOUS_LOCK  yii2/composer.lock|" | sha256sum | cut -d' ' -f1)
+fi
 cli_report=$(mktemp -d)
 trap 'rm -rf -- "$cli_report"' EXIT
 cli() {
@@ -49,9 +55,16 @@ stop_worker() {
 }
 trap 'status=$?; printf "::error title=Test world readiness::world-open-test.sh line %s (exit %s). Installation checkpoints retained.\n" "$LINENO" "$status" >&2' ERR
 setup=true
-if [[ ! -e "$pending" && -f "$marker" && "$(cat "$marker")" = "$fingerprint" ]] && readiness_probe=true cli release/test-state; then
+if [[ ! -e "$pending" && -f "$marker" && ( "$(cat "$marker")" = "$fingerprint" || "$(cat "$marker")" = "$previous" ) ]] && readiness_probe=true cli release/test-state; then
   setup=false
   printf '[test-release] Installation already current; no seed, backfill or application stop\n'
+fi
+if [[ -n "${TEST_PREVIOUS_LOCK:-}" ]]; then
+  # A dependency patch cannot trigger reinstallation, stop writers or change the environment.
+  [[ "$setup" = false ]] && grep -Fxq 'WORLD_SOCKET_WAKE_HOST=world-socket' .env || {
+    echo '::error::Live test installation or socket configuration needs attention' >&2
+    exit 1
+  }
 fi
 socket_env_changed=false
 if ! grep -Fxq 'WORLD_SOCKET_WAKE_HOST=world-socket' .env; then

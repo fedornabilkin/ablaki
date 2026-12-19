@@ -52,6 +52,19 @@ fi
 # An older successful baseline is safe (a superset); a newer baseline than the
 # actual checkout could hide unapplied code and must not shorten verification.
 if [[ -n "$base" ]]; then git merge-base --is-ancestor "$base" "$actual"; fi
+previous_lock=''
+if ! git diff --quiet "${base:-$actual}" "$expected_sha" -- yii2/composer.lock; then
+  # Only an isolated dependency patch can run with the existing PHP image and writers.
+  [[ -n "$base" && ! -e "$control/world-release.pending" ]] || {
+    echo '::error::A live dependency update requires a known release and an active world' >&2
+    exit 1
+  }
+  git diff --quiet "$base" "$expected_sha" -- docker docker-compose.yaml Makefile realtime yii2 ':!yii2/composer.lock' ':!yii2/tests' || {
+    echo '::error::Release the dependency patch separately from runtime or application changes' >&2
+    exit 1
+  }
+  previous_lock=$(git show "$base:yii2/composer.lock" | sha256sum | cut -d' ' -f1)
+fi
 if [[ -n "$changes" ]]; then
   # Never stash away the operator's production configuration.
   git diff --quiet "$actual" "$expected_sha" -- docker-compose.yaml
@@ -64,7 +77,11 @@ if git cat-file -e "$expected_sha:deploy/postgresql/environment.py" 2>/dev/null;
     stage=$(mktemp -d)
     trap 'rm -f -- "$stage/environment.py" "$stage/inventory.py"; rmdir -- "$stage"' EXIT
     for file in environment.py inventory.py; do git show "$expected_sha:deploy/postgresql/$file" > "$stage/$file"; done
-    python3 -B "$stage/environment.py" prepare
+    if [[ -n "$previous_lock" ]]; then
+      python3 -B "$stage/environment.py" verify-live "$actual"
+    else
+      python3 -B "$stage/environment.py" prepare
+    fi
   )
 fi
 compose_checksum=$(sha256sum docker-compose.yaml | cut -d' ' -f1)
@@ -109,7 +126,9 @@ if [[ -n "$changes" ]]; then [[ "$(sha256sum docker-compose.yaml | cut -d' ' -f1
 if [[ "$world_update" = true ]]; then
   docker-compose exec -T -e WORLD_RELEASE=confirmed-production-checkout -e WORLD_PRODUCTION_UPGRADE=confirmed-production-checkout php php /web/yii2/yii release/world-update "$publish_profile"
 fi
-if [[ "$runtime" = true ]]; then
+if [[ -n "$previous_lock" ]]; then
+  bash deploy/php-runtime-upgrade.sh "$repo" production "$previous_lock"
+elif [[ "$runtime" = true ]]; then
   bash deploy/php-runtime-upgrade.sh "$repo" production
   make up
 fi
@@ -129,7 +148,7 @@ if [[ "$world_update" = true ]]; then
   rm -- "$control/world-release.pending"
   printf '[production-release] World migrations/profile verified; protected state preserved; operations resumed.\n'
 fi
-if [[ -f deploy/postgresql/environment.py ]]; then
+if [[ -z "$previous_lock" && -f deploy/postgresql/environment.py ]]; then
   python3 -B deploy/postgresql/environment.py worker
 fi
 printf '[production-release] Checked release %s applied without world initialization.\n' "$expected_sha"
