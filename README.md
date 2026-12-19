@@ -20,7 +20,17 @@ php -d extension=pdo_sqlite tests/release/auth-response.php
 php -d extension=pdo_sqlite tests/release/world-economy-gameplay.php
 ```
 
-Для локальных тестов без `ABL_TEST_DSN` нужны mbstring и pdo_sqlite. В CI сценарии с БД работают на одноразовой PostgreSQL 11, дополнительные проверки совместимости — на PostgreSQL 16. Для локального воспроизведения CI используйте отдельную базу `ablakin_ci` из backend-full.yml. Тесты очищают её между сценариями.
+Для локальных тестов без `ABL_TEST_DSN` нужны mbstring и pdo_sqlite. CI использует только PostgreSQL 16. Для воспроизведения подготовьте одноразовую БД `ablakin_ci` с учётными данными из [workflow](.github/workflows/backend-full.yml). Сценарии очищают схему `public`. На одной БД выполняйте группы строго последовательно.
+
+```bash
+(
+set -e
+export ABL_TEST_DSN='pgsql:host=127.0.0.1;port=5432;dbname=ablakin_ci'
+for suite in core regression database-economy database-npc; do
+    bash deploy/backend-checks.sh "$suite"
+done
+)
+```
 
 `make codecept` — отдельный набор common/frontend/backend. API-регрессии текущего CI запускаются release-скриптами; `api` не включён в корневой `yii2/codeception.yml`.
 
