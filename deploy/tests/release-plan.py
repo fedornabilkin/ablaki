@@ -31,7 +31,7 @@ class ReleasePlanTests(unittest.TestCase):
         self.assertFalse(any(plan.classify(['docs/plan/a.md', 'AGENTS.md']).values()))
         result = plan.classify(['yii2/tests/release/world-rating.php'])
         self.assertFalse(result['publish'])
-        self.assertTrue(result['database'] and result['portable'])
+        self.assertTrue(result['database'])
 
     def test_minimum_covers_isolated_unit_and_loopback_changes(self):
         for path in ('yii2/tests/unit/notification-test.php', 'yii2/tests/unit/isolation.php',
@@ -55,18 +55,29 @@ class ReleasePlanTests(unittest.TestCase):
                 self.assertEqual(plan.classify([path, other]), plan.classify([other]))
         runner = 'deploy/backend-checks.sh'
         self.assertEqual({key for key, enabled in plan.classify([runner]).items() if enabled},
-                         {'checks', 'database', 'portable'})
+                         {'checks', 'database'})
+        for path in ('.github/workflows/backend-full.yml', 'deploy/tests/http_fixture.py', 'deploy/tests/release-api.py'):
+            self.assertEqual(plan.classify([path]), plan.classify([runner]), path)
+        for path in ('deploy/tests/pipeline.sh', 'deploy/tests/production-release.sh', 'deploy/tests/world-socket-route.py'):
+            self.assertEqual({key for key, enabled in plan.classify([path]).items() if enabled}, {'checks'}, path)
         mixed = plan.classify([runner, 'docker/nginx/add/php.conf'])
-        self.assertTrue(mixed['publish'] and mixed['runtime'] and mixed['database'] and mixed['portable'])
+        self.assertTrue(mixed['publish'] and mixed['runtime'] and mixed['database'])
+
+    def test_ci_only_change_runs_every_check_without_a_deployment(self):
+        workflow = '.github/workflows/backend.yml'
+        result = plan.classify([workflow])
+        self.assertEqual({key for key, enabled in result.items() if enabled}, {'checks', 'database', 'runtime'})
+        for paths in ([workflow, 'yii2/api/controllers/Player.php'], ['docker/php/Dockerfile', workflow]):
+            self.assertTrue(plan.classify(paths)['publish'])
 
     def test_unrecognized_unit_helpers_keep_full_checks(self):
         for path in ('yii2/tests/unit/custom.php', 'yii2/tests/unit/nested/new-test.php'):
-            self.assertTrue(plan.classify([path])['portable'])
+            self.assertTrue(plan.classify([path])['database'])
 
     def test_proxy_runs_cors_without_database(self):
         result = plan.classify(['docker/nginx/add/php.conf'])
         self.assertTrue(result['runtime'] and result['publish'])
-        self.assertFalse(result['database'] or result['portable'])
+        self.assertFalse(result['database'])
 
     def test_gameplay_and_migrations_are_checked(self):
         light = plan.classify(['yii2/api/components/ListSerializer.php'])
@@ -75,14 +86,14 @@ class ReleasePlanTests(unittest.TestCase):
         self.assertFalse(any(plan.classify(['deploy/promote-release.py']).values()))
         for path in ['yii2/common/modules/world/models/domain/GardenHarvest.php', 'yii2/common/services/user/Wallet.php']:
             result = plan.classify([path])
-            self.assertTrue(result['database'] and result['portable'])
+            self.assertTrue(result['database'])
             self.assertFalse(result['runtime'])
         self.assertTrue(plan.classify(['yii2/console/migrations/new.php'])['additive'])
 
     def test_unknown_files_and_missing_base_fail_closed(self):
-        for path in ['docker/php/Dockerfile', 'yii2/composer.lock', '.github/workflows/backend.yml', 'new-service/code.py']:
+        for path in ['docker/php/Dockerfile', 'yii2/composer.lock', 'new-service/code.py']:
             result = plan.classify([path])
-            self.assertTrue(result['runtime'] and result['database'] and result['portable'])
+            self.assertTrue(result['runtime'] and result['database'])
         self.assertTrue(all(plan.classify([], known=False).values()))
         self.assertTrue(all(plan.classify(['docs/a.md'], force=True).values()))
 

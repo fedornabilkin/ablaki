@@ -1,28 +1,22 @@
 name: Extended backend checks
 'on':
   workflow_call:
-    inputs:
-      target:
-        type: string
-        required: true
-      portable:
-        type: boolean
-        default: true
-      core_checked:
-        type: boolean
-        default: false
 permissions:
   contents: read
 jobs:
-  isolated:
-    name: Isolated API and world regression checks
+  database:
+    name: PostgreSQL 16 / ${{ matrix.suite }}
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [regression, database-economy, database-npc]
     runs-on: ubuntu-22.04
     timeout-minutes: 35
     env:
       ABL_TEST_DSN: pgsql:host=127.0.0.1;port=5432;dbname=ablakin_ci
     services:
       postgres:
-        image: postgres:11
+        image: postgres:16
         env:
           POSTGRES_DB: ablakin_ci
           POSTGRES_USER: ablakin_ci
@@ -49,49 +43,8 @@ jobs:
           composer install --no-dev --no-interaction --prefer-dist --no-progress --optimize-autoloader
           composer check-platform-reqs --no-dev
       - name: Check locked dependency advisories
+        if: matrix.suite == 'regression'
         working-directory: yii2
         run: composer audit --locked --no-dev --abandoned=ignore
-      - name: Run isolated application suites
-        env:
-          CORE_CHECKED: ${{ inputs.core_checked }}
-        run: bash deploy/backend-checks.sh isolated
-  database:
-    name: PostgreSQL ${{ matrix.postgres }} compatibility
-    strategy:
-      fail-fast: false
-      matrix:
-        postgres: ${{ fromJSON(inputs.portable && '[11,16]' || '[11]') }}
-    runs-on: ubuntu-22.04
-    timeout-minutes: 20
-    env:
-      ABL_TEST_DSN: pgsql:host=127.0.0.1;port=5432;dbname=ablakin_ci
-    services:
-      postgres:
-        image: postgres:${{ matrix.postgres }}
-        env:
-          POSTGRES_DB: ablakin_ci
-          POSTGRES_USER: ablakin_ci
-          POSTGRES_PASSWORD: ci-only-password
-        ports: ['5432:5432']
-        options: --health-cmd="pg_isready -U ablakin_ci -d ablakin_ci" --health-interval=2s --health-timeout=5s --health-retries=20
-    steps:
-      - uses: actions/checkout@v7
-      - uses: shivammathur/setup-php@v2
-        with:
-          php-version: 8.3.36
-          extensions: mbstring, pdo_pgsql, :pdo_sqlite, :sqlite3, :pdo_mysql, intl, gd, curl, zip
-          tools: composer:2.10.3
-          coverage: none
-      - uses: actions/cache@v5
-        with:
-          path: yii2/vendor
-          key: ${{ runner.os }}-php8336-release-${{ hashFiles('yii2/composer.lock') }}
-      - name: Install locked production dependencies
-        working-directory: yii2
-        env:
-          COMPOSER_AUTH: '{"github-oauth":{"github.com":"${{ github.token }}"}}'
-        run: |
-          composer install --no-dev --no-interaction --prefer-dist --no-progress --optimize-autoloader
-          composer check-platform-reqs --no-dev
-      - name: Verify migrations and concurrent operations on PostgreSQL
-        run: bash deploy/backend-checks.sh database
+      - name: Run PostgreSQL 16 suite
+        run: bash deploy/backend-checks.sh "${{ matrix.suite }}"

@@ -60,7 +60,6 @@ jobs:
       publish: ${{ steps.plan.outputs.publish }}
       runtime: ${{ steps.plan.outputs.runtime }}
       database: ${{ steps.plan.outputs.database }}
-      portable: ${{ steps.plan.outputs.portable }}
       additive: ${{ steps.plan.outputs.additive }}
       base: ${{ steps.plan.outputs.base }}
       candidate_run: ${{ steps.plan.outputs.candidate_run }}
@@ -99,7 +98,7 @@ jobs:
       ABL_TEST_DSN: pgsql:host=127.0.0.1;port=5432;dbname=ablakin_ci
     services:
       postgres:
-        image: postgres:11
+        image: postgres:16
         env:
           POSTGRES_DB: ablakin_ci
           POSTGRES_USER: ablakin_ci
@@ -155,23 +154,13 @@ jobs:
           bash deploy/tests/pipeline.sh
           bash deploy/tests/production-release.sh
           python3 deploy/tests/world-socket-route.py
-      - name: Run isolated PHP unit tests
-        run: python3 deploy/unit-tests.py
-      - name: Check the local HTTP API
-        run: python3 deploy/tests/api-http.py
-      - name: Check migrations, worker delivery and release versions through the API
-        run: bash deploy/backend-checks.sh release-api
-      - name: Check authentication, rewards, refunds and API routes
-        run: bash deploy/backend-checks.sh minimum
+      - name: Run unit, HTTP, release API and minimum checks on PostgreSQL 16
+        run: bash deploy/backend-checks.sh core
   full_before:
     name: Required application checks before production
     needs: plan
     if: ${{ !needs.plan.outputs.candidate_run && needs.plan.outputs.database == 'true' && (inputs.checks_only || !(github.ref == 'refs/heads/test' || inputs.target == 'test')) }}
     uses: ./.github/workflows/backend-full.yml
-    with:
-      target: ${{ inputs.checks_only && 'test' || needs.plan.outputs.target }}
-      portable: ${{ needs.plan.outputs.portable == 'true' }}
-      core_checked: true
   runtime-image:
     name: PHP 8.3.36 FPM and Composer images
     needs: plan
@@ -451,10 +440,6 @@ jobs:
       always() && needs.plan.outputs.database == 'true' && needs.plan.outputs.candidate_run == '' && (github.ref == 'refs/heads/test' || inputs.target == 'test')
       && (needs.deploy.result == 'success' || (github.event_name == 'push' && needs.plan.outputs.publish == 'false' && needs.deploy.result == 'skipped'))
     uses: ./.github/workflows/backend-full.yml
-    with:
-      target: test
-      portable: ${{ needs.plan.outputs.portable == 'true' }}
-      core_checked: true
   production_audit:
     name: Read-only production preflight
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.production_audit }}
