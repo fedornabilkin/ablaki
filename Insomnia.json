@@ -6867,7 +6867,7 @@
       "created": 1791009594237,
       "url": "{{ _.baseUrl }}/v1/world/nodes/{{ _.world_node_id }}/navigation",
       "name": "GET /world/nodes/{id}/navigation",
-      "description": "Дерево версии 2. У узла с id = focus_id в children находятся объекты на карте, в map.cells и map.equipment_cells — сведения о клетках. Признак children_loaded показывает полноту списка детей.",
+      "description": "Дерево версии 2. У узла с id = focus_id в children находятся объекты на карте, в map.cells и map.equipment_cells — сведения о клетках. У ресурсных участков details.resource_kind содержит код шаблона, например meadow-plot. Признак children_loaded показывает полноту списка детей.",
       "method": "GET",
       "body": {},
       "parameters": [],
