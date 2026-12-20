@@ -12,7 +12,7 @@ final readonly class NodeDetailsView
         'operational_status',
     ];
     private const PUBLIC_FIELDS = [
-        'building_kind', 'settlement_kind', 'population', 'climate', 'plot_kind', 'ordinal', 'unlocked',
+        'building_kind', 'settlement_kind', 'population', 'climate', 'plot_kind', 'resource_kind', 'ordinal', 'unlocked',
     ];
     private const INTEGER_FIELDS = [
         'template_revision_id', 'level', 'condition', 'max_condition', 'area', 'fertility', 'ordinal',

@@ -1,6 +1,7 @@
 <?php
 namespace common\modules\world\models\domain;
 
+use common\modules\world\models\NodeTemplate;
 use common\modules\world\support\GameError;
 use yii\db\Connection;
 use yii\db\Expression;
@@ -102,7 +103,11 @@ class WorldQuery
         }
         $commonModel = isset($this->db->schema->getTableSchema('world_node')->columns['hierarchy_level']);
         $purchasedRooms = [];
-        $byType = []; foreach ($rows as $row) $byType[$row['node_type']][] = $row['id'];
+        $byType = $plotTemplates = [];
+        foreach ($rows as $row) {
+            $byType[$row['node_type']][] = $row['id'];
+            if ($row['node_type'] === 'PLOT' && !empty($row['template_id'])) $plotTemplates[$row['id']] = $row['template_id'];
+        }
         if (!$commonModel && !empty($byType['ROOM']) && $this->db->schema->getTableSchema('world_premises_purchase')) {
             $purchasedRooms = (new Query())->select(['room_id' => 'p.room_id', 'building_name' => 'b.name'])->from(['p' => 'world_premises_purchase'])
                 ->innerJoin(['b' => 'world_node'], '[[b.id]]=[[p.building_id]]')->where(['p.room_id' => $byType['ROOM']])->indexBy('room_id')->all($this->db);
@@ -123,6 +128,15 @@ class WorldQuery
         } else foreach ($byType as $type => $typeIds) {
             if (in_array($type, ['WORLD', 'CHEST', 'PLACE'], true)) continue;
             $details += (new Query())->from('world_' . strtolower($type))->where(['node_id' => $typeIds])->indexBy('node_id')->all($this->db);
+        }
+        // Player-built resource plots can have a null plot_kind and a custom name.
+        if ($plotTemplates) {
+            $resources = (new Query())->select(['code', 'id'])->from('world_template')
+                ->where(['id' => array_unique(array_values($plotTemplates)), 'kind' => 'PLOT', 'code' => NodeTemplate::RESOURCE_PLOTS])
+                ->indexBy('id')->column($this->db);
+            foreach ($plotTemplates as $id => $template) {
+                if (isset($resources[$template])) $details[$id]['resource_kind'] = $resources[$template];
+            }
         }
         $shelters = [];
         if ($this->db->schema->getTableSchema('world_harvest_result')) {

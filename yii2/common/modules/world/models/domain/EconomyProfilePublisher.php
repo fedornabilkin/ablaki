@@ -1,6 +1,7 @@
 <?php
 namespace common\modules\world\models\domain;
 
+use common\modules\world\models\NodeTemplate;
 use common\modules\world\modules\craft\models\domain\CraftCatalog;
 use common\modules\world\modules\craft\models\domain\CraftStorage;
 use common\modules\world\modules\economy\value\Money;
@@ -99,7 +100,7 @@ final class EconomyProfilePublisher
                 $values = ['build_seconds' => $object['work_seconds'] ?? 1, 'materials_json' => CanonicalJson::encode($object['materials']), 'defaults_json' => CanonicalJson::encode($defaults)];
                 if ($old) $this->db->createCommand()->update('world_template', $values, ['id' => $old['id']])->execute();
                 else {
-                    $kind = $code === 'garden-bed' ? 'BED' : (in_array($code, ['forest-plot', 'stone-plot', 'clay-plot', 'sand-plot', 'meadow-plot', 'water-source'], true) ? 'PLOT' : 'BUILDING');
+                    $kind = $code === 'garden-bed' ? 'BED' : (in_array($code, NodeTemplate::RESOURCE_PLOTS, true) ? 'PLOT' : 'BUILDING');
                     $templates = require dirname(__DIR__, 2) . '/data/simple-templates.php';
                     $template = $templates[$code] ?? null;
                     if ($template) { $kind = $template[1]; $defaults = array_replace($template[5], $defaults); $values['defaults_json'] = CanonicalJson::encode($defaults); }

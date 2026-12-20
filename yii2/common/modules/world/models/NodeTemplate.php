@@ -5,6 +5,8 @@ use yii\helpers\Json;
 
 class NodeTemplate extends LockedRecord
 {
+    public const RESOURCE_PLOTS = ['forest-plot', 'stone-plot', 'clay-plot', 'sand-plot', 'meadow-plot', 'water-source'];
+
     public $parentIds;
     public $minimumBuildBudget;
     public static function tableName() { return 'world_template'; }
