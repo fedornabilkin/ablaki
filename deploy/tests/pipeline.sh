@@ -40,6 +40,46 @@ TRACE
   [[ "$(grep -Fxc 'release-api.py' "$test_root/pg16")" = 1 ]]
 )
 printf 'PASS complete PostgreSQL 16 suite selection without duplicate runs\n'
+# Model two gateway containers. A healthy shared route alone cannot prove the replacement works.
+(
+  cd "$test_root"
+  cat > rotate.sh <<'FIXTURE'
+set -Eeuo pipefail
+target=production; image=gateway; sha=new; api=api; origin=site; socket_url=site
+network=net; php_id=php
+sleep() { :; }
+docker-compose() { :; }
+docker() {
+  echo "$*" >> commands
+  case "$1" in
+    inspect) echo production ;;
+    image) echo new ;;
+    container) test -f "$3" ;;
+    rename) mv "$2" "$3" ;;
+    run) echo new > gateway ;;
+    exec) [[ "$SCENARIO" = ready || "${!#}" != http://127.0.0.1:5275 ]] ;;
+    stop|start) : ;;
+    rm) rm -- "${!#}" ;;
+    *) exit 1 ;;
+  esac
+}
+FIXTURE
+  sed -n '/^name=\$image$/,$p' "$source_root/deploy/world-socket.sh" >> rotate.sh
+  for scenario in ready unavailable; do
+    : > commands
+    echo old > gateway
+    status=0
+    SCENARIO="$scenario" bash rotate.sh > socket-output 2>&1 || status=$?
+    if [[ "$scenario" = ready ]]; then
+      [[ "$status" = 0 && "$(cat gateway)" = new ]]
+      awk '/127.0.0.1:5275/ {probe=NR} /^stop / {stopped=NR} END {exit !(probe && stopped > probe)}' commands
+    else
+      [[ "$status" != 0 && "$(cat gateway)" = old ]]
+      ! grep -q '^stop ' commands
+    fi
+  done
+)
+printf 'PASS WebSocket readiness before retiring the old gateway and rollback\n'
 # Real Git regression: a historical CRLF blob with newer eol=lf attributes
 # remains dirty after stash. The target blob must be staged before fast-forward.
 (
@@ -299,6 +339,10 @@ MOCK
 cat > "$test_root/world-bin/curl" <<'MOCK'
 #!/usr/bin/env bash
 set -eu
+if [[ "${TEST_FAIL:-}" = live_* ]]; then
+  if [[ "$TEST_FAIL" = live_prod_html ]]; then echo '<html>Error</html>'; else echo '{"users":1}'; fi
+  exit 0
+fi
 [[ "$TEST_WORLD_FAIL" != http ]] || exit 22
 output=''
 write=false
@@ -453,7 +497,7 @@ case "$1" in
     ;;
   build) [[ "$TEST_FAIL" != runtime_build ]] || exit 41 ;;
   stop|up) ;;
-  exec) [[ "$TEST_FAIL" != runtime_start && "$TEST_FAIL" != live_rollback ]] || exit 43 ;;
+  exec) [[ "$TEST_FAIL" != runtime_start && "$TEST_FAIL" != live_*rollback ]] || exit 43 ;;
   port) echo 127.0.0.1:3180 ;;
   run)
     if [[ "$*" = *' composer php install '* ]]; then
@@ -469,7 +513,7 @@ case "$1" in
 esac
 MOCK
 chmod +x "$test_root/bin/"*
-for scenario in runtime_warm runtime_build runtime_install runtime_start runtime_production runtime_test runtime_multiple live_success live_rollback live_mismatch; do
+for scenario in runtime_warm runtime_build runtime_install runtime_start runtime_production runtime_test runtime_multiple live_success live_rollback live_mismatch live_prod_success live_prod_rollback live_prod_html; do
   TEST_FAIL=$scenario
   TEST_REPO="$test_root/$scenario"
   mkdir -p "$TEST_REPO/.git" "$TEST_REPO/yii2/vendor" "$TEST_REPO/.php-runtime-upgrade" "$TEST_REPO/docker"
@@ -484,30 +528,45 @@ for scenario in runtime_warm runtime_build runtime_install runtime_start runtime
     sha256sum docker/php/Dockerfile docker/php/runtime.ini docker/php/security-fpm.conf docker/php/entrypoint.sh docker/composer/Dockerfile docker/composer/entrypoint.sh yii2/composer.json yii2/composer.lock | sha256sum | cut -d' ' -f1 > .php-runtime-upgrade/active
   )
   target=production
+  runtime_args=()
   [[ "$scenario" != runtime_test ]] || target=test
   if [[ "$scenario" = live_* ]]; then
     target=test
+    chmod 755 "$TEST_REPO/yii2/vendor"
+    chmod 644 "$TEST_REPO/yii2/vendor/autoload.php"
     mkdir "$TEST_REPO/deploy"
     cp "$source_root/deploy/exchange-vendor.py" "$TEST_REPO/deploy/"
     TEST_PREVIOUS_LOCK=$(sha256sum "$TEST_REPO/yii2/composer.lock" | cut -d' ' -f1)
     export TEST_PREVIOUS_LOCK
+    if [[ "$scenario" = live_prod_* ]]; then
+      target=production
+      runtime_args=("$TEST_PREVIOUS_LOCK")
+      unset TEST_PREVIOUS_LOCK
+    fi
     echo updated > "$TEST_REPO/yii2/composer.lock"
     if [[ "$scenario" = live_mismatch ]]; then echo changed >> "$TEST_REPO/docker/php/Dockerfile"; fi
     cp "$TEST_REPO/.php-runtime-upgrade/active" "$TEST_REPO/before"
   fi
   status=0
-  bash "$source_root/deploy/php-runtime-upgrade.sh" "$TEST_REPO" "$target" > "$TEST_REPO/output.log" 2>&1 || status=$?
+  (umask 077; bash "$source_root/deploy/php-runtime-upgrade.sh" "$TEST_REPO" "$target" "${runtime_args[@]}") > "$TEST_REPO/output.log" 2>&1 || status=$?
   unset TEST_PREVIOUS_LOCK
   case "$scenario" in
     live_*)
       ! grep -Eq '^compose (build|stop|up)|^docker stop' "$TEST_LOG"
-      if [[ "$scenario" = live_success ]]; then
+      if [[ "$target" = production ]]; then
+        grep -q 'composer php install .*--no-dev' "$TEST_LOG"
+        grep -q 'release/migration-status' "$TEST_LOG"
+        ! grep -Eq 'WORLD_TEST|release/test-state' "$TEST_LOG"
+      fi
+      if [[ "$scenario" = live_*success ]]; then
         [[ "$status" = 0 ]] || { cat "$TEST_REPO/output.log"; exit 1; }
+        grep -q '^compose run .*--user www-data .*php -r' "$TEST_LOG"
+        [[ "$(stat -c %a "$TEST_REPO/yii2/vendor")" = 755 && "$(stat -c %a "$TEST_REPO/yii2/vendor/autoload.php")" = 644 ]]
         [[ "$(cat "$TEST_REPO/yii2/vendor/autoload.php")" = 'new vendor' ]]
         [[ "$(cat "$TEST_REPO"/.php-runtime-upgrade/*/staged-vendor/autoload.php)" = 'existing vendor' ]]
         ! cmp -s "$TEST_REPO/.php-runtime-upgrade/active" "$TEST_REPO/before"
       else
-        if [[ "$scenario" = live_rollback ]]; then [[ "$status" = 43 ]]; else [[ "$status" != 0 ]]; fi
+        if [[ "$scenario" = live_*rollback ]]; then [[ "$status" = 43 ]]; else [[ "$status" != 0 ]]; fi
         [[ "$(cat "$TEST_REPO/yii2/vendor/autoload.php")" = 'existing vendor' ]]
         cmp "$TEST_REPO/.php-runtime-upgrade/active" "$TEST_REPO/before"
       fi
