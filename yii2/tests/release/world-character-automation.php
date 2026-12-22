@@ -23,6 +23,8 @@ if (!$db->getTableSchema('user')->getColumn('auth_key')) {
     $db->createCommand()->addColumn('user','auth_key',$db->getSchema()->createColumnSchemaBuilder('string',64))->execute();
     $db->schema->refresh();
 }
+require_once $yiiRoot . '/console/world-migrations/m261201_210000_world_absence.php';
+(new m261201_210000_world_absence(['db'=>$db]))->up();
 $tx = $db->beginTransaction();
 try {
     $world = EconomyRuntime::world($db);
@@ -477,6 +479,11 @@ try {
     $tick();
     economyCheck((int)$stories->count('*',$db)===$storyCount,'repeating the worker tick creates no additional story');
     $startOfWork = Clock::$at;
+    $target = \common\modules\world\models\domain\HiredExtraction::target($water, $freshUser, $terms);
+    $stock = static fn($code) => (int)(new Query())->from(['i'=>'craft_inventory'])
+        ->innerJoin(['c'=>'craft_item'], 'c.id=i.item_id')->where(['i.storage_id'=>$target['id'], 'c.code'=>$code])
+        ->sum('i.item_quantity', $db);
+    $previousStock = array_map($stock, array_keys($terms['output']));
     $progress = static fn()=>(int)(new Query())->select('worked_seconds')->from('world_source_work')->where(['id'=>$work['id']])->scalar($db);
     foreach ([0 => 5, 12 => 7, 120 => 10] as $doseLeft => $expectedSeconds) {
         $trial = $db->beginTransaction();
@@ -499,6 +506,27 @@ try {
         && $completed[0]['facts']['items']===$terms['output'],'the private diary records the actual output and exact wage');
     $hire=(new Query())->select('hire_id')->from('world_automation')->where($key)->scalar($db);
     economyCheck($hire && $engine->view($freshUser)['job_node']===(int)$water->id,'employment survives completion of its batch');
+    // Compare the actual offline completion with both independent records of the return.
+    $tick();
+    $return = $db->beginTransaction();
+    try {
+        $periods = new \common\modules\world\models\domain\AbsencePeriods($db);
+        $periods->returned($freshUser, $startOfWork - 301, Clock::$at);
+        $report = new \common\modules\world\models\domain\AbsenceSummary($db);
+        $page = $report->page($freshUser);
+        $jobs = array_values(array_filter($page['items'], static fn($r) => $r['kind'] === 'source_completed'));
+        economyCheck(count($jobs) === 1 && $jobs[0]['node_id'] === (int)$water->id
+            && $jobs[0]['earned_cr'] === $terms['employment']['reward_cr']
+            && $expected->decimal() === \common\modules\world\modules\economy\value\Money::parse($balance())->decimal(),
+            'return after an offline job shows one settled wage, including a repeated tick');
+        $delivered = array_column($jobs[0]['items'], 'quantity', 'code');
+        foreach (array_keys($terms['output']) as $index=>$code) {
+            economyCheck($delivered[$code] === $terms['output'][$code] && $stock($code) - $previousStock[$index] === $delivered[$code],
+                "return report matches the employer storage increase for $code");
+        }
+        economyCheck($page['items'] === $report->page($freshUser, $page['period']['id'])['items'],
+            'reopening the absence report reproduces the same delivery');
+    } finally { $return->rollBack(); }
     $other=9010;
     $db->createCommand()->insert('world_automation',['world_id'=>$world,'user_id'=>$other,'job_node'=>$water->id,'action_code'=>'gather-water',
         'hire_id'=>CharacterAutomation::log($db,$world,$other,'hired',(int)$water->id)])->execute();
