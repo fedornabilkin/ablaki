@@ -90,6 +90,37 @@ switch ($argv[1] ?? '') {
             common\modules\world\models\domain\WorldActivity::record($db, $op, null, 1, 'world.mining.completed', [], null, $argv[2]);
         });
         break;
+    case 'pilot-member':
+        $db->createCommand()->insert('world_membership', ['user_id'=>1, 'world_id'=>1, 'starter_site_id'=>1,
+            'joined_at'=>time()-86400, 'grace_until'=>time()])->execute();
+        break;
+    case 'pilot-peer':
+        $db->createCommand()->insert('user', ['id'=>2, 'auth_key'=>'pilot-peer', 'confirmed_at'=>1])->execute();
+        $db->createCommand()->insert('world_membership', ['user_id'=>2, 'world_id'=>1, 'starter_site_id'=>1,
+            'joined_at'=>time()-86400, 'grace_until'=>time()])->execute();
+        break;
+    case 'pilot-since':
+        echo json_encode(common\modules\world\models\domain\PlayerDays::coverage($db), JSON_THROW_ON_ERROR);
+        break;
+    case 'pilot-days':
+        echo json_encode((new yii\db\Query())->select(['kind','first_at','action'])->from('world_player_day')
+            ->where(['world_id'=>1, 'user_id'=>(int)($argv[2] ?? 1)])->orderBy('kind')->all($db), JSON_THROW_ON_ERROR);
+        break;
+    case 'claim-and-exit':
+        $outbox = new common\modules\world\support\Outbox($db);
+        $outbox->dispatch(['world.mining.completed'=>['world.activity.v1']]);
+        $lease = (new common\modules\world\support\JobQueue($db))->claim(['outbox.delivery']);
+        if (!$lease) throw new RuntimeException('Missing delivery lease');
+        echo $lease['id'];
+        break;
+    case 'expire-lease':
+        $db->createCommand()->update('game_job', ['lease_until'=>time()-1],
+            ['id'=>(int)$argv[2], 'status'=>'running', 'type'=>'outbox.delivery'])->execute();
+        break;
+    case 'delivery-status':
+        echo json_encode((new yii\db\Query())->select(['status','attempts','fencing_token'])->from('game_job')
+            ->where(['id'=>(int)$argv[2]])->one($db), JSON_THROW_ON_ERROR);
+        break;
     case 'worker':
         exit($app->runAction('world-worker/run', [10, 0]));
     case 'status':
