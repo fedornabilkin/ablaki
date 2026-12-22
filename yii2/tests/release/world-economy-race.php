@@ -3,6 +3,14 @@ namespace common\modules\world\models\domain {
     function time() { return \EconomyRaceClock::$at ?? \time(); }
 }
 namespace {
+use common\modules\world\models\Command;
+use common\modules\world\models\domain\EconomyQuota;
+use common\modules\world\models\domain\WorldFood;
+use yii\db\Query;
+use common\modules\world\models\domain\{GardenHarvest, WorldFlags};
+use common\modules\world\modules\craft\models\domain\{CraftStorage, CanonicalInventory, StorageAccessPolicy};
+use common\modules\world\modules\economy\value\Money;
+
 require_once __DIR__ . '/fixtures/database.php';
 final class EconomyRaceClock { public static $at; }
 // Strictly disposable loopback databases; worker mode never installs or resets schema.
@@ -30,7 +38,10 @@ if (($argv[1] ?? '') === 'economy-worker') {
     $started = microtime(true);
     try {
         $user = (int)($payload['user_id'] ?? 9004);
-        if ($action === 'slots') $result = (new common\modules\world\models\domain\EconomyStorage($app->db, new common\modules\world\models\domain\WorldFlags($app->db, $app->getModule('world'))))->execute($user, $payload['storage_id'], $payload['code'], $key, $payload['quote_id'], $payload['expected_revisions']);
+        if ($action === 'harvest-buy') {
+            $shop = new GardenHarvest($app->db, new WorldFlags($app->db, $app->getModule('world')));
+            $result = $shop->execute($user, $payload['node_id'], 'buy', $payload['input'], $key, $payload['quote_id'], $payload['expected_revisions']);
+        } elseif ($action === 'slots') $result = (new common\modules\world\models\domain\EconomyStorage($app->db, new common\modules\world\models\domain\WorldFlags($app->db, $app->getModule('world'))))->execute($user, $payload['storage_id'], $payload['code'], $key, $payload['quote_id'], $payload['expected_revisions']);
         elseif ($action === 'budget-grant') {
             $flags = new common\modules\world\models\domain\WorldFlags($app->db, $app->getModule('world'));
             $grants = new common\modules\world\modules\economy\models\domain\BudgetGrants($app->db, $flags);
@@ -59,19 +70,14 @@ if (($argv[1] ?? '') === 'economy-worker') {
     exit;
 }
 require __DIR__ . '/world-economy-runtime.php';
-use common\modules\world\models\Command;
-use common\modules\world\models\domain\EconomyQuota;
-use common\modules\world\models\domain\WorldFood;
-use yii\db\Query;
-
-function economyRace(string $action, bool $same, array $payload = []): array {
+function economyRace(string $action, bool $same, array $payload = [], array $orders = []): array {
     $children = []; $shared = bin2hex(random_bytes(16));
     try {
-        for ($index = 0; $index < 6; $index++) {
-            $input = $payload;
+        for ($index = 0; $index < (count($orders) ?: 6); $index++) {
+            $input = $orders[$index] ?? $payload;
             if (isset($payload['user_ids'])) { $input['user_id'] = $payload['user_ids'][$index % count($payload['user_ids'])]; unset($input['user_ids']); }
             $command = [PHP_BINARY]; if (php_ini_loaded_file()) { $command[] = '-c'; $command[] = php_ini_loaded_file(); }
-            $command = array_merge($command, [__FILE__, 'economy-worker', $action, $same ? $shared : bin2hex(random_bytes(16)), base64_encode(json_encode($action === 'kitchen' ? array_merge($input, ['node_id' => $payload['node_ids'][$index % count($payload['node_ids'])]]) : $input))]);
+            $command = array_merge($command, [__FILE__, 'economy-worker', $action, $input['key'] ?? ($same ? $shared : bin2hex(random_bytes(16))), base64_encode(json_encode($action === 'kitchen' ? array_merge($input, ['node_id' => $payload['node_ids'][$index % count($payload['node_ids'])]]) : $input))]);
             $pipes = []; $process = proc_open(implode(' ', array_map('escapeshellarg', $command)), [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, null, ['bypass_shell' => true]);
             if (!is_resource($process)) throw new RuntimeException('Could not start economy worker.');
             $children[] = [$process, $pipes];
@@ -83,7 +89,7 @@ function economyRace(string $action, bool $same, array $payload = []): array {
             $results[] = json_decode($out, true, 32, JSON_THROW_ON_ERROR);
         }
         $durations = array_column($results, 'duration_ms'); sort($durations, SORT_NUMERIC);
-        echo 'RACE ' . json_encode(['action' => $action, 'same_key' => $same, 'concurrency' => 6, 'p95_ms' => $durations[(int)ceil(count($durations) * .95) - 1]], JSON_THROW_ON_ERROR) . PHP_EOL;
+        echo 'RACE ' . json_encode(['action' => $action, 'same_key' => $same, 'concurrency' => count($results), 'p95_ms' => $durations[(int)ceil(count($durations) * .95) - 1]], JSON_THROW_ON_ERROR) . PHP_EOL;
         return $results;
     } catch (Throwable $error) {
         foreach ($children as list($process, $pipes)) if (is_resource($process)) { proc_terminate($process); foreach ($pipes as $pipe) if (is_resource($pipe)) fclose($pipe); proc_close($process); }
@@ -319,6 +325,73 @@ $results = economyRace('budget-grant', false, $payload + ['quote_id' => $quote['
 economyCheck(count(array_column($results, 'operation_id')) === 1 && count(array_keys(array_column($results, 'reason'), 'QUOTE_ALREADY_USED', true)) === 5
     && $grantCount() === $initialGrants + 2 && $initialCredits === $creditTotal(),
     'six separate confirmations of a single grant quote move credits once');
+
+$donor = 9020;
+$pilot = new common\modules\world\models\domain\PilotFunding($db);
+$settlement = static fn() => array_column($pilot->snapshot()['cities'], null, 'city_id')[$reserveCity];
+economyCheck(!$settlement()['two_starts_funded'], 'two cheap starts are not two full 250 Cr starts');
+$db->createCommand()->update('persone', ['credit'=>'440.0000'], ['user_id'=>$donor])->execute();
+Command::run($donor, bin2hex(random_bytes(16)), 'fixture.pilot-fund', [], static function ($op) use ($db, $donor, $reserveCity) {
+    (new common\modules\world\modules\economy\models\domain\BudgetFunding($db))->contribute($donor, $reserveCity, Money::parse('440'), 'Pilot funding', $op);
+    return (new common\modules\world\models\domain\StarterReserve($db))->configure($donor, $reserveCity, '250', '440', $op, true);
+});
+economyCheck($settlement()['two_starts_funded'] && !$settlement()['two_reward_sets_funded'], 'two 250 Cr starts do not imply funded rewards');
+
+// The same last lot is quoted to two independent customers before the barrier.
+$miniId = (int)(new Query())->select('node_id')->from('craft_storage')->where(['id'=>$paidStock])->scalar($db);
+$db->createCommand()->update('world_node', ['settings_json'=>'{"allow_sales":true}', 'visibility'=>'public'], ['id'=>$miniId])->execute();
+$carrot = (new Query())->from('craft_item')->where(['code'=>'world-carrot'])->one($db);
+$seed = Command::run(9001, bin2hex(random_bytes(16)), 'fixture.last-carrot', [], static function ($op) use ($db, $carrot, $paidStock) {
+    $store = new CraftStorage($db);
+    $store->operationId = $op;
+    $inventory = new CanonicalInventory($store);
+    $target = (new StorageAccessPolicy($db))->storage(9001, $paidStock, true);
+    $plan = $inventory->planCraft([], $target, [], [], $carrot, 1);
+    $inventory->applyCraft(9001, $plan, $target, [], $carrot, 'fixture');
+    return [];
+});
+$lotId = (int)(new Query())->select('id')->from('craft_inventory')->where(['storage_id'=>$paidStock, 'item_id'=>$carrot['id']])->scalar($db);
+$db->createCommand()->insert('world_harvest_lot', ['inventory_id'=>$lotId, 'harvested_at'=>time(), 'price'=>'0.5000', 'operation_id'=>$seed['operation_id']])->execute();
+// The previous quota case deliberately left the seller just below the daily cap.
+$db->createCommand()->delete('world_economy_usage', ['user_id'=>9001, 'kind'=>'sales_daily'])->execute();
+$buyers = [9020, 9021];
+$db->createCommand()->update('persone', ['credit'=>'1.0000'], ['user_id'=>$buyers])->execute();
+$shop = new GardenHarvest($db, new WorldFlags($db, $app->getModule('world')));
+$purchase = ['inventory_id'=>$lotId, 'quantity'=>1];
+$orders = [];
+foreach ($buyers as $buyer) {
+    $quote = $shop->preview($buyer, $miniId, 'buy', $purchase);
+    $orders[] = ['user_id'=>$buyer, 'node_id'=>$miniId, 'input'=>$purchase, 'key'=>bin2hex(random_bytes(16)),
+        'quote_id'=>$quote['quote_id'], 'expected_revisions'=>$quote['expected_revisions']];
+}
+$credit = static fn($buyer) => Money::parse((string)(new Query())->select('credit')->from('persone')->where(['user_id'=>$buyer])->scalar($db))->decimal();
+$quantity = static fn($buyer) => (int)(new Query())->from('craft_inventory')->where(['user_id'=>$buyer, 'item_id'=>$carrot['id']])->sum('item_quantity', $db);
+// The parent shares income up the hierarchy. Count purchases separately from deductions.
+$balance = static fn() => Money::parse((string)(new Query())->from('economy_account')->where(['currency'=>'Cr'])->sum('amount', $db));
+$payments = static fn() => (int)(new Query())->from('economy_transfer')->where(['kind'=>'crop_purchase'])->count('*', $db);
+$beforePayments = $payments();
+$beforeStock = array_map($quantity, $buyers);
+$beforeAccount = $balance();
+$first = economyRace('harvest-buy', false, [], $orders);
+$winner = array_search('ok', array_column($first, 'status'), true);
+economyCheck($winner !== false && ($first[1-$winner]['reason'] ?? '') === 'REVISION_CHANGED',
+    'two valid buyers compete for the last carrot and one stale quote is rejected ' . json_encode(array_column($first, 'reason')));
+foreach (['commit', 'retry'] as $attempt) {
+    if ($attempt === 'retry') {
+        $again = economyRace('harvest-buy', false, [], $orders);
+        economyCheck(($again[$winner]['operation_id'] ?? null) === $first[$winner]['operation_id']
+            && ($again[1-$winner]['reason'] ?? '') === 'REVISION_CHANGED', 'both original purchase keys replay safely');
+    }
+    foreach ($buyers as $index=>$buyer) {
+        economyCheck($quantity($buyer) === $beforeStock[$index] + (int)($index === $winner)
+            && $credit($buyer) === ($index === $winner ? '0.5000' : '1.0000'), "$attempt: only the winner pays and gets the carrot ($buyer)");
+    }
+    economyCheck((int)(new Query())->select('item_quantity')->from('craft_inventory')->where(['id'=>$lotId])->scalar($db) === 0
+        && $balance()->decimal() === $beforeAccount->add(Money::parse('0.5'))->decimal()
+        && $payments() === $beforePayments + 1
+        && (new Query())->from('economy_transfer')->where(['kind'=>'crop_purchase', 'operation_id'=>$first[$winner]['operation_id'],
+            'source_user_id'=>$buyers[$winner], 'destination_account_id'=>$paidAccount['id'], 'amount'=>'0.5000'])->exists($db), "$attempt: empty lot and one payment to the parent object");
+}
 
 echo 'Economy concurrency checks passed.' . PHP_EOL;
 

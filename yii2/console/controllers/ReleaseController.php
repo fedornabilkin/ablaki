@@ -207,6 +207,7 @@ class ReleaseController extends \yii\console\Controller
                 'Production release: approved construction pacing, NPC market and rewards');
         }
         if (getenv('WORLD_RELEASE') === 'confirmed-test-checkout') {
+            $result['pilot_funding'] = (new \common\modules\world\models\domain\PilotFunding($db))->snapshot();
             $root = \common\modules\world\models\Registry::worldId();
             $reader = new \common\modules\world\models\domain\WorldQuery($db, new \common\modules\world\models\domain\WorldAccessPolicy($user));
             $tree = (new \common\modules\world\modules\economy\models\domain\FinanceReadSnapshot($db))->run(fn() => $reader->snapshot($root));
