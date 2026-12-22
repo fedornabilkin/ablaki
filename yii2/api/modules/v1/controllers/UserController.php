@@ -109,6 +109,7 @@ class UserController extends Controller
     public function actionHeartbeat(): array
     {
         if (Yii::$app->request->isPost && Yii::$app->request->getBodyParam('visit') === true) {
+            \common\modules\world\models\domain\PlayerDays::record(Yii::$app->db, (int)Yii::$app->user->id, 'visit');
             \common\modules\world\models\domain\NpcElixirSupply::onVisit(Yii::$app->db, (int)Yii::$app->user->id, false);
         }
         return $this->actionOnlineCount();

@@ -47,6 +47,9 @@ final class CommandPipeline
             && !$command->administrative && ($result['operation_id'] ?? null) === $command->operationId
             && (int)\Yii::$app->user->id === $command->userId && !str_contains($command->type, 'heartbeat')
             && empty($command->payload['heartbeat'])) {
+            if ($command->type !== 'world.presence.visit') {
+                \common\modules\world\models\domain\PlayerDays::record($this->db, $command->userId, 'manual', $command->type);
+            }
             NpcElixirSupply::onVisit($this->db, $command->userId, true);
         }
         return $result;

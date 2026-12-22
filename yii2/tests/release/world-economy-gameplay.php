@@ -17,7 +17,7 @@ $apiConfig = require dirname(__DIR__, 2) . '/api/config/main.php';
 require __DIR__ . '/world-economy-sources.php';
 use WorldEconomyFixture\Clock;
 use common\modules\world\models\{Build, BuildWork, Command, Mining, Node, NodeFactory, NodeTemplate, StarterPack, Supplies};
-use common\modules\world\models\domain\{EconomyConstruction, EconomyRuntime, WorldAccessPolicy, WorldCultivation, WorldFlags, WorldGoals, WorldHousing, WorldMapCells, WorldNights};
+use common\modules\world\models\domain\{PlayerDays, EconomyConstruction, EconomyRuntime, WorldAccessPolicy, WorldCultivation, WorldFlags, WorldGoals, WorldHousing, WorldMapCells, WorldNights};
 use common\modules\world\modules\craft\models\domain\{CanonicalInventory, CraftStorage, Crafting, WorldStorage};
 use common\modules\world\modules\economy\models\domain\{BudgetFunding, StarterOrders, TreasuryCommands};
 use common\modules\world\modules\economy\value\Money;
@@ -287,6 +287,8 @@ $api(static function () use ($tokens, $gameCity, $players) {
         $players[$user]->starterBuild = $start->build->id;
     }
 });
+$manual = (new Query())->from('world_player_day')->where(['world_id'=>$gameWorld, 'kind'=>'manual', 'action'=>'world.start']);
+economyCheck((int)$manual->count('*', $db) === 2, 'two authenticated starts record two independent manual actions');
 // Both players share the same day boundary and finite orders. Never rewind the world for the second player.
 $route = \common\modules\world\models\domain\EconomyScenario::routeSteps($scenario, $scenarioName, true);
 foreach ($route as $number=>$step) {
@@ -319,6 +321,9 @@ $api(static function () use ($tokens, $progress) {
             && $state->starter_funding->amount_cr === '250.0000' && $state->starter_funding->status === 'paid'
             && array_column($state->checklist_steps, 'completed', 'code') === $entry['checklist']
             && array_column($state->goals, 'claimed', 'code') === $entry['rewards'], "API and pilot report agree for $token");
+        if (getenv('ABL_PILOT_EXPORT') === '1') {
+            echo 'PILOT_STATE ' . $entry['user_id'] . ' ' . json_encode($state, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE) . PHP_EOL;
+        }
     }
 });
 $after = array_column($funding->snapshot()['cities'], null, 'city_id')[$gameCity];
@@ -364,5 +369,32 @@ economyReject(function () use ($db, $gameCity, $remainingOrder) {
     $orders = new StarterOrders($db, new WorldFlags($db, Yii::$app->getModule('world')), new WorldAccessPolicy(9005));
     $orders->preview(9005, ['node_id' => $gameCity, 'order_id' => (int)$remainingOrder['id'], 'inventory_id' => 1, 'quantity' => 1], 'deliver');
 }, 'ORDER_CLOSED');
+economyCheck($observed['retention']['D1']['returned'] && $observed['retention']['D1']['first_action']['code'] === 'world.supplies.gather',
+    'the first manual action of the second day is visible in the cohort report');
+// Exercise separate, later calendar windows without mixing in the active seven-day route.
+$trial = $db->beginTransaction();
+try {
+    $joined = strtotime('2026-11-02T18:00:00+03:00');
+    $dayOne = strtotime('2026-11-03T00:00:00+03:00');
+    Clock::$at = $dayOne;
+    PlayerDays::record($db, 9005, 'automatic', 'source');
+    PlayerDays::record($db, 9007, 'visit');
+    Clock::$at = $dayOne + 6*86400;
+    PlayerDays::record($db, 9005, 'manual', 'world.build.create');
+    Clock::$at += 60;
+    PlayerDays::record($db, 9005, 'manual', 'world.supplies.gather');
+    $now = $dayOne + 7*86400;
+    $observed = PlayerDays::retention($db, $gameWorld, 9005, $joined, $now, $joined, [20261103=>true]);
+    $reader = PlayerDays::retention($db, $gameWorld, 9007, $joined, $now, $joined, []);
+    economyCheck($observed['D1']['returned'] === false && $observed['D1']['automatic_work'] && $observed['D1']['economic_activity'],
+        'autonomous work at midnight Moscow does not count as a human D1 return');
+    economyCheck($reader['D1']['returned'] && $reader['D1']['first_action'] === null && !$reader['D1']['economic_activity'],
+        'a visit without economic events counts independently');
+    economyCheck($observed['D7']['returned'] && $observed['D7']['first_action']['code'] === 'world.build.create'
+        && $observed['D7']['first_visit_at'] === $dayOne + 6*86400 && !$observed['D30']['eligible']
+        && $observed['D30']['returned'] === null, 'the first command survives another visit and incomplete windows remain unknown');
+    economyCheck(!PlayerDays::retention($db, $gameWorld, 9005, $joined, $now, $dayOne+1, [])['D1']['eligible'],
+        'days partially preceding rollout do not enter the denominator');
+} finally { $trial->rollBack(); }
 echo 'Economy gameplay checks passed.' . PHP_EOL;
 }

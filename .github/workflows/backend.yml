@@ -413,12 +413,24 @@ jobs:
           ssh "${options[@]}" -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" \
             "cd '$repo_root' && test \"\$(pwd -P)\" = '$repo_root' && docker-compose exec -T php crontab /etc/ablaki-cron"
       - name: Verify the world update command on test
+        id: test_world
         if: env.TARGET == 'test'
         shell: bash
         run: |
           options=(-i "$HOME/.ssh/deploy_key" -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts")
           ssh "${options[@]}" -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" \
-            'cd /var/code/ablaki && test "$(pwd -P)" = /var/code/ablaki && docker-compose exec -T -e WORLD_RELEASE=confirmed-test-checkout -e WORLD_TEST_SETUP=confirmed-test-checkout -e WORLD_TEST_MODE=1 php php /web/yii2/yii release/world-update 0 fedornabilkin'
+            'cd /var/code/ablaki && test "$(pwd -P)" = /var/code/ablaki && docker-compose exec -T -e WORLD_RELEASE=confirmed-test-checkout -e WORLD_TEST_SETUP=confirmed-test-checkout -e WORLD_TEST_MODE=1 php php /web/yii2/yii release/world-update 0 fedornabilkin' \
+            | python3 -B deploy/tests/pilot_funding.py "$GITHUB_OUTPUT"
+      - name: "Pilot on test · ${{ steps.test_world.outputs.funding }}"
+        if: env.TARGET == 'test'
+        shell: bash
+        env:
+          FUNDING: ${{ steps.test_world.outputs.funding }}
+        run: |
+          echo "Pilot funding on test — $FUNDING" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$FUNDING" != 'two starts=yes, rewards in same city=yes, NPC wallet positive=yes,'* ]]; then
+            echo '::warning::Check test funding before inviting the pilot pair.'
+          fi
       - name: Deploy world WebSocket and verify guest chronicle
         shell: bash
         run: |

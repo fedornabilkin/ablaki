@@ -495,10 +495,26 @@ try {
             economyCheck($progress() - $priorSeconds === $expectedSeconds, "same 30 seconds of extraction credit exactly $expectedSeconds seconds with $doseLeft seconds of elixir left");
         } finally { $trial->rollBack(); Clock::$at = $startOfWork; }
     }
+    $recovered = false;
     for ($n=0; $n<=intdiv($duration,5)+1; $n++) {
-        Clock::$at+=30; $tick();
+        Clock::$at += 30;
+        if ($duration - $progress() <= 5 && !$recovered) {
+            // A worker disappears after claiming the tick that should deliver the batch.
+            $queue = new \common\modules\world\support\JobQueue($db);
+            $jobId = $queue->enqueue(CharacterAutomation::JOB, 'last-paid-tick', ['world'=>$world, 'user'=>$freshUser], $freshUser, 1);
+            $lost = $queue->claim([CharacterAutomation::JOB]);
+            economyCheck((int)$lost['id'] === $jobId, 'the old worker claims the last paid tick');
+            $db->createCommand()->update('game_job', ['lease_until'=>1], ['id'=>$jobId])->execute();
+            $queue = new \common\modules\world\support\JobQueue($db);
+            $replacement = $queue->claim([CharacterAutomation::JOB]);
+            economyCheck((int)$replacement['id'] === $jobId && !$queue->perform($lost, [$engine,'perform'])
+                && $queue->perform($replacement, [$engine,'perform']) && !$queue->perform($replacement, [$engine,'perform']),
+                'only the replacement worker can finish the expired paid job');
+            $recovered = true;
+        } else $tick();
         if ((new Query())->from('world_source_work')->where(['id'=>$work['id'],'status'=>'completed'])->exists($db)) break;
     }
+    economyCheck($recovered, 'the lease recovery scenario ran on a real source batch');
     $expected=$prior->add(\common\modules\world\modules\economy\value\Money::parse($terms['employment']['reward_cr']));
     economyCheck($expected->compare(\common\modules\world\modules\economy\value\Money::parse($balance()))===0,'offline source completion credits precisely the accepted wage');
     $completed = array_values(array_filter($engine->view($freshUser)['diary'],static fn($entry)=>$entry['kind']==='source_completed'));
@@ -508,6 +524,9 @@ try {
     economyCheck($hire && $engine->view($freshUser)['job_node']===(int)$water->id,'employment survives completion of its batch');
     // Compare the actual offline completion with both independent records of the return.
     $tick();
+    economyCheck((new Query())->from('world_player_day')->where($key + ['kind'=>'automatic', 'action'=>'source'])->exists($db)
+        && !(new Query())->from('world_player_day')->where($key + ['kind'=>['visit','manual']])->exists($db),
+        'the offline worker produces an automation signal without returning the player');
     $return = $db->beginTransaction();
     try {
         $periods = new \common\modules\world\models\domain\AbsencePeriods($db);
