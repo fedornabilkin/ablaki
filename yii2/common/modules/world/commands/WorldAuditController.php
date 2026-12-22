@@ -22,6 +22,10 @@ class WorldAuditController extends \yii\console\Controller
     {
         return $this->output((new \common\modules\world\models\domain\PilotFunding(Yii::$app->db))->snapshot());
     }
+    public function actionPilotProgress(int $first, int $second): int
+    {
+        return $this->output((new \common\modules\world\models\domain\EconomyReport(Yii::$app->db))->pilotProgress($first, $second));
+    }
     public function actionEconomyCohort(string $cohort = '', int $afterUser = 0, int $limit = 100): int
     {
         return $this->output((new \common\modules\world\models\domain\EconomyReport(Yii::$app->db))->report($cohort, $afterUser, $limit));

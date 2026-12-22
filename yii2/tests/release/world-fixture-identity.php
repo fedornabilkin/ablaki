@@ -9,6 +9,8 @@ final class WorldFixtureIdentity extends CraftIdentity
             'craft-test' => new self(9001),
             'second-member' => new self(9002),
             'fresh-member' => new self(9004),
+            'pilot-a' => new self(9005),
+            'pilot-b' => new self(9007),
             'new-settler' => new self(9015),
             default => null,
         };

@@ -37,6 +37,28 @@ final class EconomyReport
         $result = []; foreach ($totals as $key => $value) $result[$key . '_cr'] = $value->decimal();
         return $result + ['scope' => 'current_owned_world_accounts', 'period' => 'lifetime'];
     }
+    /** Use the same objectives as GET /world/economy. UI-only checks stay with the two participants. */
+    public function pilotProgress(int $first, int $second): array
+    {
+        if (min($first, $second) < 1 || $first === $second) throw new \InvalidArgumentException('Choose two different players.');
+        return (new FinanceReadSnapshot($this->db))->run(function () use ($first, $second) {
+            $world = EconomyRuntime::world($this->db);
+            $goals = new WorldGoals($this->db);
+            $starter = new StarterFunding($this->db);
+            $players = [];
+            foreach ([$first, $second] as $user) {
+                $site = (new Query())->select('starter_site_id')->from('world_membership')
+                    ->where(['world_id'=>$world, 'user_id'=>$user])->scalar($this->db);
+                if (!$site) throw new \InvalidArgumentException("Player $user has not joined the active world.");
+                $state = $goals->state($user);
+                $players[] = ['user_id'=>$user, 'starter_site_id'=>(int)$site, 'starter_funding'=>$starter->forUser($user),
+                    'checklist'=>array_column($state['checklist_steps'], 'completed', 'code'),
+                    'rewards'=>array_column($state['goals'], 'claimed', 'code')];
+            }
+            return ['world_id'=>$world, 'measured_at'=>time(), 'players'=>$players];
+        });
+    }
+
     public function report(string $cohort = '', int $afterUser = 0, int $limit = 100): array
     {
         if (mb_strlen($cohort) > 80 || $afterUser < 0 || $limit < 1 || $limit > 1000) throw new \InvalidArgumentException('Invalid report filters.');
