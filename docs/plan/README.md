@@ -1,6 +1,6 @@
 # Планы backend
 
-Сверка на 2 декабря 2026. В production опубликованы [backend `3d9c94f`](https://github.com/fedornabilkin/ablaki/actions/runs/46867684423) и [frontend `50dd8c9`](https://github.com/fedornabilkin/ablaki-front/actions/runs/46869071777). Ближайшая игровая проверка — пройти дни 1–2 двумя игроками и собрать наблюдения за первую неделю. [Очередь пилота](2026-10-21-mvp-launch-readiness.md) · [Архив](done/)
+Сверка 22 декабря 2026. Мир открыт. В работе [четыре выпуска на test](2026-10-21-mvp-launch-readiness.md#группа-g-четыре-выпуска-перед-пилотом) и [приёмка двумя игроками](2026-10-15-world-closed-test-acceptance.md). После приёмки наблюдаем семь реальных дней. [Архив](done/)
 
 ## Мир и переход на PostgreSQL
 
