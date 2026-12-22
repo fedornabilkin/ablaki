@@ -12,6 +12,8 @@ namespace common\modules\world\modules\progression\models\domain { function time
 namespace common\modules\exchange\service { function time() { return \WorldEconomyFixture\Clock::now(); } }
 namespace common\services\user { function time() { return \WorldEconomyFixture\Clock::now(); } }
 namespace {
+require_once dirname(__DIR__, 2) . '/vendor/autoload.php';
+$apiConfig = require dirname(__DIR__, 2) . '/api/config/main.php';
 require __DIR__ . '/world-economy-sources.php';
 use WorldEconomyFixture\Clock;
 use common\modules\world\models\{Build, BuildWork, Command, Mining, Node, NodeFactory, NodeTemplate, StarterPack, Supplies};
@@ -36,6 +38,7 @@ function economyGameplayMoney($db): Money {
 final class EconomyGameplay
 {
     private $db; private $user; private $city; private $flags; private $store; private $start; private $scenario;
+    public int $starterBuild;
     private $nodes = []; private $orders = []; private $bedCycle;
     public function __construct($db, int $user, int $city, int $start, array $scenario) {
         $this->db = $db; $this->user = $user; $this->city = $city; $this->start = $start; $this->scenario = $scenario;
@@ -47,8 +50,7 @@ final class EconomyGameplay
     private function advance(int $seconds): void { Clock::$at += $seconds; }
     private function build(string $code, string $parent): void {
         if ($code === 'starter-site') {
-            $result = $this->run('world.start', ['city_id' => $this->city], function ($op) { return StarterPack::enter($this->user, $this->city, $op); });
-            $project = Build::requireOne($result['build']['id']);
+            $project = Build::requireOne($this->starterBuild);
         } else {
             $template = NodeTemplate::requireOne(['code' => $code]);
             $input = ['parent_id' => $this->nodes[$parent], 'template_id' => (int)$template->id, 'name' => $template->name, 'labor_budget' => $template->minimumLaborBudget(), 'top_up' => true, 'terms_digest' => EconomyConstruction::terms($template)['terms_digest']];
@@ -68,13 +70,16 @@ final class EconomyGameplay
     public function fund(): void {
         $orders = new StarterOrders($this->db, $this->flags, new WorldAccessPolicy(9001, true));
         foreach ($this->scenario['orders'] as $code => $order) {
-            $input = ['node_id' => $this->city, 'item_id' => (int)$this->item($code)['id'], 'quantity' => $order['quantity'], 'per_user_limit' => $order['quantity'], 'lifetime_hours' => 168,
+            $input = ['node_id' => $this->city, 'item_id' => (int)$this->item($code)['id'], 'quantity' => 2 * $order['quantity'], 'per_user_limit' => $order['quantity'], 'lifetime_hours' => 168,
                 'unit_price' => $order['unit_price_cr'], 'purpose' => 'Finite gameplay acceptance demand', 'initialize_starter_policy' => true];
             $quote = $orders->preview(9001, $input, 'publish');
             $result = $orders->execute(9001, bin2hex(random_bytes(16)), $input, $quote['quote_id'], (array)$quote['expected_revisions'], 'publish');
             $this->orders[$code] = (int)(new Query())->select('id')->from('economy_purchase_order')->where(['node_id' => $this->city, 'item_id' => $input['item_id']])->orderBy(['id' => SORT_DESC])->scalar($this->db);
         }
-        foreach (['day-1', 'day-2'] as $code) Command::run(9001, bin2hex(random_bytes(16)), 'world.goal.fund', ['settlement_id' => $this->city, 'code' => $code], function ($op) use ($code) { return (new WorldGoals($this->db))->fund($this->city, $code, 1, 9001, $op); });
+        foreach (['day-1', 'day-2'] as $code) Command::run(9001, bin2hex(random_bytes(16)), 'world.goal.fund', ['settlement_id' => $this->city, 'code' => $code], function ($op) use ($code) { return (new WorldGoals($this->db))->fund($this->city, $code, 2, 9001, $op); });
+    }
+    public function useSharedOrders(self $publisher): void {
+        $this->orders = $publisher->orders;
     }
     private function source(string $code, int $quantity): void {
         $definition = EconomyRuntime::current($this->db)['profile']['actions'][$code]; $node = $this->nodes[$definition['node']];
@@ -191,10 +196,10 @@ $db->createCommand()->delete('game_job')->execute();
 $nightRules = ['day_seconds' => 86400, 'night_offset' => 57600, 'night_seconds' => 28800, 'max_severity' => 2, 'recovery_nights' => 2, 'mild_efficiency_bps' => 7500, 'severe_efficiency_bps' => 5000];
 (new WorldNights($db, new WorldFlags($db, Yii::$app->getModule('world'))))->activate($gameWorld, $nightRules);
 Clock::$at = $start;
-foreach ([9005, 9006] as $id) {
+foreach ([9005, 9006, 9007] as $id) {
     $db->createCommand()->insert('user', ['id' => $id, 'username' => 'Gameplay' . $id])->execute();
-    $db->createCommand()->insert('persone', ['id' => $id, 'user_id' => $id, 'credit' => $id === 9006 ? '1000.0000' : '0.0000', 'balance' => '0.0000'])->execute();
-    $app->authManager->assign($testRole, $id);
+    $db->createCommand()->insert('persone', ['id' => $id, 'user_id' => $id, 'credit' => $id === 9006 ? '2000.0000' : '0.0000', 'balance' => '0.0000'])->execute();
+    if ($id === 9006) $app->authManager->assign($testRole, $id);
 }
 if (!$db->schema->getTableSchema('persone')->getColumn('rating')) $db->createCommand()->addColumn('persone', 'rating', 'decimal(18,5) NOT NULL DEFAULT 0')->execute();
 if (!$db->schema->getTableSchema('credit_transfer')) $db->createCommand()->createTable('credit_transfer', ['id' => 'pk', 'user_id' => 'integer', 'user_buyer' => 'integer NOT NULL DEFAULT 0', 'amount' => 'integer', 'password' => 'string', 'created_at' => 'integer', 'updated_at' => 'integer'])->execute();
@@ -205,6 +210,11 @@ if ($db->driverName === 'pgsql') {
     $db->createCommand('ALTER TABLE history_balance ALTER COLUMN comment TYPE CHAR(255)')->execute();
     $db->schema->refresh();
 }
+// The pilot runs with public access. Neither player receives the test or management role.
+$open = EconomyRuntime::current($db)['raw_profile'];
+$open['closed_test']['restricted'] = false;
+$publisher = new \common\modules\world\models\domain\EconomyProfilePublisher($db);
+$publisher->publish($open, $publisher->preview($open)['digest'], 9001, 'Open disposable pilot world');
 $initialMoney = economyGameplayMoney($db);
 $app->user->switchIdentity(new EconomyGameplayIdentity(9006));
 $transferService = new \common\modules\exchange\service\TransferService(); $transfer = new \common\modules\exchange\models\CreditTransfer(); $transfer->amount = 250; $transferService->create($transfer);
@@ -243,33 +253,90 @@ $returnTransfer = new \common\modules\exchange\models\CreditTransfer(); $returnT
 $returnRow = (new Query())->from('credit_transfer')->where(['user_id' => 9005, 'user_buyer' => 0])->one($db);
 $app->user->switchIdentity(new EconomyGameplayIdentity(9006)); $transferService->confirm(\common\modules\exchange\models\CreditTransfer::findOne($returnRow['id']), $returnRow['password']); unset($returnRow);
 Command::run(9006, bin2hex(random_bytes(16)), 'fixture.municipal-funding', [], function ($op) use ($db, $gameCity) {
-    $result = (new BudgetFunding($db))->contribute(9006, $gameCity, Money::parse('810.0000'), 'Finite fixture budget including first campsite', $op);
-    (new \common\modules\world\models\domain\StarterReserve($db))->configure(9006, $gameCity, '250.0000', '250.0000', $op, true);
+    $result = (new BudgetFunding($db))->contribute(9006, $gameCity, Money::parse('1620.0000'), 'Finite municipal budget for two players', $op);
+    (new \common\modules\world\models\domain\StarterReserve($db))->configure(9006, $gameCity, '250.0000', '500.0000', $op, true);
     return $result;
 });
 $gameplay = new EconomyGameplay($db, 9005, $gameCity, $start, $scenario); $gameplay->fund();
 $scenarioName = getenv('ABL_ECONOMY_SCENARIO') ?: 'first-seven-days-with-lodging';
 if (!in_array($scenarioName, ['first-five-days-with-lodging', 'first-seven-days-with-lodging'], true)) throw new RuntimeException('Unknown acceptance route.');
-$gameplay->steps(\common\modules\world\models\domain\EconomyScenario::routeSteps($scenario, $scenarioName, true));
-economyCheck((new Query())->from('world_goal_claim')->where(['world_id' => $gameWorld, 'user_id' => 9005, 'goal_code' => 'day-2'])->exists($db), 'actual command route reaches the second funded milestone on day five');
-$actor = (int)(new Query())->select('id')->from('game_actor')->where(['user_id' => 9005])->scalar($db);
-economyCheck((int)(new Query())->from('world_night_resolution')->where(['actor_id' => $actor, 'outcome' => 'protected'])->count('*', $db) === ($scenarioName === 'first-seven-days-with-lodging' ? 5 : 3)
-    && !(new Query())->from('world_night_resolution')->where(['actor_id' => $actor, 'outcome' => 'unprotected'])->exists($db), 'the assigned bed protects every eligible night in worker processing');
+$partner = new EconomyGameplay($db, 9007, $gameCity, $start, $scenario);
+$partner->useSharedOrders($gameplay);
+$players = [9005=>$gameplay, 9007=>$partner];
+$funding = new \common\modules\world\models\domain\PilotFunding($db);
+$baseline = array_column($funding->snapshot()['cities'], null, 'city_id')[$gameCity];
+economyCheck($baseline['two_starts_funded'] && $baseline['two_reward_sets_funded'], 'both starts and both sets of rewards funded before play');
+$tokens = [9005=>'pilot-a', 9007=>'pilot-b'];
+$api = static function (callable $test) use ($apiConfig, $yiiRoot, $app, $db): void {
+    try {
+        require_once __DIR__ . '/api-dispatch.php';
+        require __DIR__ . '/world-api-application.php';
+        $test();
+    } finally { Yii::$app = $app; }
+};
+$api(static function () use ($tokens, $gameCity, $players) {
+    [$status] = fixtureApiRequest('GET', 'v1/world/economy', null);
+    economyCheck($status === 401, 'guest cannot read personal progress');
+    foreach ($tokens as $user=>$token) {
+        [$status, , $state] = fixtureApiRequest('GET', 'v1/world/economy', $token);
+        economyCheck($status === 200 && !$state->can_fund_goals && $state->admission->allowed && !$state->admission->restricted
+            && $state->personal_credit_cr === '0.0000', "ordinary $token starts without personal credit");
+        [$status, , $start] = fixtureApiRequest('POST', 'v1/world/start', $token, [], ['city_id'=>$gameCity],
+            ['Idempotency-Key'=>'pilot-start-key-shared']);
+        economyCheck($status === 200 && $start->node->id === $start->build->node_id, "API accepts $token in the common city");
+        $players[$user]->starterBuild = $start->build->id;
+    }
+});
+// Both players share the same day boundary and finite orders. Never rewind the world for the second player.
+$route = \common\modules\world\models\domain\EconomyScenario::routeSteps($scenario, $scenarioName, true);
+foreach ($route as $number=>$step) {
+    if ($step['action'] === 'day') {
+        $gameplay->steps([$number=>$step]);
+        continue;
+    }
+    foreach ($players as $user=>$player) {
+        $app->user->switchIdentity(new EconomyGameplayIdentity($user));
+        $player->steps([$number=>$step]);
+    }
+}
+foreach ($players as $user=>$player) {
+    $actor = (int)(new Query())->select('id')->from('game_actor')->where(['user_id'=>$user])->scalar($db);
+    economyCheck((int)(new Query())->from('world_night_resolution')->where(['actor_id'=>$actor,'outcome'=>'protected'])->count('*',$db)
+        === ($scenarioName === 'first-seven-days-with-lodging' ? 5 : 3)
+        && !(new Query())->from('world_night_resolution')->where(['actor_id'=>$actor,'outcome'=>'unprotected'])->exists($db),
+        "assigned bed protects every eligible night for $user");
+    $goals = (new WorldGoals($db))->state($user);
+    economyCheck(count(array_filter($goals['goals'], static fn($goal) => $goal['claimed'])) === 2, "both stage rewards claimed by $user");
+    echo "GAMEPLAY SUMMARY $user " . json_encode($player->summary(), JSON_THROW_ON_ERROR) . PHP_EOL;
+}
+$progress = (new \common\modules\world\models\domain\EconomyReport($db))->pilotProgress(9005, 9007);
+economyCheck(count(array_unique(array_column($progress['players'], 'starter_site_id'))) === 2, 'two separate sites for the same key used by different residents');
+$api(static function () use ($tokens, $progress) {
+    foreach ($progress['players'] as $entry) {
+        $token = $tokens[$entry['user_id']];
+        [$status, , $state] = fixtureApiRequest('GET', 'v1/world/economy', $token);
+        economyCheck($status === 200 && $state->starter_funding->destination_node_id === $entry['starter_site_id']
+            && $state->starter_funding->amount_cr === '250.0000' && $state->starter_funding->status === 'paid'
+            && array_column($state->checklist_steps, 'completed', 'code') === $entry['checklist']
+            && array_column($state->goals, 'claimed', 'code') === $entry['rewards'], "API and pilot report agree for $token");
+    }
+});
+$after = array_column($funding->snapshot()['cities'], null, 'city_id')[$gameCity];
+economyCheck($after['starter']['available_places'] === 0 && !array_sum($after['remaining_rewards']), 'no third start or third set of rewards remains');
 $craftSink = Money::parse('0');
-foreach ((new Query())->select('credit_up')->from('history_balance')->where(['user_id' => 9005, 'type' => 'craft'])->column($db) as $delta) $craftSink = $craftSink->subtract(Money::parse((string)$delta));
+foreach ((new Query())->select('credit_up')->from('history_balance')->where(['user_id' => array_keys($players), 'type' => 'craft'])->column($db) as $delta) $craftSink = $craftSink->subtract(Money::parse((string)$delta));
 economyCheck(economyGameplayMoney($db)->add($craftSink)->compare($initialMoney) === 0, 'wallets, existing transfer reserves and all accounts reconcile exactly after the full route, including explicit craft fees');
 economyCheck(!(new Query())->from('economy_account')->where(['or', ['<', 'amount', 0], ['<', 'reserved', 0], new \yii\db\Expression('reserved > amount')])->exists($db), 'full route has no negative or over-reserved accounts');
 $beforeReport = economyGameplayMoney($db)->decimal();
 $observation = (new \common\modules\world\models\domain\EconomyReport($db))->report('', 9004, 1);
 $observed = $observation['users'][0];
 $financial = (new \common\modules\world\models\domain\WorldBalanceOverview($db))->report(1);
-economyCheck($financial['paid_orders_cr'] === ($scenarioName === 'first-seven-days-with-lodging' ? '380.0000' : '332.0000')
-    && $financial['paid_goals_cr'] === '150.0000' && $financial['budget_shortfall_cr'] === '0.0000', 'administrative overview credits actual fulfilled demand and paid rewards without requesting the same funding twice');
+economyCheck($financial['paid_orders_cr'] === ($scenarioName === 'first-seven-days-with-lodging' ? '760.0000' : '664.0000')
+    && $financial['paid_goals_cr'] === '300.0000' && $financial['budget_shortfall_cr'] === '0.0000', 'administrative overview credits actual fulfilled demand and paid rewards without requesting the same funding twice');
 economyCheck($observed['user_id'] === 9005 && $observed['finances']['earned_cr'] === ($scenarioName === 'first-seven-days-with-lodging' ? '380.0000' : '332.0000')
     && $observed['finances']['rewards_cr'] === '150.0000', 'observation report separates earned sales and funded rewards from personal starting funds');
 economyCheck(isset($observed['retention']['D30']) && economyGameplayMoney($db)->decimal() === $beforeReport
     && strpos(json_encode($observation), 'password') === false, 'D30 is instrumented and operational report neither mutates money nor exposes transfer secrets');
-echo 'GAMEPLAY SUMMARY ' . json_encode($gameplay->summary(), JSON_THROW_ON_ERROR) . PHP_EOL;
 if ($scenarioName === 'first-seven-days-with-lodging') {
     $types = (new Query())->select('t.code')->from(['n' => 'world_node'])->innerJoin(['t' => 'world_template'], 't.id=n.template_id')->where(['n.owner_user_id' => 9005, 'n.status' => 'active', 'n.root_id' => $gameWorld])->column($db);
     economyCheck(in_array('workshop-building', $types, true), 'day seven includes a completed early workshop');
