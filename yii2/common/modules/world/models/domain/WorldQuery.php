@@ -44,17 +44,27 @@ class WorldQuery
         $rows = $query->orderBy(['n.position' => SORT_ASC, 'n.id' => SORT_ASC])->offset(($page - 1) * $size)->limit($size)->all($this->db);
         return ['items' => $this->present($rows), '_meta' => ['totalCount' => $total, 'pageCount' => (int)ceil($total / $size), 'currentPage' => $page, 'perPage' => $size]];
     }
-    private function mapDetails(array $node): array
+    private function mapDetails(array $node, array $row): array
     {
         $id = $node['id'];
         $user = $this->policy->userId();
-        $cells = (new Query())->select(['x', 'y', 'state'])->from('world_map_cell')->where(['parent_id' => $id])
+        $cells = (new Query())->select(['x', 'y', 'state', 'created_at'])->from('world_map_cell')->where(['parent_id' => $id])
             ->orderBy(['x' => SORT_ASC, 'y' => SORT_ASC])->all($this->db);
         $exploration = (new MapExploration($this->db))->state([
             'id' => $id, 'node_type' => $node['type'], 'owner_user_id' => $node['owned_by_me'] ? $user : null,
             'status' => $node['status'],
         ], $user);
-        return [
+        $terrain = WorldTerrain::grid($row + ['plot_kind' => $node['details']->plot_kind ?? null]);
+        $land = [];
+        if ($terrain !== null) {
+            $survey = [];
+            foreach ($cells as $cell) {
+                $x = (int)$cell['x']; $y = (int)$cell['y'];
+                if (max(abs($x), abs($y)) === 2) $survey[] = [$x, $y, (int)$cell['created_at']];
+            }
+            $land = ['terrain' => ['version' => 1, 'tiles' => $terrain, 'survey' => $survey]];
+        }
+        return $land + [
             'equipment_cells' => (new PlacementProvisioner($this->db))->equipmentCells($id, $user),
             'cells' => array_map(NodeCardView::cell(...), $cells),
             'can_expand' => $exploration['allowed'], 'exploration' => $exploration,
@@ -85,7 +95,7 @@ class WorldQuery
         $rows = array_column(array_merge($breadcrumbs, $siblings, $children, [$node]), null, 'id');
         $cards = array_column($this->present(array_values($rows)), null, 'id');
         $root = (int)($breadcrumbs[0]['id'] ?? $id);
-        $visitor = $pathOnly ? new WorldSnapshotVisitor(null, []) : new WorldSnapshotVisitor($id, $this->mapDetails($cards[$id]));
+        $visitor = $pathOnly ? new WorldSnapshotVisitor(null, []) : new WorldSnapshotVisitor($id, $this->mapDetails($cards[$id], $node));
         return WorldComposite::tree($cards, $root)->accept($visitor);
     }
 
@@ -182,6 +192,7 @@ class WorldQuery
             $publicInn = ($settings['npc_role'] ?? null) === 'inn' && (new NpcInfrastructure($this->db))->managed($row, ['inn']);
             $detail = $view->forNode($row, $details[$row['id']] ?? [], $owned, $settings, $publicInn);
             $kind = $mapKinds[$row['template_id'] ?? 0] ?? null;
+            if (isset($shelters[$row['id']]) || ($detail['building_kind'] ?? null) === 'shelter') $kind = 'shelter';
             if ($kind !== null) $detail['map_kind'] = $kind;
             $dto = [
                 ...NodeCardView::identity($row, $purchasedRooms[$row['id']]['building_name'] ?? null),

@@ -76,14 +76,26 @@ function checkStarterObject(Connection $db, int $site): void
         [$status, , $invalid] = fixtureApiRequest('GET', 'v1/world/start', $token, ['node_id' => '0']);
         economyCheck($status === 422 && $invalid->code === 'INVALID_ID', 'invalid starter location is rejected');
 
-        $enter = static function (string $key) use ($city, $token): object {
-            [$status, , $body] = fixtureApiRequest('POST', 'v1/world/start', $token, [], ['city_id' => $city], ['Idempotency-Key' => $key]);
+        $taken = Node::requireOne($site);
+        foreach ([['x' => 1], ['x' => 99999, 'y' => 0], ['x' => (int)$taken->position_x, 'y' => (int)$taken->position_y]] as $bad) {
+            [$status] = fixtureApiRequest('POST', 'v1/world/start', $token, [], ['city_id' => $city] + $bad, ['Idempotency-Key' => bin2hex(random_bytes(16))]);
+            economyCheck($status === 422 && worldRead('start', $token)->node === null, 'invalid or occupied starter cell cannot create a camp');
+        }
+        $point = (new \common\modules\world\models\domain\WorldTree($db))->nextPosition($city);
+        $enter = static function (string $key) use ($city, $token, $point): object {
+            [$status, , $body] = fixtureApiRequest('POST', 'v1/world/start', $token, [], ['city_id' => $city] + $point, ['Idempotency-Key' => $key]);
             if ($status !== 200) throw new RuntimeException("Joining returned $status " . ($body->code ?? ''));
             return $body;
         };
         $started = $enter('fixture-first-start');
         $id = $started->node->id;
         $build = $started->build->id;
+        $saved = Node::requireOne($id);
+        $terrain = \common\modules\world\models\domain\WorldTerrain::grid(Node::requireOne($city)->getAttributes());
+        $at = (($point['y'] + 2) % 5 + 5) % 5 * 5 + (($point['x'] + 2) % 5 + 5) % 5;
+        economyCheck((int)$saved->position_x === $point['x'] && (int)$saved->position_y === $point['y']
+            && $saved->terrain_v1[12] === $terrain[$at] && substr_count($saved->terrain_v1, $terrain[$at]) === 15,
+            'the selected city cell determines the persistent camp resource profile');
         BuildWork::start(Build::requireOne($build), $user);
         $again = $enter('fixture-repeat-start');
         $active = worldRead('builds/active', $token)->build;

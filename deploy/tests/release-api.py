@@ -83,6 +83,27 @@ class ReleaseApi(unittest.TestCase):
         self.cli('migrate', 'm261106_120000_telegram_settings')
         self.assertEqual(config(), {'telegram': {'enabled': True}})
 
+    def test_m261228_200000_world_terrain(self):
+        self.cli('migrate', 'm260927_100000_world_foundation', 'm260927_101000_game_commands',
+                 'm260928_004000_world_map_cells')
+        self.cli('square-world')
+        self.cli('migrate', 'm261211_120000_city_square')
+        # The existing public square and its city must retain their identities.
+        path = '/v1/world/square'
+        before = self.http('GET', path, 200)
+        placements = self.cli('square-placements')
+        migration = 'm261228_200000_world_terrain'
+        self.cli('migrate', migration)
+        self.assertEqual(self.http('GET', path, 200), before)
+        grids = json.loads(self.cli('city-terrain'))
+        self.assertIn(before['city_id'], [int(row['id']) for row in grids])
+        for city in grids:
+            self.assertRegex(city['terrain_v1'], r'^[0-5]{25}$')
+        self.cli('migrate', migration)
+        self.assertEqual(self.http('GET', path, 200), before)
+        self.assertEqual(json.loads(self.cli('city-terrain')), grids)
+        self.assertEqual(self.cli('square-placements'), placements)
+
     def test_m261211_120000_city_square(self):
         path = '/v1/world/square'
         self.cli('migrate', 'm260927_100000_world_foundation', 'm260927_101000_game_commands',

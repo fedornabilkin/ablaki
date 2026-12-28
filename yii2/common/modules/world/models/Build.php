@@ -35,7 +35,9 @@ class Build extends Record
             : ($onboarding ? null : (new \common\modules\world\models\domain\WorldTree(self::getDb()))->nextPosition((int)$parent->id));
         if ($cell) {
             (new \common\modules\world\models\domain\WorldTree(self::getDb()))->assertFreePosition((int)$parent->id, $cell['x'], $cell['y']);
-            if (!(new \yii\db\Query())->from('world_map_cell')->where(['parent_id' => $parent->id, 'x' => $cell['x'], 'y' => $cell['y'], 'state' => 'open'])->exists())
+            // Starter allocation follows nextPosition(): free open or unallocated land only.
+            $state = (new \yii\db\Query())->select('state')->from('world_map_cell')->where(['parent_id' => $parent->id] + $cell)->scalar();
+            if ($state !== 'open' && !($publicStarter && $state === false))
                 throw new GameError('MAP_CELL_CLOSED', 'Сначала исследуйте и откройте выбранную ячейку.', 422);
         }
         $budget = Money::parse($input['labor_budget']);
