@@ -44,7 +44,7 @@ class WorldQuery
         $rows = $query->orderBy(['n.position' => SORT_ASC, 'n.id' => SORT_ASC])->offset(($page - 1) * $size)->limit($size)->all($this->db);
         return ['items' => $this->present($rows), '_meta' => ['totalCount' => $total, 'pageCount' => (int)ceil($total / $size), 'currentPage' => $page, 'perPage' => $size]];
     }
-    private function mapDetails(array $node, array $row): array
+    private function mapDetails(array $node, array $path): array
     {
         $id = $node['id'];
         $user = $this->policy->userId();
@@ -54,7 +54,7 @@ class WorldQuery
             'id' => $id, 'node_type' => $node['type'], 'owner_user_id' => $node['owned_by_me'] ? $user : null,
             'status' => $node['status'],
         ], $user);
-        $terrain = WorldTerrain::grid($row + ['plot_kind' => $node['details']->plot_kind ?? null]);
+        $terrain = WorldTerrain::focus($path);
         $land = [];
         if ($terrain !== null) {
             $survey = [];
@@ -95,7 +95,7 @@ class WorldQuery
         $rows = array_column(array_merge($breadcrumbs, $siblings, $children, [$node]), null, 'id');
         $cards = array_column($this->present(array_values($rows)), null, 'id');
         $root = (int)($breadcrumbs[0]['id'] ?? $id);
-        $visitor = $pathOnly ? new WorldSnapshotVisitor(null, []) : new WorldSnapshotVisitor($id, $this->mapDetails($cards[$id], $node));
+        $visitor = $pathOnly ? new WorldSnapshotVisitor(null, []) : new WorldSnapshotVisitor($id, $this->mapDetails($cards[$id], $breadcrumbs));
         return WorldComposite::tree($cards, $root)->accept($visitor);
     }
 

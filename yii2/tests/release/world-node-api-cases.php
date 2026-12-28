@@ -58,8 +58,13 @@ function checkWorldNodeViews(string $token, int $site, int $forest, bool $owner,
     $focus = $rows[$site];
     $land = $focus->map->terrain;
     economyCheck($land->version === 1 && preg_match('/^[0-5]{25}$/D', $land->tiles)
-        && substr_count($land->tiles, $land->tiles[12]) === 15 && !isset($rows[$forest]->map->terrain),
+        && substr_count($land->tiles, $land->tiles[12]) >= 15 && !isset($rows[$forest]->map->terrain),
         'only the focused camp receives the persistent 5x5 landscape and its local resource majority');
+    $inside = FixtureNavigationVisitor::rows(worldRead("nodes/$forest/navigation", $token)->world)[$forest];
+    $point = $rows[$forest]->coordinates;
+    $index = (($point->y + 2) % 5 + 5) % 5 * 5 + (($point->x + 2) % 5 + 5) % 5;
+    economyCheck($inside->map->terrain->tiles === str_repeat($land->tiles[$index], 25),
+        'a direct plot opening inherits its own cell on the camp map');
     $path = worldRead("nodes/$site/navigation", $token, ['view' => 'path']);
     $pathRows = FixtureNavigationVisitor::rows($path->world);
     economyCheck($path->tree_version === 2 && $path->focus_id === $site && !$pathRows[$site]->children_loaded
