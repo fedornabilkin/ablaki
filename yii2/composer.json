@@ -12,7 +12,8 @@
         "php": "~8.3.36",
         "yiisoft/yii2": "~2.0.55",
         "yiisoft/yii2-bootstrap": "~2.0.0",
-        "yiisoft/yii2-swiftmailer": "~2.0.0 || ~2.1.0",
+        "yiisoft/yii2-symfonymailer": "^5.0.1",
+        "egulias/email-validator": "^4.0.6",
         "yiisoft/yii2-httpclient": "^2.0",
         "yiisoft/yii2-redis": "~2.0.0",
         "dektrium/yii2-user": "^0.9.13",
@@ -22,6 +23,9 @@
         "mdmsoft/yii2-admin": "~2.0",
         "dmstr/yii2-adminlte-asset": "^2.6",
         "kartik-v/yii2-widget-switchinput": "*"
+    },
+    "replace": {
+        "yiisoft/yii2-swiftmailer": "2.1.3"
     },
     "require-dev": {
         "yiisoft/yii2-debug": "^2.1.0",
