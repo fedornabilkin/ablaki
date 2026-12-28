@@ -53,16 +53,30 @@ fi
 # actual checkout could hide unapplied code and must not shorten verification.
 if [[ -n "$base" ]]; then git merge-base --is-ancestor "$base" "$actual"; fi
 previous_lock=''
+previous_manifest=''
 if ! git diff --quiet "${base:-$actual}" "$expected_sha" -- yii2/composer.lock; then
   # Only an isolated dependency patch can run with the existing PHP image and writers.
   [[ -n "$base" && ! -e "$control/world-release.pending" ]] || {
     echo '::error::A live dependency update requires a known release and an active world' >&2
     exit 1
   }
-  git diff --quiet "$base" "$expected_sha" -- docker docker-compose.yaml Makefile realtime yii2 ':!yii2/composer.lock' ':!yii2/tests' || {
-    echo '::error::Release the dependency patch separately from runtime or application changes' >&2
-    exit 1
+  # Only the exact Swift → Symfony transition rehearsed on test. Include the
+  # dual-compatible adapter in the identity and keep all other code separate.
+  mail_manifest() {
+    git ls-tree "$1" -- yii2/composer.lock yii2/composer.json yii2/common/config/main.php | sha256sum | cut -d' ' -f1
   }
+  if [[ "$(mail_manifest "$base")" = 2c56758f8fc91426883f0f84e338d82321e71973bc0ffa55f0784ec8b8e377a7 &&
+        "$(mail_manifest "$expected_sha")" = 9f986c501c57c8f1f8f9904019785080a282f476ce38b8551b778c27d4b175d1 ]]; then
+    git diff --quiet "$base" "$expected_sha" -- docker docker-compose.yaml Makefile realtime yii2 \
+      ':!yii2/composer.lock' ':!yii2/composer.json' ':!yii2/common/config/main.php' ':!yii2/tests'
+    git diff --quiet "$actual" -- yii2/composer.json yii2/composer.lock yii2/common/config/main.php
+    previous_manifest=$(git show "$base:yii2/composer.json" | sha256sum | cut -d' ' -f1)
+  else
+    git diff --quiet "$base" "$expected_sha" -- docker docker-compose.yaml Makefile realtime yii2 ':!yii2/composer.lock' ':!yii2/tests' || {
+      echo '::error::Release the dependency patch separately from runtime or application changes' >&2
+      exit 1
+    }
+  fi
   previous_lock=$(git show "$base:yii2/composer.lock" | sha256sum | cut -d' ' -f1)
 fi
 if [[ -n "$changes" ]]; then
@@ -127,7 +141,7 @@ if [[ "$world_update" = true ]]; then
   docker-compose exec -T -e WORLD_RELEASE=confirmed-production-checkout -e WORLD_PRODUCTION_UPGRADE=confirmed-production-checkout php php /web/yii2/yii release/world-update "$publish_profile"
 fi
 if [[ -n "$previous_lock" ]]; then
-  bash deploy/php-runtime-upgrade.sh "$repo" production "$previous_lock"
+  bash deploy/php-runtime-upgrade.sh "$repo" production "$previous_lock" "$previous_manifest"
 elif [[ "$runtime" = true ]]; then
   bash deploy/php-runtime-upgrade.sh "$repo" production
   make up

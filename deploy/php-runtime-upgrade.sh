@@ -47,11 +47,17 @@ if [[ "$target" = test ]] && docker container inspect "$worker" >/dev/null 2>&1;
 fi
 live=false
 previous_lock=${3:-}
+previous_manifest=${4:-}
 if [[ "$target" = test ]]; then previous_lock=${TEST_PREVIOUS_LOCK:-}; fi
 if [[ -n "$previous_lock" ]]; then
   # A dependency-only update must reuse the running PHP image and all other inputs.
   [[ "$previous_lock" =~ ^[0-9a-f]{64}$ && "$old_running" = true && "$nginx_running" = true && "$version" = "$required" ]]
-  previous=$(printf '%s\n' "$inputs" | sed "s|^[0-9a-f]*  yii2/composer.lock$|$previous_lock  yii2/composer.lock|" | sha256sum | cut -d' ' -f1)
+  previous_inputs=$inputs
+  if [[ "$target" = production && -n "$previous_manifest" ]]; then
+    [[ "$previous_manifest" =~ ^[0-9a-f]{64}$ ]]
+    previous_inputs=$(printf '%s\n' "$inputs" | sed "s|^[0-9a-f]*  yii2/composer\.json$|$previous_manifest  yii2/composer.json|")
+  fi
+  previous=$(printf '%s\n' "$previous_inputs" | sed "s|^[0-9a-f]*  yii2/composer.lock$|$previous_lock  yii2/composer.lock|" | sha256sum | cut -d' ' -f1)
   [[ -f "$state/active" && "$(cat "$state/active")" = "$previous" && -f yii2/vendor/autoload.php ]] || {
     echo '::error::The active PHP runtime does not match the previous release' >&2
     exit 1
@@ -107,6 +113,9 @@ docker-compose run --rm --no-deps -T -v "$staged_mount" --entrypoint composer ph
 docker-compose run --rm --no-deps -T -v "$staged_mount" --entrypoint php php -r 'require "/web/yii2/vendor/autoload.php"; if (PHP_VERSION !== "8.3.36" || ini_get("session.upload_progress.enabled") !== "0") exit(1); foreach (["pdo_pgsql","intl","gd","mbstring","zip"] as $extension) if (!extension_loaded($extension)) exit(1);'
 if [[ "$live" = true ]]; then
   verify_yii='require "vendor/autoload.php"; require "vendor/yiisoft/yii2/Yii.php"; foreach (json_decode(file_get_contents("composer.lock"), true)["packages"] as $p) if ($p["name"] === "yiisoft/yii2") exit(Yii::getVersion() === ltrim($p["version"], "v") ? 0 : 1); exit(1);'
+  if [[ "$target" = production && -n "$previous_manifest" ]]; then
+    verify_yii='require_once "vendor/autoload.php"; if (!class_exists("yii\\symfonymailer\\Mailer") || class_exists("Swift_Mailer") || version_compare(Composer\InstalledVersions::getVersion("egulias/email-validator"), "4.0.6", "<")) exit(1); '$verify_yii
+  fi
   docker-compose run --rm --no-deps -T --user www-data -v "$staged_mount" --entrypoint php php -r "$verify_yii"
   if [[ "$target" = production ]]; then
     docker-compose run --rm --no-deps -T -v "$staged_mount" --entrypoint php php /web/yii2/yii release/migration-status >/dev/null
