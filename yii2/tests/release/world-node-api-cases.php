@@ -12,6 +12,15 @@ function checkWorldRegionPages(string $token, object $root): void
         && !$root->children_loaded && count($root->childIds) < $card->child_count,
         'the root has no parent and the path to a site is only a partial list of regions');
 
+    $countries = array_column($page->world->countries, null, 'code');
+    economyCheck(count($countries) === 2 && $countries['severia']->children_loaded
+        && $countries['severia']->children[0]->id === $regions['north']->id
+        && $countries['yuzhnorechye']->children[0]->id === $regions['south']->id
+        && $regions['north']->parent_id === $root->id, 'country map preserves original travel and budget parents');
+    $partial = worldRead("nodes/{$regions['north']->id}/navigation", $token, ['view' => 'path']);
+    economyCheck(count($partial->world->countries) === 1 && !$partial->world->countries[0]->children_loaded
+        && $partial->world->countries[0]->code === 'severia', 'the country path does not reveal sibling regions');
+
     $filter = ['q' => 'край', 'per-page' => 1];
     foreach ([1 => 'north', 2 => 'south'] as $number => $code) {
         $list = worldRead("$path/children", $token, $filter + ['page' => $number]);

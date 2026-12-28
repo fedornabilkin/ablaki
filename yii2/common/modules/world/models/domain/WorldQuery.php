@@ -86,7 +86,9 @@ class WorldQuery
         $cards = array_column($this->present(array_values($rows)), null, 'id');
         $root = (int)($breadcrumbs[0]['id'] ?? $id);
         $visitor = $pathOnly ? new WorldSnapshotVisitor(null, []) : new WorldSnapshotVisitor($id, $this->mapDetails($cards[$id]));
-        return WorldComposite::tree($cards, $root)->accept($visitor);
+        $tree = WorldComposite::tree($cards, $root)->accept($visitor);
+        $tree['countries'] = WorldGeography::countries($tree);
+        return $tree;
     }
 
     private function present(array $rows): array
