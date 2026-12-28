@@ -332,6 +332,7 @@ case "$*" in
   *'release/test-profile '*) [[ "$TEST_WORLD_FAIL" != profile ]] || exit 25 ;;
   *'release/test-npc '*) [[ "$TEST_WORLD_FAIL" != npc ]] || exit 26 ;;
   *'release/test-country-capital') ;;
+  *'release/test-terrain') [[ "$TEST_WORLD_FAIL" = relief ]] ;;
   *'release/test-worker 200') [[ "$TEST_WORLD_FAIL" != handlers ]] || exit 24 ;;
   'stop -t 60 nginx php'|'up -d --no-deps php nginx') ;;
   'ps -q php') echo php-id ;;
@@ -362,7 +363,7 @@ done
 MOCK
 chmod +x "$test_root/world-bin/"*
 export PATH="$test_root/world-bin:$PATH"
-for scenario in cold warm resume terrain_verified terrain_unready terrain_pending terrain_changed changed profile_changed setup handlers worker label lock state profile npc http vendor_patch vendor_changed; do
+for scenario in cold warm relief relief_cold resume terrain_verified terrain_unready terrain_pending terrain_changed changed profile_changed setup handlers worker label lock state profile npc http vendor_patch vendor_changed; do
   TEST_WORLD_FAIL=$scenario
   TEST_REPO="$test_root/world-$scenario/repo"
   TEST_DEPLOY_ROOT="$test_root/world-$scenario/deploy"
@@ -391,6 +392,9 @@ for scenario in cold warm resume terrain_verified terrain_unready terrain_pendin
   sha256sum "$TEST_REPO/yii2/common/modules/world/data/economy/closed-test-v1.json" | cut -d' ' -f1 > "$TEST_DEPLOY_ROOT/world-profile.sha256"
   case "$scenario" in
     cold|setup|handlers|worker|profile) rm "$TEST_DEPLOY_ROOT/world-installation.sha256" ;;
+    relief|relief_cold)
+      mkdir -p "$TEST_DEPLOY_ROOT/postgresql16"; touch "$TEST_DEPLOY_ROOT/postgresql16/active"
+      if [[ "$scenario" = relief_cold ]]; then echo changed >> "$TEST_REPO/.installer"; fi ;;
     terrain_*)
       mkdir -p "$TEST_DEPLOY_ROOT/postgresql16"
       touch "$TEST_DEPLOY_ROOT/postgresql16/active" "$TEST_DEPLOY_ROOT/world-activation.pending"
@@ -403,6 +407,7 @@ for scenario in cold warm resume terrain_verified terrain_unready terrain_pendin
     "$source_root/deploy/world-open-test.sh" > "$TEST_REPO/activate.sh"
   status=0
   base=''
+  if [[ "$scenario" = relief* ]]; then base=a2df5940e49fa96c23c44a438613c0fbff7d59be; fi
   if [[ "$scenario" = warm || "$scenario" = cold ]]; then base=fa12accdf9504c4a7c6bf6d94a09a8114e40f961; fi
   bash "$TEST_REPO/activate.sh" changed fedornabilkin "$base" > "$TEST_REPO/output.log" 2>&1 || status=$?
   unset TEST_PREVIOUS_LOCK
@@ -411,6 +416,13 @@ for scenario in cold warm resume terrain_verified terrain_unready terrain_pendin
       [[ "$status" != 0 ]]
       ! grep -Eq 'release/test-install|compose stop|docker stop' "$TEST_LOG"
       ;;
+    relief)
+      [[ "$status" = 0 && "$(grep -c 'release/test-terrain' "$TEST_LOG")" = 1 ]]
+      ! grep -Eq 'release/test-install|compose stop|docker stop' "$TEST_LOG"
+      grep -q 'READY ' "$TEST_REPO/output.log" ;;
+    relief_cold)
+      [[ "$status" != 0 ]]
+      ! grep -Eq 'release/test-terrain|release/test-install|compose stop|docker stop' "$TEST_LOG" ;;
     terrain_verified)
       [[ "$status" = 0 && ! -e "$TEST_DEPLOY_ROOT/world-activation.pending" ]]
       grep -q 'release/migration-status' "$TEST_LOG"

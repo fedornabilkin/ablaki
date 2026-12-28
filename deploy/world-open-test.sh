@@ -89,6 +89,13 @@ if [[ -n "${TEST_PREVIOUS_LOCK:-}" ]]; then
     exit 1
   }
 fi
+# A terrain-only release must never take test offline or run a fresh installer.
+refresh_terrain=false
+if [[ "${3:-}" = a2df5940e49fa96c23c44a438613c0fbff7d59be ]]; then
+  [[ "$setup" = false && "$world" = true && ! -e "$pending" && -f "$deploy_root/postgresql16/active" ]]
+  grep -Fxq 'WORLD_SOCKET_WAKE_HOST=world-socket' .env
+  refresh_terrain=true
+fi
 socket_env_changed=false
 if ! grep -Fxq 'WORLD_SOCKET_WAKE_HOST=world-socket' .env; then
   sed -i '/^WORLD_SOCKET_WAKE_HOST=/d' .env
@@ -111,6 +118,7 @@ if [[ "$world" = true ]]; then
   if [[ "$profile_mode" = publish || ( "$profile_mode" = changed && -f "$profile_marker" && "$(cat "$profile_marker")" != "$profile_hash" ) ]]; then apply=1; fi
   cli release/test-profile "$apply" "$profile_author"
   cli release/test-npc "$profile_author"
+  if [[ "$refresh_terrain" = true ]]; then cli release/test-terrain; fi
   # Only the release following the verified, read-only country funding preflight.
   if [[ "$setup" = false && "${3:-}" = fa12accdf9504c4a7c6bf6d94a09a8114e40f961 ]]; then
     cli release/test-country-capital
