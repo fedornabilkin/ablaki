@@ -90,10 +90,31 @@ class WorldQuery
         return WorldComposite::tree($cards, $root)->accept($visitor);
     }
 
+    /** Public visual categories only. A rename or a change of owner must not change the sprite. */
+    private function mapKinds(array $visibleRows): array
+    {
+        $templates = array_values(array_unique(array_filter(array_column($visibleRows, 'template_id'))));
+        if (!$templates) return [];
+        $kinds = [
+            'starter-site' => 'camp', 'estate' => 'estate', 'starter-shelter' => 'shelter',
+            'garden' => 'garden', 'garden-bed' => 'bed', 'mine' => 'mine', 'forge' => 'forge',
+            'house' => 'cabin', 'warehouse' => 'warehouse', 'storage-building' => 'warehouse',
+            'drilling-rig' => 'drill', 'forest-plot' => 'forest', 'stone-plot' => 'stone',
+            'clay-plot' => 'clay', 'sand-plot' => 'sand', 'meadow-plot' => 'meadow',
+            'water-source' => 'water', 'campfire-place' => 'fire', 'cookfire' => 'fire',
+            'trap' => 'trap', 'workshop-building' => 'workshop', 'small-greenhouse' => 'greenhouse',
+            'field-kitchen' => 'kitchen', 'bedroom' => 'room', 'workroom' => 'workshop',
+        ];
+        $codes = (new Query())->select(['code', 'id'])->from('world_template')
+            ->where(['id' => $templates, 'code' => array_keys($kinds)])->indexBy('id')->column($this->db);
+        return array_map(static fn(string $code): string => $kinds[$code], $codes);
+    }
+
     private function present(array $rows): array
     {
         if (!$rows) return [];
         $ids = array_column($rows, 'id');
+        $mapKinds = $this->mapKinds($rows);
         $marketNodes = $this->db->schema->getTableSchema('world_npc_market') && isset(EconomyRuntime::current($this->db)['profile']['market']) ? NpcMarket::locations(true)->select('n.id')->andWhere(['n.id' => $ids])->column($this->db) : [];
         $owners = \common\services\user\PublicProfile::identities($this->db, array_column($rows, 'owner_user_id'));
         $lodging = null;
@@ -174,6 +195,8 @@ class WorldQuery
             if (!is_array($settings)) $settings = [];
             $publicInn = ($settings['npc_role'] ?? null) === 'inn' && (new NpcInfrastructure($this->db))->managed($row, ['inn']);
             $detail = $view->forNode($row, $details[$row['id']] ?? [], $owned, $settings, $publicInn);
+            $kind = $mapKinds[$row['template_id'] ?? 0] ?? null;
+            if ($kind !== null) $detail['map_kind'] = $kind;
             $dto = [
                 ...NodeCardView::identity($row, $purchasedRooms[$row['id']]['building_name'] ?? null),
                 'status' => $row['status'], 'visibility' => $row['visibility'], 'revision' => (int)$row['revision'], 'portable' => (bool)$row['portable'],

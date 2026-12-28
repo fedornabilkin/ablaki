@@ -50,6 +50,11 @@ function checkWorldNodeViews(string $token, int $site, int $forest, bool $owner,
     $rows = FixtureNavigationVisitor::rows($navigation->world);
     economyCheck($navigation->focus_id === $site && $rows[$site]->children_loaded && $rows[$forest]->parent_id === $site,
         'the requested site and its child are linked in the navigation tree');
+    economyCheck(($rows[$forest]->details->map_kind ?? null) === 'forest'
+        && ($rows[$site]->details->map_kind ?? null) === 'camp'
+        && !isset($rows[$site]->template_id) && !isset($rows[$site]->details->template_id)
+        && !isset($navigation->world->details->map_kind),
+        'map art follows the visible world templates for both visitors and owners');
     $focus = $rows[$site];
     $path = worldRead("nodes/$site/navigation", $token, ['view' => 'path']);
     $pathRows = FixtureNavigationVisitor::rows($path->world);
