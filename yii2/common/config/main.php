@@ -29,7 +29,10 @@ $config = [
             'class' => 'yii\caching\FileCache',
         ],
         'mailer' => [
-            'class' => 'yii\swiftmailer\Mailer',
+            // dektrium/yii2-user 0.9.13 declares the old Yii adapter but uses
+            // only Yii's MailerInterface. This component replaces it for all callers.
+            // During the atomic test vendor exchange the previous checkout may still serve a request.
+            'class' => class_exists(\yii\symfonymailer\Mailer::class) ? \yii\symfonymailer\Mailer::class : \yii\swiftmailer\Mailer::class,
             // Keep registration functional in environments without SMTP.
             // The transport can be replaced by deployment configuration later.
             'useFileTransport' => true,

@@ -58,6 +58,7 @@ $app = new Application([
         'debug' => false,
     ]],
     'components' => [
+        'mailer' => $authCommonConfig['components']['mailer'],
         'db' => fixtureDatabase(),
         'request' => ['cookieValidationKey' => 'fixture-only', 'scriptFile' => __FILE__, 'scriptUrl' => '/index.php', 'hostInfo' => 'http://test.invalid'],
         'user' => ['identityClass' => User::class, 'enableSession' => false, 'enableAutoLogin' => false],
@@ -73,6 +74,19 @@ $app = new Application([
 $app->request->getHeaders()->set('Accept', 'application/json');
 $db = $app->db;
 try {
+    $mailer = $app->mailer;
+    authResponseCheck($mailer instanceof \yii\symfonymailer\Mailer && $mailer->useFileTransport, 'mail uses Symfony and local delivery');
+    $message = $mailer->compose()->setFrom('sender@example.org')->setTo('player@example.org')
+        ->setSubject('Проверка')->setTextBody('Test message')->setHtmlBody('<p>Test message</p>');
+    authResponseCheck($message->send() && count(glob($app->runtimePath . '/mail/*.eml')) === 1, 'Yii text and HTML mail is saved locally');
+    foreach (["player@example.org\r\nInvalid", 'player@[127.0.0.1]invalid'] as $invalidAddress) {
+        try {
+            $mailer->compose()->setTo($invalidAddress);
+            throw new RuntimeException('Invalid recipient accepted');
+        } catch (\Symfony\Component\Mime\Exception\ExceptionInterface $expected) {
+            authResponseCheck(true, 'invalid mail recipient rejected before delivery');
+        }
+    }
     $primaryKey = $db->getQueryBuilder()->getColumnType('pk');
     $db->createCommand('CREATE TABLE {{user}} (id ' . $primaryKey . ', username TEXT, email TEXT,
         password_hash TEXT, auth_key TEXT, created_at INTEGER, updated_at INTEGER,
