@@ -107,4 +107,7 @@ if __name__ == '__main__':
     db = verify_cluster(token)
     if sys.argv[1:] == ['routes']:
         routes(db)
+        if token:
+            sql = (ROOT / 'deploy/postgresql/test_country.sql').read_text(encoding='utf-8')
+            print(psql(TEST, env(db)['POSTGRES_DB'], sql))
     print('Verified test PostgreSQL {}'.format(16 if token else 11))
