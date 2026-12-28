@@ -10,7 +10,7 @@ branch=${2:-master}
 target=${3:-production}
 expected_sha=${4:-}
 release_base=${5:-}
-unset TEST_PREVIOUS_LOCK TEST_MAIL_MANIFEST TEST_MAIL_CONFIG
+unset TEST_PREVIOUS_LOCK
 [[ "$target" = production || "$target" = test ]] || die 'Invalid deployment environment'
 [[ "$target" != production || "$branch" = master ]] || die 'Production only accepts master'
 [[ "$repo" = /* && "$repo" != / && -d "$repo/.git" ]] || die 'An existing checkout is required'
@@ -66,20 +66,7 @@ if [[ "$target" = test && "$repo" = /var/code/ablaki && -f deploy/postgresql/tes
     [[ "$release_base" =~ ^[0-9a-f]{40}$ ]] || die 'Live test needs a verified release base'
     git merge-base --is-ancestor "$release_base" HEAD
     if ! git diff --quiet "$release_base" HEAD -- yii2/composer.lock; then
-      # One test-only transition from Swift to Symfony. Pin both Git manifests,
-      # including the adapter configuration. Reject any other application changes.
-      mail_manifest() {
-        git ls-tree "$1" -- yii2/composer.lock yii2/composer.json yii2/common/config/main.php | sha256sum | cut -d' ' -f1
-      }
-      if [[ "$(mail_manifest "$release_base")" = 2c56758f8fc91426883f0f84e338d82321e71973bc0ffa55f0784ec8b8e377a7 && "$(mail_manifest HEAD)" = 9f986c501c57c8f1f8f9904019785080a282f476ce38b8551b778c27d4b175d1 ]]; then
-        git diff --quiet "$release_base" HEAD -- docker docker-compose.yaml yii2 ':!yii2/composer.lock' ':!yii2/composer.json' ':!yii2/common/config/main.php' ':!yii2/tests' || die 'Unrelated changes in mail release'
-        git diff --quiet HEAD -- yii2/composer.json yii2/composer.lock yii2/common/config/main.php || die 'Mail release file mismatch'
-        TEST_MAIL_MANIFEST=$(git show "$release_base:yii2/composer.json" | sha256sum | cut -d' ' -f1)
-        TEST_MAIL_CONFIG=$(git show "$release_base:yii2/common/config/main.php" | sha256sum | cut -d' ' -f1)
-        export TEST_MAIL_MANIFEST TEST_MAIL_CONFIG
-      else
-        git diff --quiet "$release_base" HEAD -- docker docker-compose.yaml yii2 ':!yii2/composer.lock' ':!yii2/tests' || die 'Release the dependency patch separately'
-      fi
+      git diff --quiet "$release_base" HEAD -- docker docker-compose.yaml yii2 ':!yii2/composer.lock' ':!yii2/tests' || die 'Release the dependency patch separately'
       [[ ! -e /opt/ablaki-backend-test/world-activation.pending ]] || die 'Pending world activation'
       TEST_PREVIOUS_LOCK=$(git show "$release_base:yii2/composer.lock" | sha256sum | cut -d' ' -f1)
       export TEST_PREVIOUS_LOCK

@@ -24,12 +24,7 @@ fingerprint=$(printf '%s\n' "$inputs" | sha256sum | cut -d' ' -f1)
 previous=$fingerprint
 if [[ -n "${TEST_PREVIOUS_LOCK:-}" ]]; then
   [[ "$TEST_PREVIOUS_LOCK" =~ ^[0-9a-f]{64}$ ]]
-  previous_inputs=$inputs
-  if [[ -n "${TEST_MAIL_CONFIG:-}" ]]; then
-    [[ "$TEST_MAIL_CONFIG" =~ ^[0-9a-f]{64}$ ]]
-    previous_inputs=$(printf '%s\n' "$inputs" | sed "s|^[0-9a-f]*  yii2/common/config/main\.php$|$TEST_MAIL_CONFIG  yii2/common/config/main.php|")
-  fi
-  previous=$(printf '%s\n' "$previous_inputs" | sed "s|^[0-9a-f]*  yii2/composer.lock$|$TEST_PREVIOUS_LOCK  yii2/composer.lock|" | sha256sum | cut -d' ' -f1)
+  previous=$(printf '%s\n' "$inputs" | sed "s|^[0-9a-f]*  yii2/composer.lock$|$TEST_PREVIOUS_LOCK  yii2/composer.lock|" | sha256sum | cut -d' ' -f1)
 fi
 cli_report=$(mktemp -d)
 trap 'rm -rf -- "$cli_report"' EXIT
