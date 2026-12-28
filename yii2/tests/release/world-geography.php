@@ -68,3 +68,4 @@ use yii\db\Query;
         } finally { $tx->rollBack(); }
     }
 })($db);
+require __DIR__.'/world-country-capital.php';
