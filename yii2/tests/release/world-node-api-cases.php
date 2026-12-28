@@ -56,6 +56,10 @@ function checkWorldNodeViews(string $token, int $site, int $forest, bool $owner,
         && !isset($navigation->world->details->map_kind),
         'map art follows the visible world templates for both visitors and owners');
     $focus = $rows[$site];
+    $land = $focus->map->terrain;
+    economyCheck($land->version === 1 && preg_match('/^[0-5]{25}$/D', $land->tiles)
+        && substr_count($land->tiles, $land->tiles[12]) === 15 && !isset($rows[$forest]->map->terrain),
+        'only the focused camp receives the persistent 5x5 landscape and its local resource majority');
     $path = worldRead("nodes/$site/navigation", $token, ['view' => 'path']);
     $pathRows = FixtureNavigationVisitor::rows($path->world);
     economyCheck($path->tree_version === 2 && $path->focus_id === $site && !$pathRows[$site]->children_loaded

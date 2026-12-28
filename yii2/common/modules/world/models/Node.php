@@ -32,6 +32,11 @@ class Node extends LockedRecord
         if (!$insert) return;
         $db = self::getDb();
         if (!$this->parent_id) { $this->root_id = $this->id; self::updateAll(['root_id' => $this->id], ['id' => $this->id]); }
+        if ($this->hasAttribute('terrain_v1') && ($grid = domain\WorldTerrain::grid($this->getAttributes())) !== null) {
+            if (self::updateAll(['terrain_v1' => $grid], ['id' => $this->id]) !== 1) throw new \RuntimeException('Terrain write failed.');
+            $this->terrain_v1 = $grid;
+            $this->setOldAttribute('terrain_v1', $grid);
+        }
         $db->createCommand()->insert('world_node_closure', ['ancestor_id' => $this->id, 'descendant_id' => $this->id, 'distance' => 0])->execute();
         if ($this->parent_id) foreach ((new \yii\db\Query())->from('world_node_closure')->where(['descendant_id' => $this->parent_id])->all($db) as $ancestor)
             $db->createCommand()->insert('world_node_closure', ['ancestor_id' => $ancestor['ancestor_id'], 'descendant_id' => $this->id, 'distance' => $ancestor['distance'] + 1])->execute();

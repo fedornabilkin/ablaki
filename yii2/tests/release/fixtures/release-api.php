@@ -33,6 +33,10 @@ switch ($argv[1] ?? '') {
     case 'hide-square-city':
         $db->createCommand()->update('world_node', ['visibility' => 'private'], ['code' => 'north-city'])->execute();
         break;
+    case 'city-terrain':
+        echo json_encode((new yii\db\Query())->select(['id', 'code', 'position_x', 'position_y', 'terrain_v1'])
+            ->from('world_node')->where(['node_type' => 'SETTLEMENT'])->orderBy('id')->all($db), JSON_THROW_ON_ERROR);
+        break;
     case 'square-placements':
         $template = common\modules\world\models\NodeTemplate::requireOne(['code' => 'city-square']);
         $result = [];

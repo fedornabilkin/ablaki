@@ -34,7 +34,7 @@ class StarterPack extends Record
         if (!$claim->save(false)) throw new \RuntimeException('Starter claim write failed.');
         domain\EconomyRuntime::fact(self::getDb(), $user, 'starter_claimed', 1, $operation);
     }
-    public static function enter(int $user, int $city, string $operation): array
+    public static function enter(int $user, int $city, string $operation, array $point = []): array
     {
         $parent = Node::readable($city, $user);
         if ((int)$parent->hierarchy_level !== 3 || $parent->node_type !== 'SETTLEMENT' || $parent->visibility !== 'public' || $parent->status !== 'active' || (int)$parent->root_id !== Registry::worldId()) throw new GameError('INVALID_CITY', 'Выберите публичный действующий город этого мира.', 422);
@@ -43,8 +43,9 @@ class StarterPack extends Record
         (new domain\ActorResolver(self::getDb()))->player($user);
         $site = $membership?->starterObject();
         if ($site !== null) return ['node' => $site];
+        (new \common\modules\world\support\Locks(self::getDb()))->row('world_node', ['id' => $city]);
         $template = NodeTemplate::requireOne(['code' => 'starter-site']);
-        $build = Build::begin($user, ['parent_id' => $city, 'template_id' => $template->id, 'name' => '', 'labor_budget' => '0'], $operation, true);
+        $build = Build::begin($user, ['parent_id' => $city, 'template_id' => $template->id, 'name' => '', 'labor_budget' => '0'] + $point, $operation, true);
         $membership = $membership ?: new Membership(); $membership->setAttributes(['user_id' => $user, 'world_id' => $parent->root_id,
             'starter_site_id' => $build->node_id, 'joined_at' => time(), 'grace_until' => time() + 86400], false);
         if (!$membership->save(false)) throw new \RuntimeException('Membership write failed.');

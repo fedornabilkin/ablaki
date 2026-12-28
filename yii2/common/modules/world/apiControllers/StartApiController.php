@@ -23,8 +23,17 @@ class StartApiController extends CoreController
     public function actionCreate(): array
     {
         $city = $this->id(Yii::$app->request->post('city_id'));
-        return $this->command('world.start', ['city_id' => $city], function ($operation) use ($city) {
-            return StarterPack::enter((int)Yii::$app->user->id, $city, $operation);
+        $body = Yii::$app->request->bodyParams;
+        $point = [];
+        if (array_key_exists('x', $body) || array_key_exists('y', $body)) {
+            foreach (['x', 'y'] as $axis) {
+                if (!is_int($body[$axis] ?? null) || abs($body[$axis]) > 1000000)
+                    throw new \common\modules\world\support\GameError('INVALID_MAP_CELL', 'Укажите координаты клетки.', 422);
+                $point[$axis] = $body[$axis];
+            }
+        }
+        return $this->command('world.start', ['city_id' => $city] + $point, function ($operation) use ($city, $point) {
+            return StarterPack::enter((int)Yii::$app->user->id, $city, $operation, $point);
         });
     }
     public function actionReserve($id): array
