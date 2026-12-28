@@ -177,3 +177,4 @@ adminReject(405,static fn()=>adminPage('world/control/apply'),'GET cannot apply 
 $app->id='app-api'; adminReject(403,static fn()=>adminPage('world/control/index'),'control center unavailable through public API'); $app->id='app-backend';
 echo "NPC funding and world control center checks passed.\n";
 require __DIR__ . '/admin-presentation-cases.php';
+require __DIR__.'/world-geography.php';

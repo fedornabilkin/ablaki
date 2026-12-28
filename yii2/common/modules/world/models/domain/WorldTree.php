@@ -10,7 +10,7 @@ use yii\db\Query;
 /** Writes are called under the registry lock; parent_id and closure change together. */
 class WorldTree
 {
-    public const TYPES = ['WORLD', 'REGION', 'SETTLEMENT', 'BUILDING', 'ROOM', 'PLOT', 'BED'];
+    public const TYPES = ['WORLD', 'COUNTRY', 'REGION', 'SETTLEMENT', 'BUILDING', 'ROOM', 'PLOT', 'BED'];
     private $db;
     public function __construct(Connection $db) { $this->db = $db; }
     public function get(int $id): array
@@ -41,7 +41,7 @@ class WorldTree
     {
         if (!$this->db->getTransaction()) throw new \LogicException('World writes require a transaction.');
         if (isset($this->db->schema->getTableSchema('world_node')->columns['hierarchy_level'])) {
-            $codes = ['WORLD' => 'world', 'REGION' => 'region', 'SETTLEMENT' => 'city'];
+            $codes = ['WORLD' => 'world', 'COUNTRY' => 'country', 'REGION' => 'region', 'SETTLEMENT' => 'city'];
             if (!isset($codes[$values['node_type']])) throw new GameError('BUILD_REQUIRED', 'Создайте строительный проект через /v1/world/builds.', 409);
             $template = \common\modules\world\models\NodeTemplate::requireOne(['code' => $codes[$values['node_type']]]);
             $parent = isset($values['parent_id']) ? \common\modules\world\models\Node::requireOne($values['parent_id']) : null;

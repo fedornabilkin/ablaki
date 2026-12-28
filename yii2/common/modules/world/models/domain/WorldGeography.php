@@ -1,40 +1,23 @@
 <?php
 namespace common\modules\world\models\domain;
 
-/**
- * Geographic parents, independent of ownership, budget inheritance and travel depth.
- * Membership uses stable region codes, never a translated player-facing label.
- */
+use yii\db\Connection;
+use yii\db\Query;
+
 final class WorldGeography
 {
-    private const COUNTRIES = [
-        'severia' => ['Северия', ['north']],
-        'yuzhnorechye' => ['Южноречье', ['south']],
-    ];
-
-    /** Only reference regions already visible in this snapshot (including path-only reads). */
-    public static function countries(array $world): array
+    /** Prefer the player's own camp and the public NPC site. Show only visible, real alternatives. */
+    public static function camps(Connection $db, WorldAccessPolicy $reader, int $world): array
     {
-        if ($world['type'] !== 'WORLD' || $world['code'] !== 'ablaki') return [];
-        $regions = [];
-        foreach ($world['children'] as $child) {
-            if ($child['type'] === 'REGION' && $child['status'] !== 'archived') {
-                $regions[$child['code']] = $child['id'];
-            }
-        }
-        $result = [];
-        foreach (self::COUNTRIES as $code => [$name, $members]) {
-            $children = [];
-            foreach ($members as $region) {
-                if (isset($regions[$region])) $children[] = ['type' => 'REGION', 'id' => $regions[$region]];
-            }
-            if ($children) {
-                $result[] = [
-                    'type' => 'COUNTRY', 'code' => $code, 'name' => $name, 'parent_id' => $world['id'],
-                    'children' => $children, 'children_loaded' => $world['children_loaded'],
-                ];
-            }
-        }
-        return $result;
+        if (!isset($db->getTableSchema('world_node')->columns['plot_kind'])) return [];
+        $npc = (int)((new NpcInfrastructure($db))->policy($world)['site_node_id'] ?? 0);
+        $query = $reader->filter((new Query())->select(['n.id','n.name','n.label','n.owner_user_id'])->from(['n'=>'world_node']))
+            ->andWhere(['n.node_type'=>'PLOT','n.plot_kind'=>'campsite','n.root_id'=>$world,'n.status'=>'active'])
+            ->andWhere(['or',['n.owner_user_id'=>$reader->userId()],['n.visibility'=>'public']]);
+        $rows = $query->orderBy(new \yii\db\Expression(
+            'CASE WHEN n.owner_user_id=:viewer THEN 0 WHEN n.id=:npc THEN 1 ELSE 2 END, n.id',
+            [':viewer'=>$reader->userId(),':npc'=>$npc]))->limit(2)->all($db);
+        return array_map(static fn($r)=>['id'=>(int)$r['id'],'world_id'=>$world,'label'=>$r['label'] ?: $r['name'],
+            'mine'=>(int)$r['owner_user_id']===$reader->userId(),'npc'=>(int)$r['id']===$npc],$rows);
     }
 }

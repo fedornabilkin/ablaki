@@ -38,7 +38,8 @@ class NodeTemplate extends LockedRecord
         $ids = $this->parentIds === null ? $this->getAllowedParents()->select('id')->column() : (array)$this->parentIds;
         if ($this->kind === 'WORLD') { $this->hierarchy_level = 1; return true; }
         $levels = self::find()->select('hierarchy_level')->where(['id' => $ids])->distinct()->column();
-        if (count($levels) === 1) $this->hierarchy_level = (int)$levels[0] + 1;
+        if ($this->kind === 'REGION') $this->hierarchy_level = 2;
+        elseif (count($levels) === 1) $this->hierarchy_level = (int)$levels[0] + 1;
         elseif ($ids) $this->addError('parentIds', 'Все разрешённые родители должны быть одного уровня.');
         return true;
     }
@@ -48,7 +49,7 @@ class NodeTemplate extends LockedRecord
             [['code', 'kind', 'name', 'hierarchy_level'], 'required'],
             ['code', 'match', 'pattern' => '/^[a-z][a-z0-9-]{0,79}$/D'],
             ['code', 'unique'], ['name', 'string', 'max' => 120],
-            ['kind', 'in', 'range' => ['WORLD', 'REGION', 'SETTLEMENT', 'PLOT', 'BUILDING', 'ROOM', 'BED', 'CHEST', 'PLACE']],
+            ['kind', 'in', 'range' => ['WORLD', 'COUNTRY', 'REGION', 'SETTLEMENT', 'PLOT', 'BUILDING', 'ROOM', 'BED', 'CHEST', 'PLACE']],
             ['hierarchy_level', 'integer', 'min' => 1, 'max' => 7],
             ['build_seconds', 'integer', 'min' => 1, 'max' => 604800],
             ['minimumBuildBudget', 'safe'],
@@ -106,7 +107,10 @@ class NodeTemplate extends LockedRecord
         if ((int)$this->hierarchy_level > 1 && !$ids) $this->addError('parentIds', 'Выберите допустимого родителя.');
         foreach ($ids as $id) {
             $parent = self::findOne($id);
-            if (!$parent || (int)$parent->hierarchy_level + 1 !== (int)$this->hierarchy_level) $this->addError('parentIds', 'Родитель должен быть на предыдущем уровне.');
+            $country = $this->kind === 'REGION' && $parent?->kind === 'COUNTRY' && (int)$this->hierarchy_level === 2;
+            if (!$parent || (!$country && (int)$parent->hierarchy_level + 1 !== (int)$this->hierarchy_level)) {
+                $this->addError('parentIds', 'Родитель должен быть на предыдущем уровне.');
+            }
         }
         if (!$this->isNewRecord && $this->parentIds !== null) {
             $used = Node::find()->alias('n')->innerJoin(['p' => 'world_node'], 'p.id=n.parent_id')
@@ -124,6 +128,8 @@ class NodeTemplate extends LockedRecord
         if (!$parent) return (int)$this->hierarchy_level === 1;
         if (!(new domain\CommonNodePolicy())->permitsChild($parent->getAttributes())) return false;
         if (str_starts_with($this->code, 'mini-storage-level-') && !domain\MiniStorage::permitsParent($parent)) return false;
+        if ($parent->node_type === 'COUNTRY') return $this->kind === 'REGION' && (int)$this->hierarchy_level === 2
+            && $this->getAllowedParents()->andWhere(['id' => $parent->template_id])->exists();
         if ($this->player_buildable) return $this->getAllowedParents()->andWhere(['id' => $parent->template_id])->exists();
         return $parent->status === 'active' && (int)$parent->hierarchy_level + 1 === (int)$this->hierarchy_level
             && $this->getAllowedParents()->andWhere(['id' => $parent->template_id])->exists();

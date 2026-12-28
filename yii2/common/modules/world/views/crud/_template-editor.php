@@ -39,7 +39,7 @@ $settings = [
 ];
 if (\common\modules\world\modules\economy\models\domain\BudgetRules::installed(Yii::$app->db)) unset($settings['treasury_enabled']);
 try { $defaults = $model->defaults(); $materials = $model->materials(); } catch (Throwable $error) { $defaults = []; $materials = []; }
-$kinds = ['WORLD' => 'Мир', 'REGION' => 'Регион', 'SETTLEMENT' => 'Поселение', 'PLOT' => 'Участок', 'BUILDING' => 'Постройка', 'ROOM' => 'Комната', 'BED' => 'Грядка', 'CHEST' => 'Сундук', 'PLACE' => 'Место'];
+$kinds = ['WORLD' => 'Мир', 'COUNTRY' => 'Страна', 'REGION' => 'Регион', 'SETTLEMENT' => 'Поселение', 'PLOT' => 'Участок', 'BUILDING' => 'Постройка', 'ROOM' => 'Комната', 'BED' => 'Грядка', 'CHEST' => 'Сундук', 'PLACE' => 'Место'];
 ?>
 <?= $form->field($model, 'code')->textInput(['readonly' => !$model->isNewRecord]) ?>
 <?= $form->field($model, 'name')->textInput() ?>

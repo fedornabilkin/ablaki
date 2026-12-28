@@ -98,7 +98,9 @@ class Node extends LockedRecord
         if ($parent && (int)$parent->hierarchy_level >= 4 && $parent->owner_user_id !== null && (int)$parent->owner_user_id !== (int)$this->owner_user_id)
             $this->addError('owner_user_id', 'Объект должен принадлежать владельцу территории.');
         $this->hierarchy_level = $parent ? (int)$parent->hierarchy_level + 1 : 1;
-        $this->depth = $this->hierarchy_level - 1;
+        // The extra geographic level must not move towns out of construction tier 3.
+        if ($parent && $parent->node_type === 'COUNTRY' && $template->kind === 'REGION') $this->hierarchy_level = 2;
+        $this->depth = $parent ? (int)$parent->depth + 1 : 0;
         $this->node_type = $template->kind;
         $this->root_id = $parent ? $parent->root_id : $this->id;
         if ($this->isNewRecord && $this->map_width === null) {

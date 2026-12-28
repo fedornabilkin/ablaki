@@ -13,16 +13,23 @@ final class WorldWalk
 
     public function anchor(int $node): array
     {
-        $path = (new Query())->select(['n.id', 'n.depth', 'n.position_x', 'n.position_y'])
+        $path = (new Query())->select(['n.id', 'n.node_type', 'n.depth', 'n.position_x', 'n.position_y'])
             ->from(['c' => 'world_node_closure'])->innerJoin(['n' => 'world_node'], 'n.id=c.ancestor_id')
             ->where(['c.descendant_id' => $node])->orderBy('n.depth')->all($this->db);
         if (!$path) throw new GameError('NODE_NOT_FOUND', 'Положение объекта неизвестно.', 404);
+        $country = false;
         $x = 0;
         $y = 0;
         foreach ($path as $part) {
             $depth = (int)$part['depth'];
             if ($depth === 0) continue;
-            $scale = self::CELL_METRES[$depth] ?? 1;
+            // Countries span five region cells. Preserve the physical scale of every lower tier.
+            if ($part['node_type'] === 'COUNTRY') {
+                $country = true;
+                $scale = 5 * self::CELL_METRES[1];
+            } else {
+                $scale = self::CELL_METRES[$depth - (int)$country] ?? 1;
+            }
             $x += (int)$part['position_x'] * $scale;
             $y += (int)$part['position_y'] * $scale;
         }
