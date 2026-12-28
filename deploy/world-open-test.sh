@@ -88,7 +88,10 @@ if [[ "$world" = true ]]; then
   if [[ "$profile_mode" = publish || ( "$profile_mode" = changed && -f "$profile_marker" && "$(cat "$profile_marker")" != "$profile_hash" ) ]]; then apply=1; fi
   cli release/test-profile "$apply" "$profile_author"
   cli release/test-npc "$profile_author"
-  cli release/test-geography
+  # Only the release following the verified, read-only country funding preflight.
+  if [[ "$setup" = false && "${3:-}" = fa12accdf9504c4a7c6bf6d94a09a8114e40f961 ]]; then
+    cli release/test-country-capital
+  fi
   printf '%s\n' "$profile_hash" > "$profile_marker.new"
   mv -- "$profile_marker.new" "$profile_marker"
 fi

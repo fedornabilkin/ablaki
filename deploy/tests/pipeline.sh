@@ -328,8 +328,7 @@ case "$*" in
     fi ;;
   *'release/test-profile '*) [[ "$TEST_WORLD_FAIL" != profile ]] || exit 25 ;;
   *'release/test-npc '*) [[ "$TEST_WORLD_FAIL" != npc ]] || exit 26 ;;
-  *'release/test-geography') ;;
-
+  *'release/test-country-capital') ;;
   *'release/test-worker 200') [[ "$TEST_WORLD_FAIL" != handlers ]] || exit 24 ;;
   'stop -t 60 nginx php'|'up -d --no-deps php nginx') ;;
   'ps -q php') echo php-id ;;
@@ -396,7 +395,9 @@ for scenario in cold warm resume changed profile_changed setup handlers worker l
   sed -e "s@/var/code/ablaki@$TEST_REPO@g" -e "s@/opt/ablaki-backend-test@$TEST_DEPLOY_ROOT@g" \
     "$source_root/deploy/world-open-test.sh" > "$TEST_REPO/activate.sh"
   status=0
-  bash "$TEST_REPO/activate.sh" > "$TEST_REPO/output.log" 2>&1 || status=$?
+  base=''
+  if [[ "$scenario" = warm || "$scenario" = cold ]]; then base=fa12accdf9504c4a7c6bf6d94a09a8114e40f961; fi
+  bash "$TEST_REPO/activate.sh" changed fedornabilkin "$base" > "$TEST_REPO/output.log" 2>&1 || status=$?
   unset TEST_PREVIOUS_LOCK
   case "$scenario" in
     vendor_changed)
@@ -416,7 +417,11 @@ for scenario in cold warm resume changed profile_changed setup handlers worker l
       fi
       if [[ "$scenario" = profile_changed ]]; then grep -q 'release/test-profile 1 fedornabilkin' "$TEST_LOG"; else grep -q 'release/test-profile 0 fedornabilkin' "$TEST_LOG"; fi
       grep -q 'release/test-npc fedornabilkin' "$TEST_LOG"
-      grep -q 'release/test-geography' "$TEST_LOG"
+      if [[ "$scenario" = warm ]]; then
+        grep -q 'release/test-country-capital' "$TEST_LOG"
+      else
+        ! grep -q 'release/test-country-capital' "$TEST_LOG"
+      fi
       ;;
     *)
       [[ "$status" != 0 ]] || { cat "$TEST_REPO/output.log"; exit 1; }

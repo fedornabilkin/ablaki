@@ -92,6 +92,6 @@ if [[ -z "${TEST_PREVIOUS_LOCK:-}" ]]; then
 fi
 if [[ "$target" = test && "$repo" = /var/code/ablaki && -f deploy/world-open-test.sh ]]; then
   phase='Test readiness and changed profile'
-  bash deploy/world-open-test.sh "${PROFILE_MODE:-changed}" "${PROFILE_AUTHOR:-fedornabilkin}"
+  bash deploy/world-open-test.sh "${PROFILE_MODE:-changed}" "${PROFILE_AUTHOR:-fedornabilkin}" "$release_base"
 fi
 printf '[backend-deploy] Release ready\n'
