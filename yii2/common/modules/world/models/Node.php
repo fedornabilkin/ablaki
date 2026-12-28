@@ -32,7 +32,11 @@ class Node extends LockedRecord
         if (!$insert) return;
         $db = self::getDb();
         if (!$this->parent_id) { $this->root_id = $this->id; self::updateAll(['root_id' => $this->id], ['id' => $this->id]); }
-        if ($this->hasAttribute('terrain_v1') && ($grid = domain\WorldTerrain::grid($this->getAttributes())) !== null) {
+        $cityLand = null;
+        if ($this->hasAttribute('terrain_v1') && $this->node_type === 'PLOT' && $this->plot_kind === 'campsite') {
+            $cityLand = self::find()->select('terrain_v1')->where(['id' => $this->parent_id])->scalar();
+        }
+        if ($this->hasAttribute('terrain_v1') && ($grid = domain\WorldTerrain::grid($this->getAttributes(), $cityLand ?: null)) !== null) {
             if (self::updateAll(['terrain_v1' => $grid], ['id' => $this->id]) !== 1) throw new \RuntimeException('Terrain write failed.');
             $this->terrain_v1 = $grid;
             $this->setOldAttribute('terrain_v1', $grid);

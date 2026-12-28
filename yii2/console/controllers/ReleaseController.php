@@ -36,6 +36,13 @@ class ReleaseController extends \yii\console\Controller
         return 0;
     }
 
+    public function actionTestTerrain(): int
+    {
+        $this->testGeographyContext();
+        $this->output(['terrain_v2' => (new \common\modules\world\models\domain\TestTerrainRefresh(Yii::$app->db))->run()]);
+        return 0;
+    }
+
     public function actionTestGeography(): int
     {
         $this->testGeographyContext();

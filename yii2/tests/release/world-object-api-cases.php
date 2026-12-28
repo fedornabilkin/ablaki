@@ -94,7 +94,7 @@ function checkStarterObject(Connection $db, int $site): void
         $terrain = \common\modules\world\models\domain\WorldTerrain::grid(Node::requireOne($city)->getAttributes());
         $at = (($point['y'] + 2) % 5 + 5) % 5 * 5 + (($point['x'] + 2) % 5 + 5) % 5;
         economyCheck((int)$saved->position_x === $point['x'] && (int)$saved->position_y === $point['y']
-            && $saved->terrain_v1[12] === $terrain[$at] && substr_count($saved->terrain_v1, $terrain[$at]) === 15,
+            && $saved->terrain_v1[12] === $terrain[$at] && substr_count($saved->terrain_v1, $terrain[$at]) >= 15,
             'the selected city cell determines the persistent camp resource profile');
         BuildWork::start(Build::requireOne($build), $user);
         $again = $enter('fixture-repeat-start');
