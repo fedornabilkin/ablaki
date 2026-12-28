@@ -68,7 +68,7 @@ final class NpcInfrastructure
         $codes = ['mine', 'forge', 'workshop', 'water', 'meadow', 'sand', 'clay', 'stone', 'forest', 'trap-1', 'trap-2', 'warehouse'];
         if (!isset($nodes['npc-bot-north-site'], $nodes['npc-bot-drilling'], $nodes[Casino::CODE]) || !NpcCanteen::place($this->db)) return false;
         foreach ($codes as $code) if (!isset($nodes['npc-bot-' . $code]) || ($code !== 'warehouse' && !isset($nodes['npc-bot-mini-' . $nodes['npc-bot-' . $code]['id']]))) return false;
-        if ((new Query())->from('world_node')->where(['root_id' => $policy['world_id'], 'status' => 'active', 'node_type' => ['WORLD', 'REGION', 'SETTLEMENT']])
+        if ((new Query())->from('world_node')->where(['root_id' => $policy['world_id'], 'status' => 'active', 'node_type' => ['WORLD', 'COUNTRY', 'REGION', 'SETTLEMENT']])
             ->andWhere(['or', ['owner_user_id' => null], ['<>', 'owner_user_id', $policy['bot_user_id']]])->exists($this->db)) return false;
         $stations = (new Query())->select(['s.node_id', 'd.code'])->from(['i' => 'craft_inventory'])->innerJoin(['s' => 'craft_storage'], 's.id=i.storage_id')->innerJoin(['d' => 'craft_item'], 'd.id=i.item_id')
             ->where(['s.node_id' => [$nodes['npc-bot-forge']['id'], $nodes['npc-bot-workshop']['id']], 's.owner_user_id' => $policy['bot_user_id'], 's.kind' => 'placement', 's.status' => 'active', 'i.user_id' => $policy['bot_user_id']])->andWhere(['>', 'i.item_quantity', 0])->all($this->db);
@@ -104,7 +104,7 @@ final class NpcInfrastructure
                 $market = $this->ensureMarket($policy, $operation);
                 return ['changed' => $market !== null, 'world_id' => $world, 'site_node_id' => (int)$policy['site_node_id'], 'market_node_id' => $market['node_id'] ?? null];
             }
-            foreach (Node::find()->where(['root_id' => $world, 'node_type' => ['WORLD', 'REGION', 'SETTLEMENT'], 'status' => 'active'])->all() as $public) {
+            foreach (Node::find()->where(['root_id' => $world, 'node_type' => ['WORLD', 'COUNTRY', 'REGION', 'SETTLEMENT'], 'status' => 'active'])->all() as $public) {
                 if ((int)$public->owner_user_id === (int)$bot['id']) continue;
                 if ((new Query())->from('craft_storage')->where(['node_id' => $public->id])->andWhere(['<>', 'owner_user_id', $bot['id']])->exists($this->db))
                     throw new GameError('NPC_PROPERTY_REVIEW_REQUIRED', 'На публичной территории есть чужое хранилище. Сначала сохраните доступ владельцу.', 409);

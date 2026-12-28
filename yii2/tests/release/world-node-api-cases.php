@@ -14,11 +14,14 @@ function checkWorldRegionPages(string $token, object $root): void
 
     // This legacy fixture has not been converted. It must not advertise invented countries.
     $atlas = worldRead("$path/navigation", $token, ['view'=>'atlas']);
-    economyCheck(!isset($page->world->countries) && count($atlas->camps) <= 2
+    economyCheck(!isset($page->world->countries) && count($atlas->camps) >= 1 && count($atlas->camps) <= 2
         && $regions['north']->parent_id === $root->id, 'legacy regions keep their actual parent until import');
     foreach ($atlas->camps as $camp) {
-        $site = worldRead("nodes/$camp->id", $token);
-        economyCheck($camp->world_id === $root->id && $site->type === 'PLOT' && $site->details->plot_kind === 'campsite',
+        // Follow the same map request as the atlas, including its filtered tree and map data.
+        $view = worldRead("nodes/{$camp->id}/navigation", $token, ['view'=>'atlas']);
+        $site = FixtureNavigationVisitor::rows($view->world)[$camp->id];
+        economyCheck($camp->world_id === $root->id && $view->focus_id === $camp->id && $site->children_loaded
+            && isset($site->map->cells) && $site->type === 'PLOT' && $site->details->plot_kind === 'campsite',
             'every camp shortcut points to an accessible, existing campsite');
     }
 
