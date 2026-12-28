@@ -328,6 +328,8 @@ case "$*" in
     fi ;;
   *'release/test-profile '*) [[ "$TEST_WORLD_FAIL" != profile ]] || exit 25 ;;
   *'release/test-npc '*) [[ "$TEST_WORLD_FAIL" != npc ]] || exit 26 ;;
+  *'release/test-geography') ;;
+
   *'release/test-worker 200') [[ "$TEST_WORLD_FAIL" != handlers ]] || exit 24 ;;
   'stop -t 60 nginx php'|'up -d --no-deps php nginx') ;;
   'ps -q php') echo php-id ;;
@@ -414,6 +416,7 @@ for scenario in cold warm resume changed profile_changed setup handlers worker l
       fi
       if [[ "$scenario" = profile_changed ]]; then grep -q 'release/test-profile 1 fedornabilkin' "$TEST_LOG"; else grep -q 'release/test-profile 0 fedornabilkin' "$TEST_LOG"; fi
       grep -q 'release/test-npc fedornabilkin' "$TEST_LOG"
+      grep -q 'release/test-geography' "$TEST_LOG"
       ;;
     *)
       [[ "$status" != 0 ]] || { cat "$TEST_REPO/output.log"; exit 1; }
