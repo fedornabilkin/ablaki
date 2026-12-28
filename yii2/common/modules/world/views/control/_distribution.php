@@ -4,7 +4,7 @@ $labels = ['active'=>'Действует', 'building'=>'Строится', 'comp
     'paused'=>'Приостановлено', 'blocked'=>'Ожидает условий', 'growing'=>'Растёт', 'ready'=>'Готово',
     'harvested'=>'Собрано', 'dead'=>'Погибло', 'world'=>'Мир', 'region'=>'Регион', 'city'=>'Город',
     'site'=>'Участок', 'room'=>'Помещение', 'container'=>'Контейнер'];
-if($field==='node_type') $labels=['WORLD'=>'Мир','REGION'=>'Регион','SETTLEMENT'=>'Поселение','PLOT'=>'Участок',
+if($field==='node_type') $labels=['WORLD'=>'Мир','COUNTRY'=>'Страна','REGION'=>'Регион','SETTLEMENT'=>'Поселение','PLOT'=>'Участок',
     'BUILDING'=>'Постройка','ROOM'=>'Комната','BED'=>'Грядка','CHEST'=>'Сундук','PLACE'=>'Место'];
 ?>
 <section class="wc-panel"><h2><i class="fa fa-<?= Html::encode($icon) ?>" aria-hidden="true"></i><?= Html::encode($title) ?></h2>

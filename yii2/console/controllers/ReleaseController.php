@@ -15,6 +15,35 @@ class ReleaseController extends \yii\console\Controller
         }
     }
 
+    private function testGeographyContext(): void
+    {
+        $this->context();
+        $db = Yii::$app->db;
+        if (getenv('WORLD_INSTALL') !== 'confirmed-world-install' || realpath(Yii::getAlias('@app')) !== '/web/yii2/console'
+            || $db->driverName !== 'pgsql' || !$db->createCommand("SELECT current_database() NOT IN ('postgres','ablaki_production')
+                AND current_user <> 'ablaki_app' AND current_setting('server_version_num')::int/10000=16
+                AND current_setting('data_directory')='/data/postgres/pgdata'
+                AND to_regclass('ablaki_cutover.receipt') IS NULL AND NOT pg_is_in_recovery()")->queryScalar()) {
+            throw new \RuntimeException('Verified test PostgreSQL 16 checkout required.');
+        }
+    }
+
+    /** Test checkout only. Never run as an application startup or production migration. */
+    public function actionTestCountryCapital(): int
+    {
+        $this->testGeographyContext();
+        $this->output(['country_capital'=>(new \common\modules\world\models\domain\TestCountryCapital(Yii::$app->db))->run()]);
+        return 0;
+    }
+
+    public function actionTestGeography(): int
+    {
+        $this->testGeographyContext();
+        $db = Yii::$app->db;
+        $this->output(['test_geography'=>(new \common\modules\world\models\domain\TestWorldGeography($db))->run()]);
+        return 0;
+    }
+
     private function output(array $result): void
     {
         $this->stdout(json_encode($result, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n");

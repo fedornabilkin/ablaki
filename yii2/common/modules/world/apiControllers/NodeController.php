@@ -107,6 +107,11 @@ class NodeController extends LegacyController
             }
             $screen['focus_id'] = $id;
             $screen['world'] = (new WorldQuery(Yii::$app->db, $this->policy()))->snapshot($id, Yii::$app->request->get('view') === 'path');
+            if (Yii::$app->request->get('view') === 'atlas') {
+                $screen['camps'] = \common\modules\world\models\domain\WorldGeography::camps(
+                    Yii::$app->db, $this->policy(), (int)$screen['world']['id']
+                );
+            }
             return $screen;
         });
     }

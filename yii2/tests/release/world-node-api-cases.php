@@ -12,6 +12,19 @@ function checkWorldRegionPages(string $token, object $root): void
         && !$root->children_loaded && count($root->childIds) < $card->child_count,
         'the root has no parent and the path to a site is only a partial list of regions');
 
+    // This legacy fixture has not been converted. It must not advertise invented countries.
+    $atlas = worldRead("$path/navigation", $token, ['view'=>'atlas']);
+    economyCheck(!isset($page->world->countries) && count($atlas->camps) >= 1 && count($atlas->camps) <= 2
+        && $regions['north']->parent_id === $root->id, 'legacy regions keep their actual parent until import');
+    foreach ($atlas->camps as $camp) {
+        // Follow the same map request as the atlas, including its filtered tree and map data.
+        $view = worldRead("nodes/{$camp->id}/navigation", $token, ['view'=>'atlas']);
+        $site = FixtureNavigationVisitor::rows($view->world)[$camp->id];
+        economyCheck($camp->world_id === $root->id && $view->focus_id === $camp->id && $site->children_loaded
+            && isset($site->map->cells) && $site->type === 'PLOT' && $site->details->plot_kind === 'campsite',
+            'every camp shortcut points to an accessible, existing campsite');
+    }
+
     $filter = ['q' => 'край', 'per-page' => 1];
     foreach ([1 => 'north', 2 => 'south'] as $number => $code) {
         $list = worldRead("$path/children", $token, $filter + ['page' => $number]);
