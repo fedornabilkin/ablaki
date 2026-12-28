@@ -15,8 +15,7 @@ class ReleaseController extends \yii\console\Controller
         }
     }
 
-    /** One-time conversion, isolated from the read-only installation check and production release. */
-    public function actionTestGeography(): int
+    private function testGeographyContext(): void
     {
         $this->context();
         $db = Yii::$app->db;
@@ -27,6 +26,20 @@ class ReleaseController extends \yii\console\Controller
                 AND to_regclass('ablaki_cutover.receipt') IS NULL AND NOT pg_is_in_recovery()")->queryScalar()) {
             throw new \RuntimeException('Verified test PostgreSQL 16 checkout required.');
         }
+    }
+
+    /** Test checkout only. Never run as an application startup or production migration. */
+    public function actionTestCountryCapital(): int
+    {
+        $this->testGeographyContext();
+        $this->output(['country_capital'=>(new \common\modules\world\models\domain\TestCountryCapital(Yii::$app->db))->run()]);
+        return 0;
+    }
+
+    public function actionTestGeography(): int
+    {
+        $this->testGeographyContext();
+        $db = Yii::$app->db;
         $this->output(['test_geography'=>(new \common\modules\world\models\domain\TestWorldGeography($db))->run()]);
         return 0;
     }
