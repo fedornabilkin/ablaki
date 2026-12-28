@@ -285,7 +285,9 @@ case "$1" in
   ls-files)
     printf '.installer\0'
     if [[ -f yii2/composer.lock ]]; then printf 'yii2/composer.lock\0'; fi ;;
-  rev-parse) printf '%040d\n' 1 ;;
+  rev-parse)
+    if [[ "$TEST_WORLD_FAIL" = terrain_* && "$2" = HEAD^1 ]]; then echo 17826cd662a9a1bfa8bb76b94ca2af9af706bdd7; else printf '%040d\n' 1; fi ;;
+  diff) [[ "$TEST_WORLD_FAIL" != terrain_changed ]] ;;
   *) exit 1 ;;
 esac
 MOCK
@@ -317,8 +319,9 @@ cat > "$test_root/world-bin/docker-compose" <<'MOCK'
 set -eu
 printf 'compose %s\n' "$*" >> "$TEST_LOG"
 case "$*" in
+  *'release/migration-status') [[ "$TEST_WORLD_FAIL" != terrain_pending ]] ;;
   *'release/test-state')
-    [[ "$TEST_WORLD_FAIL" != state ]] || exit 2
+    [[ "$TEST_WORLD_FAIL" != state && "$TEST_WORLD_FAIL" != terrain_unready ]] || exit 2
     echo '{"ready":true,"schema":44,"profile":5}' ;;
   *'release/test-install')
     [[ -e "$TEST_DEPLOY_ROOT/world-activation.pending" ]]
@@ -359,7 +362,7 @@ done
 MOCK
 chmod +x "$test_root/world-bin/"*
 export PATH="$test_root/world-bin:$PATH"
-for scenario in cold warm resume changed profile_changed setup handlers worker label lock state profile npc http vendor_patch vendor_changed; do
+for scenario in cold warm resume terrain_verified terrain_unready terrain_pending terrain_changed changed profile_changed setup handlers worker label lock state profile npc http vendor_patch vendor_changed; do
   TEST_WORLD_FAIL=$scenario
   TEST_REPO="$test_root/world-$scenario/repo"
   TEST_DEPLOY_ROOT="$test_root/world-$scenario/deploy"
@@ -388,6 +391,10 @@ for scenario in cold warm resume changed profile_changed setup handlers worker l
   sha256sum "$TEST_REPO/yii2/common/modules/world/data/economy/closed-test-v1.json" | cut -d' ' -f1 > "$TEST_DEPLOY_ROOT/world-profile.sha256"
   case "$scenario" in
     cold|setup|handlers|worker|profile) rm "$TEST_DEPLOY_ROOT/world-installation.sha256" ;;
+    terrain_*)
+      mkdir -p "$TEST_DEPLOY_ROOT/postgresql16"
+      touch "$TEST_DEPLOY_ROOT/postgresql16/active" "$TEST_DEPLOY_ROOT/world-activation.pending"
+      printf 'WORLD_WRITE=1\nSTORAGE_V2=1\nECONOMY_TICK=1\nWORLD_WORKER=1\nWORLD_TEST_MODE=1\n' >> "$TEST_REPO/.env" ;;
     resume) touch "$TEST_DEPLOY_ROOT/world-activation.pending" ;;
     changed) printf 'installer v2\n' > "$TEST_REPO/.installer" ;;
     profile_changed) echo previous > "$TEST_DEPLOY_ROOT/world-profile.sha256" ;;
@@ -404,6 +411,17 @@ for scenario in cold warm resume changed profile_changed setup handlers worker l
       [[ "$status" != 0 ]]
       ! grep -Eq 'release/test-install|compose stop|docker stop' "$TEST_LOG"
       ;;
+    terrain_verified)
+      [[ "$status" = 0 && ! -e "$TEST_DEPLOY_ROOT/world-activation.pending" ]]
+      grep -q 'release/migration-status' "$TEST_LOG"
+      grep -q 'release/test-state' "$TEST_LOG"
+      grep -q 'release/test-worker 200' "$TEST_LOG"
+      grep -Fxq 'compose up -d --no-deps php nginx' "$TEST_LOG"
+      ! grep -Eq 'release/test-install|compose stop' "$TEST_LOG"
+      grep -q 'READY ' "$TEST_REPO/output.log" ;;
+    terrain_unready|terrain_pending|terrain_changed)
+      [[ "$status" != 0 && -e "$TEST_DEPLOY_ROOT/world-activation.pending" ]]
+      ! grep -Eq 'compose up|release/test-install|release/test-worker' "$TEST_LOG" ;;
     cold|warm|resume|changed|profile_changed|vendor_patch)
       [[ "$status" = 0 ]] || { cat "$TEST_REPO/output.log"; exit 1; }
       [[ ! -e "$TEST_DEPLOY_ROOT/world-activation.pending" ]]

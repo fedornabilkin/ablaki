@@ -55,6 +55,29 @@ stop_worker() {
 }
 trap 'status=$?; printf "::error title=Test world readiness::world-open-test.sh line %s (exit %s). Installation checkpoints retained.\n" "$LINENO" "$status" >&2' ERR
 setup=true
+resume_checked=false
+# This interrupted test install reported the completed account backfill,
+# active storage/wallet and all flags before its CLI failed on exit. Verify
+# from fresh processes under the activation lock. Never infer readiness from
+# the log or remove the marker until all ordinary checks, including HTTP, pass.
+paused=17826cd662a9a1bfa8bb76b94ca2af9af706bdd7
+if [[ "$(git rev-parse HEAD^1)" = "$paused" ]]; then
+  git diff --quiet "$paused" HEAD -- . ':!deploy/public-check.sh' ':!deploy/world-open-test.sh' ':!deploy/tests/pipeline.sh'
+  if [[ -f "$pending" && ! -L "$pending" ]]; then
+    [[ "$world" = true && -f "$deploy_root/postgresql16/active" ]]
+    grep -Fxq 'WORLD_SOCKET_WAKE_HOST=world-socket' .env
+    for name in WORLD_READ WORLD_WRITE STORAGE_V2 ECONOMY_TICK WORLD_WORKER WORLD_TEST_MODE; do
+      grep -Fxq "$name=1" .env
+    done
+    cli release/migration-status
+    cli release/test-state
+    resume_checked=true
+    printf '[test-release] Pending terrain activation verified independently; continuing with profile, worker and service checks\n'
+  else
+    # A healthy repeat never enters the recovery path.
+    [[ ! -e "$pending" && -f "$marker" && "$(cat "$marker")" = "$fingerprint" ]]
+  fi
+fi
 if [[ ! -e "$pending" && -f "$marker" && ( "$(cat "$marker")" = "$fingerprint" || "$(cat "$marker")" = "$previous" ) ]] && readiness_probe=true cli release/test-state; then
   setup=false
   printf '[test-release] Installation already current; no seed, backfill or application stop\n'
@@ -72,7 +95,7 @@ if ! grep -Fxq 'WORLD_SOCKET_WAKE_HOST=world-socket' .env; then
   printf '\nWORLD_SOCKET_WAKE_HOST=world-socket\n' >> .env
   socket_env_changed=true
 fi
-if [[ "$setup" = true ]]; then
+if [[ "$setup" = true && "$resume_checked" = false ]]; then
   touch "$pending"
   stop_worker
   docker-compose stop -t 60 nginx php
