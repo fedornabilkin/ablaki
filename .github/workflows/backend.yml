@@ -2,44 +2,28 @@ name: Camp compatibility · counts only
 'on':
   workflow_dispatch:
     inputs:
-      production_audit:
-        description: Read-only release preflight
-        type: boolean
-        default: false
-      checks_only:
-        description: No release
-        type: boolean
-        default: true
-      progress_only:
-        description: Not applicable
-        type: boolean
-        default: false
-      target:
-        type: choice
-        options: [production]
-        default: production
-      economy_test:
-        type: choice
-        options: [skip]
-        default: skip
+      test_sha:
+        description: Rehearse pool change with the current test version
+        type: string
+        required: true
 permissions:
   contents: read
 jobs:
-  production_audit:
-    name: Read-only production preflight
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.production_audit && inputs.checks_only && github.ref == 'refs/heads/audit/12-camp-release-readonly' }}
+  handoff:
+    name: Rehearse test FastCGI transfer
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.test_sha == 'c46f3abfd5e2158a32a44aa2d3611651bd90d8fa' && github.ref == 'refs/heads/ops/12-atlas-handoff' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 5
-    environment: production-backend
+    environment: test-backend
     concurrency:
-      group: production-backend
+      group: test-backend
       cancel-in-progress: false
     env:
-      DEPLOY_HOST: ${{ secrets.BACKEND_DEPLOY_HOST }}
-      DEPLOY_PORT: ${{ secrets.BACKEND_DEPLOY_PORT }}
-      DEPLOY_USER: ${{ secrets.BACKEND_DEPLOY_USER }}
-      DEPLOY_SSH_KEY: ${{ secrets.BACKEND_DEPLOY_SSH_KEY }}
-      DEPLOY_KNOWN_HOSTS: ${{ secrets.BACKEND_DEPLOY_KNOWN_HOSTS }}
+      DEPLOY_HOST: ${{ secrets.TEST_BACKEND_DEPLOY_HOST }}
+      DEPLOY_PORT: ${{ secrets.TEST_BACKEND_DEPLOY_PORT }}
+      DEPLOY_USER: ${{ secrets.TEST_BACKEND_DEPLOY_USER }}
+      DEPLOY_SSH_KEY: ${{ secrets.TEST_BACKEND_DEPLOY_SSH_KEY }}
+      DEPLOY_KNOWN_HOSTS: ${{ secrets.TEST_BACKEND_DEPLOY_KNOWN_HOSTS }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -57,12 +41,15 @@ jobs:
           chmod 600 "$HOME/.ssh/deploy_key" "$HOME/.ssh/known_hosts"
           options=(-i "$HOME/.ssh/deploy_key" -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts")
 
-          # No deploy step, no server file, no inventory, log excerpt or artifact.
-          ssh "${options[@]}" -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" \
-            'cd /var/www/api.ablakin.ru && test "$(pwd -P)" = /var/www/api.ablakin.ru && test "$(git -c safe.directory=/var/www/api.ablakin.ru rev-parse HEAD)" = c4d3c1ea0d43e4a4c0a04cdf67d7b00217a253a5 && docker-compose exec -T -e PGOPTIONS=-cdefault_transaction_read_only=on php php -d display_errors=0' \
-            < deploy/world-production-inspect.php 2>/dev/null | python3 -c '
-          import json, re, sys
-          counts = json.load(sys.stdin)
-          assert counts["read_only"] == 1 and counts["pg16"] == 1
-          assert all(re.fullmatch("[a-z][a-z0-9_]+", k) and type(v) is int and v >= 0 for k, v in counts.items())
-          print("MAP_CHECK " + json.dumps(counts, separators=(",",":")))'
+          cat > /tmp/transfer <<'REMOTE'
+          set -Eeuo pipefail
+          cd /var/code/ablaki
+          sha=c46f3abfd5e2158a32a44aa2d3611651bd90d8fa
+          stage=$(mktemp -d)
+          git -c safe.directory=/var/code/ablaki archive "$sha" yii2/common/modules/world yii2/console/controllers yii2/console/world-migrations deploy/php-drain.sh | tar -xf - -C "$stage"
+          cat >"$stage/rehearse.sh" <<'SCRIPT'
+          REMOTE
+          cat deploy/atlas-live.sh >> /tmp/transfer
+          echo SCRIPT >> /tmp/transfer
+          echo 'bash "$stage/rehearse.sh" test "$sha" "$sha" "$stage"' >> /tmp/transfer
+          ssh "${options[@]}" -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" 'bash -s' < /tmp/transfer 2>/dev/null | grep -E "^(ATLAS |Old PHP requests)"
