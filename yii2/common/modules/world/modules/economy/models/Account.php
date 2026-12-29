@@ -1,6 +1,7 @@
 <?php
 namespace common\modules\world\modules\economy\models;
 
+use common\modules\world\domain\NodeProfile;
 use common\modules\world\models\Node;
 use common\modules\world\modules\economy\models\domain\AccountBalanceView;
 use common\modules\world\models\Record;
@@ -28,7 +29,7 @@ class Account extends Record
     private static function financialOwner(int $node, int $user): void
     {
         $place = Node::readable($node, $user); $place->requireOwner($user);
-        if (\common\modules\world\domain\NodeStructure::isLeaf($place->getAttributes()))
-            throw new \common\modules\world\support\GameError('PARENT_BUDGET_REQUIRED', 'У листового объекта нет собственного бюджета. Откройте родительский объект.', 422);
+        if (!NodeProfile::fromRow($place->getAttributes())->finance->hasBudget())
+            throw new \common\modules\world\support\GameError('PARENT_BUDGET_REQUIRED', 'У объекта нет собственного бюджета. Откройте родительский объект.', 422);
     }
 }

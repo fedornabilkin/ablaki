@@ -37,7 +37,7 @@ class BudgetGrants
         $source = $reader->node($input['source_node_id']); $target = $reader->node($input['destination_node_id']);
         if (!$source['has_finances'] || !$target['has_finances']) throw new GameError('PARENT_BUDGET_REQUIRED', 'Комнаты, грядки и склады используют бюджет родительского объекта.', 422);
         if ($source['id'] === $target['id'] || $source['root_id'] !== $target['root_id'] || $source['status'] !== 'active' || $target['status'] !== 'active'
-            || !$source['permissions']['storage'] || !$target['permissions']['storage']) {
+            || !$source['owned_by_me'] || !$target['owned_by_me']) {
             throw new GameError('GRANT_FORBIDDEN', 'Перевод доступен между собственными действующими объектами одного мира.', 403);
         }
         if ((new Query())->from(['n' => 'world_node'])->innerJoin(['c' => 'world_node_closure'], '[[c.ancestor_id]]=[[n.id]]')

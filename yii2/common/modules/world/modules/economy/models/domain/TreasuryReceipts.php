@@ -25,7 +25,7 @@ class TreasuryReceipts
         return (new FinanceReadSnapshot($this->db))->run(function () use ($user, $node, $page, $search, $status) {
             $this->flags->requireFlag('world_read');
             $place = (new WorldQuery($this->db, new WorldAccessPolicy($user)))->node($node);
-            if (!$place['permissions']['storage']) throw new GameError('FINANCE_OWNER_REQUIRED', 'Поступления казны доступны владельцу объекта.', 403);
+            if (!$place['owned_by_me']) throw new GameError('FINANCE_OWNER_REQUIRED', 'Поступления казны доступны владельцу объекта.', 403);
             $now = time(); $accounts = (new EconomyHierarchy($this->db))->accounts($node);
             $account = isset($accounts['treasury']) ? (int)$accounts['treasury']['id'] : null;
             $query = (new Query())->select(['r.*', 't.kind', 't.purpose', 'policy_revision' => 'h.revision', 'p.protected_seconds', 'p.loss_period_seconds', 'p.loss_rate_bps'])

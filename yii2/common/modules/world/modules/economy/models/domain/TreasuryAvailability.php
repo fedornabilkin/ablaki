@@ -1,6 +1,7 @@
 <?php
 namespace common\modules\world\modules\economy\models\domain;
 
+use common\modules\world\domain\NodeProfile;
 use yii\db\Connection;
 use yii\db\Query;
 
@@ -23,7 +24,7 @@ final class TreasuryAvailability
         $result = [];
         foreach ($rows as $row) {
             $settings = json_decode($row['defaults_json'] ?? '{}', true) ?: [];
-            $result[(int)$row['id']] = !\common\modules\world\domain\NodeStructure::isLeaf($row) && ($settings['treasury_enabled'] ?? true) === true && isset($parents[$row['id']]);
+            $result[(int)$row['id']] = NodeProfile::fromRow($row)->finance->hasBudget() && ($settings['treasury_enabled'] ?? true) === true && isset($parents[$row['id']]);
         }
         return $result;
     }

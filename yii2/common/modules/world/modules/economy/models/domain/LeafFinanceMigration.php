@@ -1,6 +1,8 @@
 <?php
 namespace common\modules\world\modules\economy\models\domain;
 
+use common\modules\world\domain\FinanceBinding;
+use common\modules\world\domain\NodeProfile;
 use common\modules\world\modules\economy\value\Money;
 use common\modules\world\support\Locks;
 use yii\db\Connection;
@@ -19,7 +21,7 @@ class LeafFinanceMigration
         $query = (new Query())->select('n.*')->from(['s' => 'economy_subject'])->innerJoin(['n' => 'world_node'], '[[n.id]]=[[s.node_id]]');
         if (!$common) $query->leftJoin(['b' => 'world_building'], '[[b.node_id]]=[[n.id]]')
             ->where(['or', ['n.node_type' => ['ROOM', 'BED']], ['b.building_kind' => 'warehouse']]);
-        $nodes = array_column(array_filter($query->all($this->db), static fn(array $node): bool => !$common || \common\modules\world\domain\NodeStructure::isLeaf($node)), 'id');
+        $nodes = array_column(array_filter($query->all($this->db), static fn(array $node): bool => !$common || NodeProfile::fromRow($node)->finance === FinanceBinding::Ancestor), 'id');
         foreach ($nodes as $node) $this->db->transaction(function () use ($node, $version) {
             $locks = new Locks($this->db); $locks->row('craft_meta', ['id' => 1]); $locks->row('world_registry', ['id' => 1]);
             $operation = md5('world.leaf-finance.' . $version . ':' . $node);
