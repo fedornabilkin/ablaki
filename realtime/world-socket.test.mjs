@@ -11,7 +11,7 @@ import { createGateway } from './world-events.mjs';
 
 if (process.argv[2] === 'realtime/serve') {
   // Isolated replacement for the gateway's private PHP pipe.
-  let high = 5;
+  let high = 5, watching = false;
   for await (const line of createInterface({ input: process.stdin })) {
     const request = JSON.parse(line);
     let data = {};
@@ -22,7 +22,15 @@ if (process.argv[2] === 'realtime/serve') {
       if (high === 6 && request.after < 6) items.push({ id: 'new:object' });
       data = { items, cursor: high, reset: false };
     }
-    if (request.action === 'changes') {
+    if (request.action === 'object') {
+      watching = true;
+      data = { items: [], cursor: high, reset: false };
+      if (high === 7 && request.after < 7) data.map_change = { version: 1, map_id: 3, revision: 7 };
+    }
+    if (request.action === 'changes' && watching) {
+      high = 7;
+      data = { high, occupancy: [], changed: [{ scope: 'map', map_id: 3, user_id: null }] };
+    } else if (request.action === 'changes') {
       high = 6;
       data = { high, occupancy: [], changed: [{ scope: 'object', user_id: null }] };
     }
@@ -87,6 +95,14 @@ if (process.argv[2] === 'realtime/serve') {
   const missed = await connect();
   missed.ws.send(JSON.stringify({ op: 'sub', key: 1, channel: 'chronicle', after: story.data.cursor }));
   assert.deepEqual((await missed.read()).data.items, [{ id: 'new:object' }]);
+  const player = await connect('3');
+  player.ws.send(JSON.stringify({ op: 'sub', key: 1, channel: 'object', node: 3, after: 6 }));
+  assert.deepEqual((await player.read()).data.items, []);
+  const purchase = dgram.createSocket('udp4');
+  try {
+    purchase.send('changed', port, '127.0.0.1');
+    assert.deepEqual((await player.read()).data.map_change, { version: 1, map_id: 3, revision: 7 });
+  } finally { purchase.close(); }
   observer.ws.send(JSON.stringify({ op: 'sub', key: 4, channel: 'inbox' }));
   assert.equal((await once(observer.ws, 'close'))[0], 1008);
 });

@@ -52,7 +52,8 @@ final class RealtimeController extends \yii\console\Controller
             $since = (int)$request['after'];
             // A large gap is repaired by normal subscription replay rather than a large fan-out list.
             $changed = $high > $since && $high - $since <= 500
-                ? (new Query())->select(['scope', 'user_id'])->distinct()->from('world_activity')
+                ? (new Query())->select(['scope', 'user_id',
+                    'map_id'=>new \yii\db\Expression("CASE WHEN scope = 'map' THEN node_id ELSE NULL END")])->distinct()->from('world_activity')
                     ->where(['between', 'id', $since + 1, $high])->all($db) : [];
             $occupancy = ($request['presence'] ?? true) && $presence->ready() ? $presence->occupancy()->all($db) : [];
             return ['high' => $high, 'changed' => $changed, 'occupancy' => $occupancy];

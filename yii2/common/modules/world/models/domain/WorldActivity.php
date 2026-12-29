@@ -129,6 +129,37 @@ class WorldActivity
         RealtimeWake::afterCommit($this->db);
     }
 
+    /** Same transaction as the purchase. No cell, payer or amount in this channel. */
+    public function mapPurchased(string $operation, int $node): void
+    {
+        if (!$this->db->getTableSchema('world_activity')) return;
+        $context = self::context($this->db, $node);
+        $this->append($operation, 'map', [
+            'type'=>'world.map.changed', 'version'=>1, 'node_id'=>$node,
+        ], $context['audience_user_id']);
+    }
+
+    /** The map revision is the last relevant publication cursor, not a command revision. */
+    private function mapChange(int $user, int $node, int $after, int $through): array
+    {
+        if ($user <= 0 || $through <= $after) return [];
+        // The parent was checked by readable(). New builds also require a visible
+        // direct child, both at publication and now. Never forward a child's ID.
+        $children = (new Query())->select('descendant_id')->from('world_node_closure')
+            ->where(['ancestor_id'=>$node, 'distance'=>1]);
+        $build = ['and', ['scope'=>'object', 'event_type'=>'world.construction.started', 'node_id'=>$children],
+            ['node_id'=>Node::visibleTo($user)->select('id')]];
+        if (isset($this->db->getTableSchema('world_activity')->columns['source_parent'])) {
+            $build[] = ['source_parent'=>$node];
+        }
+        $revision = (new Query())->from('world_activity')
+            ->where(['between', 'id', $after + 1, $through])
+            ->andWhere(['or', ['user_id'=>null], ['user_id'=>$user]])
+            ->andWhere(['or', ['scope'=>'map', 'node_id'=>$node], $build])
+            ->max('id', $this->db);
+        return $revision ? ['map_change'=>['version'=>1, 'map_id'=>$node, 'revision'=>(int)$revision]] : [];
+    }
+
     public function inboxChanged(int $user): void
     {
         if ($this->db->getTableSchema('world_activity') !== null) {
@@ -254,8 +285,11 @@ class WorldActivity
         $more = count($rows) > 30; $rows = array_slice($rows, 0, 30);
         $items = array_map([$this,'present'],$rows);
         $last = $rows ? (int)end($rows)['id'] : $high;
-        return ['items' => $items, 'spotlight'=>$sample, 'next_cursor' => $after === null && $more ? "$snapshot:$last" : null,
-            'cursor' => $after !== null && $more ? $last : $high, 'reset' => $reset,
+        $through = $after !== null && $more ? $last : $high;
+        $signal = !$reset && $after !== null && in_array($scope, ['object','world'], true)
+            ? $this->mapChange($user, $node, $after, $through) : [];
+        return $signal + ['items' => $items, 'spotlight'=>$sample, 'next_cursor' => $after === null && $more ? "$snapshot:$last" : null,
+            'cursor' => $through, 'reset' => $reset,
             'stream_enabled' => getenv($scope === 'personal' ? 'WORLD_NOTIFICATION_STREAM' : 'WORLD_ACTIVITY_STREAM') === '1',
             'server_time' => time()];
     }

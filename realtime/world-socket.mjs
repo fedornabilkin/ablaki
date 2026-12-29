@@ -95,6 +95,8 @@ async function tick() {
     for (const c of clients) for (const s of c.subs.values()) {
       if (s.channel === 'presence' && moved) refresh(c, s);
       if ((histories.has(s.channel) || s.channel === 'inbox') && (gap || state.changed.some(change => {
+        if (change.scope === 'map') return (s.channel === 'object' || s.channel === 'world') &&
+          Number(change.map_id) === s.node && (change.user_id == null || Number(change.user_id) === c.user);
         if (s.channel === 'chronicle') return change.scope === 'object' && change.user_id == null;
         if (s.channel === 'personal') return Number(change.user_id) === c.user && change.scope !== 'inbox';
         if (s.channel === 'inbox') return Number(change.user_id) === c.user && change.scope !== 'object';
@@ -133,7 +135,7 @@ async function refresh(c, s) {
       }
       const history = histories.has(s.channel);
       const fingerprint = history ? data.spotlight?.id ?? null : JSON.stringify(s.channel === 'presence' ? { ...data, server_time: undefined } : data);
-      if (history ? (!s.sent || data.items.length || data.reset || fingerprint !== s.last) : fingerprint !== s.last) {
+      if (history ? (!s.sent || data.items.length || data.map_change || data.reset || fingerprint !== s.last) : fingerprint !== s.last) {
         send(c, { key: s.key, data }); deliveries++; s.last = fingerprint;
         s.sent = true;
       }

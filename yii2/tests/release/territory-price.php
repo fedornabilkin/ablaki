@@ -19,6 +19,8 @@ use yii\db\Query;
     foreach (['whole','parts','historic'] as $mode) {
         $tx = $db->beginTransaction();
         try {
+            $events = (new Query())->from('world_activity')->where(['scope'=>'map','node_id'=>$site]);
+            $before = (int)$events->count('*', $db);
             $load(['grid'=>$grid,'entry'=>SurveyLine::entry(1,0)]);
             $rest = [];
             foreach (str_split($grid) as $i=>$state) if ($state==='1' && $i) $rest[] = ['x'=>$i%5-2,'y'=>intdiv($i,5)-2];
@@ -39,6 +41,8 @@ use yii\db\Query;
                 $money = \common\modules\world\modules\economy\value\Money::class;
                 economyCheck($money::parse($r->amount)->add($money::parse($s->amount))->decimal()===$price['remaining'],'partial and full payments agree');
             }
+            economyCheck((int)$events->count('*', $db) === $before + ($mode==='historic' ? 1 : 2),
+                'one map invalidation per confirmed purchase, none on stale quote');
             $row = (new Query())->from('world_map_cell')->where($where)->one($db);
             economyCheck($row['state']==='open' && $strip($read(9004))['grid']===SurveyLine::OWNED
                 && count($strip($read(9004))['below'])===25,'all 25 shares open the parent and 625 interiors');
