@@ -13,7 +13,7 @@ require $root.'/vendor/autoload.php';
 require $root.'/vendor/yiisoft/yii2/Yii.php';
 require $root.'/common/config/bootstrap.php';
 require $root.'/console/config/bootstrap.php';
-$config = productionDatabaseConfig(yii\helpers\ArrayHelper::merge(
+$config = productionDatabaseConfig(\yii\helpers\ArrayHelper::merge(
     require $root.'/common/config/main.php',getLocalConfig($root.'/common/config/main-local.php'),
     require $root.'/console/config/main.php',getLocalConfig($root.'/console/config/main-local.php')
 ));
