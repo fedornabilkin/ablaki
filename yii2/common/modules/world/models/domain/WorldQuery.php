@@ -71,11 +71,23 @@ class WorldQuery
             $cells = $survey->withInheritedCells($cells);
             $exploration['survey'] = $survey->projection($cells);
         }
+        $pricing = WorldMapCells::pricing($this->db, $id);
+        if ($exploration['allowed'] && $node['owned_by_me'] && $user) {
+            // Reuse the single-cell quote rules. No quote, price calculation or wallet query per tile.
+            $rings = [1 => true, 2 => true];
+            foreach ($cells as $cell) {
+                if ($cell['state'] === 'discovered') $rings[max(1, abs($cell['x']), abs($cell['y']))] = true;
+            }
+            foreach ($rings as $ring => $_) {
+                $pricing['single_prices'][] = ['ring' => $ring, 'price' =>
+                    WorldMapCells::purchasePricing($pricing, [['x' => $ring, 'y' => 0]])['total']];
+            }
+        }
         return $land + [
             'equipment_cells' => (new PlacementProvisioner($this->db))->equipmentCells($id, $user),
             'cells' => array_map(NodeCardView::cell(...), $cells),
             'can_expand' => $exploration['allowed'], 'exploration' => $exploration,
-            'pricing' => WorldMapCells::pricing($this->db, $id),
+            'pricing' => $pricing,
         ];
     }
     public function statistics(int $id): array

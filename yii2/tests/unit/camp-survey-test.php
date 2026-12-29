@@ -41,6 +41,14 @@ foreach ([[1,0],[-1,0],[0,1],[0,-1],[0,0],[2,-1],[-1,2],[2,2],[2,-2],[-2,2],[-2,
     if ($start['grid'] !== SurveyLine::entry($dx, $dy)) throw new RuntimeException('Unexpected approach');
     if (CampSurveyGrants::strip(-$x, -$y, $start['grid']) !== $indices) throw new RuntimeException('Changed existing direction');
 }
+foreach ([[1,0],[-1,0],[0,1],[0,-1]] as [$dx,$dy]) {
+    $grid = SurveyLine::entry($dx,$dy);
+    $rows = [(1-$dx).':'.(1-$dy) => ['state'=>'open']];
+    if (CampSurveyGrants::approach(1,1,[], $rows) !== [$dx,$dy]) throw new RuntimeException('Single open side ignored');
+    if (CampSurveyGrants::approach(1,1,['entry'=>$grid],[]) !== [$dx,$dy]) throw new RuntimeException('Lost recorded entry');
+    if (!SurveyLine::traversable($grid,-2*$dx,-2*$dy) || SurveyLine::traversable($grid,$dx,$dy)
+        || SurveyLine::traversable($grid,3,0)) throw new RuntimeException('Unexplored terrain is impassable');
+}
 $partial = SurveyLine::EMPTY;
 $partial[1] = '2';
 $partial[10] = '1';

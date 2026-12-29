@@ -15,7 +15,7 @@ final class CampSurveyBackfill
     public function __construct(private Connection $db) {}
 
     /** One transaction per camp. Preview and a no-op repeat perform no data writes. */
-    public function run(bool $apply = false): array
+    public function run(bool $apply = false, bool $strict = false): array
     {
         $db = $this->db;
         if (!$db->schema->getTableSchema('world_map_cell', true)->getColumn('survey_json')) {
@@ -31,11 +31,14 @@ final class CampSurveyBackfill
             foreach ($ids as $id) {
                 $last = (int)$id;
                 $nested = (bool)$db->getTransaction();
-                $db->transaction(function () use ($id, $db, $apply, $nested, &$stats) {
+                $db->transaction(function () use ($id, $db, $apply, $nested, $strict, &$stats) {
                     if ($db->driverName === 'pgsql' && !$nested) {
                         $db->createCommand($apply ? "SET LOCAL lock_timeout='2s'" : 'SET TRANSACTION READ ONLY')->execute();
                     }
                     $this->camp((int)$id, $apply, $stats);
+                    if ($strict && ($stats['short_maps'] || $stats['other_owner'])) {
+                        throw new \RuntimeException('Unexpected map shape or owner. Camp rolled back.');
+                    }
                 }, $nested || $db->driverName !== 'pgsql' ? null : Transaction::REPEATABLE_READ);
             }
         }
@@ -89,8 +92,9 @@ final class CampSurveyBackfill
                     $grid[SurveyLine::index($cell['x'], $cell['y'])] = $cell['state'] === 'open' ? '2' : '1';
                 }
             }
-            $strip = CampSurveyGrants::strip($row['x'], $row['y'], $data['grid'], $grid);
-            $realStrip = $child ? CampSurveyGrants::strip($row['x'], $row['y'], $grid, $data['grid'], $child) : $strip;
+            [$dx,$dy] = CampSurveyGrants::approach($row['x'], $row['y'], $data, $rows);
+            $strip = CampSurveyGrants::strip($dx, $dy, $data['grid'], $grid);
+            $realStrip = $child ? CampSurveyGrants::strip($dx, $dy, $grid, $data['grid'], $child) : $strip;
             // Without a saved strip, use the same fitting axis in both maps.
             if ($child && $strip !== $realStrip && array_filter($strip, static fn($i) => $data['grid'][$i] !== '2')) {
                 $strip = $realStrip;

@@ -211,10 +211,31 @@ final class WorldPresence
             || (new Query())->from('world_build_work')->where(['user_id' => $user, 'ended_at' => null])->andWhere(['>', 'last_seen_at', $now - 60])->exists($this->db);
     }
 
-    public function requireAt(int $user, int $node): void
+    /** A travel hint for an explicit start only. Never redirect an existing journey. */
+    private function sameCamp(int $user, int $from, int $to): bool
+    {
+        if (!$from || !$this->db->getTableSchema('world_node')->getColumn('plot_kind')) return false;
+        $visible = \common\modules\world\models\Node::visibleTo($user);
+        if ((int)(clone $visible)->andWhere(['id' => [$from, $to]])->count() !== 2) return false;
+        $ancestors = (new Query())->select(['c.descendant_id', 'c.ancestor_id'])->from(['c'=>'world_node_closure'])
+            ->innerJoin(['n'=>'world_node'], 'n.id=c.ancestor_id')
+            ->where(['c.descendant_id'=>[$from,$to], 'n.plot_kind'=>'campsite', 'n.node_type'=>'PLOT', 'n.status'=>'active'])
+            ->orderBy('c.distance')->all($this->db);
+        $camp = [];
+        foreach ($ancestors as $row) $camp[$row['descendant_id']] ??= $row['ancestor_id'];
+        return isset($camp[$from], $camp[$to]) && $camp[$from] === $camp[$to];
+    }
+
+    public function requireAt(int $user, int $node, bool $starting = false): void
     {
         if (!$this->timed()) return;
         $current = $this->current($user);
-        if ($current['node_id'] !== $node) throw new GameError('TRAVEL_REQUIRED', 'Для этого действия персонажу нужно дойти до объекта.', 409, ['node_id' => $node]);
+        if ($current['node_id'] === $node) return;
+        $details = ['node_id' => $node];
+        if ($starting && empty($current['journey']) && $this->sameCamp($user, (int)$current['node_id'], $node)
+            && !$this->working($user, time())) {
+            $details['local_revision'] = $current['revision'];
+        }
+        throw new GameError('TRAVEL_REQUIRED', 'Для этого действия персонажу нужно дойти до объекта.', 409, $details);
     }
 }

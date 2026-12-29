@@ -107,6 +107,10 @@ function checkBuildCommands(Connection $db, int $id, int $node): void
         checkSlotRollback($db, 'world_builder', 'world_build_work', $start);
         $active = $start();
         $work = $active->work;
+        $shiftEvents = (new \yii\db\Query())->from('game_outbox')->where(['event_type'=>'world.character.activity','user_id'=>9001]);
+        $startedEvents = $shiftEvents->count('*', $db);
+        economyCheck($startedEvents > 0 && $start()->work->id === $work->id && $shiftEvents->count('*', $db) === $startedEvents,
+            'replaying the same start does not publish a second worker activity');
         economyCheck($active->build->id === $id && $active->changed_node_ids === [$node] && $work->build_id === $id
             && $work->user_id === 9001 && !isset($work->ended_at) && worldRead('builds/active', 'craft-test')->build->id === $id,
             'active project agrees with the builder receipt');

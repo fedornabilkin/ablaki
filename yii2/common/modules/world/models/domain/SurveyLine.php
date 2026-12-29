@@ -21,6 +21,12 @@ final class SurveyLine
         return $grid;
     }
 
+    /** Unknown squares never contribute to a crossing, even in an incomplete historical grid. */
+    public static function traversable(string $grid, int $x, int $y): bool
+    {
+        return max(abs($x), abs($y)) <= 2 && in_array($grid[self::index($x, $y)] ?? '0', ['1','2'], true);
+    }
+
     /** Prefer the starting centre, then a completed line. Tie breaks must be stable across quote and execution. */
     public static function approach(array $cells, int $x, int $y): array
     {
@@ -37,7 +43,7 @@ final class SurveyLine
             $grid = $cell['grid'] ?? self::EMPTY;
             $count = 0;
             foreach ([-2, -1, 0, 1, 2] as $i) {
-                if ($grid[self::index($dx * $i, $dy * $i)] !== '0') $count++;
+                if (self::traversable($grid, $dx * $i, $dy * $i)) $count++;
             }
             if ($count === 5) return ['entry' => self::entry($dx, $dy)];
             if ($count <= $best) continue;

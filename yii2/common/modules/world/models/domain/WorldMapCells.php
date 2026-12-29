@@ -207,7 +207,7 @@ class WorldMapCells
                         (new CanonicalInventory($store))->change($user, $item, -($terms['elixir_quantity'] ?? 1));
                     }
                     if (empty($payload['path'])) foreach ($payload['cells'] as $i => $point) {
-                        $extra = isset($terms['entries'][$i]) ? ['survey_json' => json_encode(['grid' => $terms['entries'][$i]], JSON_THROW_ON_ERROR)] : [];
+                        $extra = isset($terms['entries'][$i]) ? ['survey_json' => json_encode(['grid' => $terms['entries'][$i], 'entry' => $terms['entries'][$i]], JSON_THROW_ON_ERROR)] : [];
                         $this->db->createCommand()->insert('world_map_cell', ['parent_id' => $payload['node_id']] + $point + $extra + [
                             'state' => 'discovered', 'price' => '0.0000', 'operation_id' => $operation, 'created_at' => time(), 'updated_at' => time(),
                         ])->execute();

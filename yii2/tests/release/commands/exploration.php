@@ -58,6 +58,32 @@ return static function (WorldCommandCases $api): void {
             (new \common\modules\world\models\domain\PlacementProvisioner($db))->openObjectMap($node);
             return $node;
         };
+        foreach ([[1,0],[-1,0],[0,1],[0,-1]] as [$dx,$dy]) {
+            $side = $db->beginTransaction();
+            try {
+                $where = ['parent_id'=>$site, 'x'=>$dx, 'y'=>$dy];
+                $entry = \common\modules\world\models\domain\SurveyLine::entry($dx,$dy);
+                $values = ['state'=>'open','survey_json'=>json_encode(['grid'=>$entry,'entry'=>$entry])];
+                if (!$db->createCommand()->update('world_map_cell',$values,$where)->execute()) {
+                    $db->createCommand()->insert('world_map_cell',$values+$where+['created_at'=>time(),'updated_at'=>time()])->execute();
+                }
+                $test = $make(Node::requireOne($site), 'side-test', ['x'=>$dx,'y'=>$dy]);
+                $rows = (new \yii\db\Query())->from('world_map_cell')->where(['parent_id'=>$test->id])->all($db);
+                economyCheck(count($rows) === 3 && !array_filter($rows,static fn($p) => $p['state']!=='open'
+                    || $entry[12+$p['x']+5*$p['y']]!=='2' || (float)$p['price']!==0.0), 'three granted positions face the origin after construction');
+                $presence = new \common\modules\world\models\domain\WorldPresence($db);
+                if ($presence->timed()) {
+                    $db->createCommand()->delete('world_presence',['user_id'=>9004])->execute();
+                    $db->createCommand()->insert('world_presence',['user_id'=>9004,'node_id'=>$site,'revision'=>9,'seen_at'=>time()])->execute();
+                    foreach ([$test->id=>true,$api->city()=>false] as $dest=>$local) {
+                        try { $presence->requireAt(9004,$dest,true); throw new RuntimeException('Expected travel'); }
+                        catch (\common\modules\world\support\GameError $e) {
+                            economyCheck($e->reason==='TRAVEL_REQUIRED' && (($e->details['local_revision']??null)===9)===$local, 'only a local start offers an exact automatic revision');
+                        }
+                    }
+                }
+            } finally { $side->rollBack(); }
+        }
         $child = $make(Node::requireOne($site), 'survey-one', $point);
         $states = static fn ($id) => array_count_values((new \yii\db\Query())->select('state')->from('world_map_cell')
             ->where(['parent_id' => $id])->column($db));
