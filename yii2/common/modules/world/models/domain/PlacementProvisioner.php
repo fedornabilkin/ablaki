@@ -84,6 +84,7 @@ class PlacementProvisioner
     {
         if (!$this->db->getTransaction()) throw new \LogicException('Map provisioning requires a transaction.');
         if ($node->status !== 'active' || (new Query())->from('world_map_cell')->where(['parent_id' => $node->id])->exists($this->db)) return;
+        if (CampSurvey::forNode($this->db, $node->getAttributes())?->provision()) return;
         $x = max((int)$node->map_origin_x, min(0, (int)$node->map_origin_x + (int)$node->map_width - 1));
         $y = max((int)$node->map_origin_y, min(0, (int)$node->map_origin_y + (int)$node->map_height - 1));
         $this->db->createCommand()->insert('world_map_cell', ['parent_id' => $node->id, 'x' => $x, 'y' => $y,

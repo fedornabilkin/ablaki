@@ -121,6 +121,55 @@ final class EconomyGameplay
         }
         throw new RuntimeException('Night job fixture did not settle.');
     }
+    private function explorer(string $action): void
+    {
+        $service = new \common\modules\world\modules\progression\models\domain\WorldProgression(
+            $this->db, $this->flags, new WorldAccessPolicy($this->user));
+        $input = ['profession_id' => (int)(new Query())->select('id')->from('profession')->where(['code' => 'explorer'])->scalar($this->db)];
+        $q = $service->preview($this->user, $action, $input);
+        $service->execute($this->user, $action, $input, bin2hex(random_bytes(16)), $q['quote_id'], (array)$q['expected_revisions']);
+    }
+
+    private function mapAction(string $code, string $action, array $cells, bool $elixir = false, array $path = []): void
+    {
+        $service = new WorldMapCells($this->db, $this->flags, new WorldAccessPolicy($this->user));
+        $points = array_map(static fn ($p) => ['x' => $p[0], 'y' => $p[1]], $cells);
+        $input = $service->input($this->nodes[$code], ['cells' => $points, 'top_up' => true, 'use_elixir' => $elixir, 'path' => $path]);
+        $q = $service->preview($this->user, $input, $action);
+        $service->execute($this->user, bin2hex(random_bytes(16)), $input, $q['quote_id'], (array)$q['expected_revisions'], $action);
+    }
+
+    /** The historical route prices eight cells together. Both purchases of four retain its bulk discount. */
+    private function firstRing(array $cells, string $action): void
+    {
+        $site = 'starter-site';
+        $sides = array_filter($cells, static fn ($p) => abs($p[0]) + abs($p[1]) === 1);
+        $corners = array_diff_key($cells, $sides);
+        if ($action === 'explore') {
+            $this->explorer('enroll');
+            // Earn enough experience through normal commands to explore outer cells without extra supplies.
+            foreach ($sides as $point) $this->mapAction($site, 'explore', [$point]);
+            $this->explorer('level-up');
+            return;
+        }
+        $this->mapAction($site, 'buy', $sides);
+        $line = function (int $x, int $y, int $dx, int $dy) use ($site) {
+            $path = [compact('x', 'y')];
+            $this->mapAction($site, 'explore', [[$dx, $dy]], false, $path);
+            $this->mapAction($site, 'explore', [[2 * $dx, 2 * $dy]], false, $path);
+        };
+        // Open both side exits to the corners, then the exits used on later days, before building.
+        foreach ([-1, 1] as $sign) {
+            $line(0, $sign, -1, 0);
+            $line(0, $sign, 1, 0);
+            $line($sign, 0, $sign, 0);
+        }
+        $line(0, 1, 0, 1);
+        $this->mapAction($site, 'explore', $corners);
+        $this->mapAction($site, 'buy', $corners);
+        $line(1, 1, 1, 0);
+    }
+
     public function steps(array $steps): void {
         foreach ($steps as $number => $step) {
             $action = $step['action']; $code = $step['code'] ?? ''; $quantity = $step['quantity'] ?? 1;
@@ -146,9 +195,8 @@ final class EconomyGameplay
             elseif ($action === 'day') { Clock::$at = $this->start + ($quantity - 1) * 86400; $this->nightJobs(); }
             elseif ($action === 'lodge') { $service = new WorldHousing($this->db, $this->flags); $input = ['node_id' => $this->nodes[$code]]; $q = $service->preview($this->user, $input, 'lodge'); $service->execute($this->user, bin2hex(random_bytes(16)), $input, $q['quote_id'], (array)$q['expected_revisions'], 'lodge'); }
             elseif ($action === 'explore' || $action === 'buy') {
-                $service = new WorldMapCells($this->db, $this->flags, new WorldAccessPolicy($this->user));
-                $input = $service->input($this->nodes[$code], ['cells' => array_map(function ($cell) { return ['x' => $cell[0], 'y' => $cell[1]]; }, $step['cells']), 'top_up' => true, 'use_elixir' => $step['use_elixir'] ?? false]);
-                $q = $service->preview($this->user, $input, $action); $service->execute($this->user, bin2hex(random_bytes(16)), $input, $q['quote_id'], (array)$q['expected_revisions'], $action);
+                if ($code === 'starter-site' && count($step['cells']) === 8) $this->firstRing($step['cells'], $action);
+                else $this->mapAction($code, $action, $step['cells'], $step['use_elixir'] ?? false);
             } elseif ($action === 'grant') {
                 $service = new \common\modules\world\modules\economy\models\domain\BudgetGrants($this->db, $this->flags);
                 $input = ['source_node_id' => $this->nodes[$step['source']], 'destination_node_id' => $this->nodes[$step['destination']], 'amount' => $step['amount_cr'], 'purpose' => 'Own infrastructure development'];

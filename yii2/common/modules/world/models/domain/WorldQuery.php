@@ -45,11 +45,14 @@ class WorldQuery
         $rows = $query->orderBy(['n.position' => SORT_ASC, 'n.id' => SORT_ASC])->offset(($page - 1) * $size)->limit($size)->all($this->db);
         return ['items' => $this->present($rows), '_meta' => ['totalCount' => $total, 'pageCount' => (int)ceil($total / $size), 'currentPage' => $page, 'perPage' => $size]];
     }
-    private function mapDetails(array $node, array $path): array
+    private function mapDetails(array $node, array $path, array $record): array
     {
         $id = $node['id'];
         $user = $this->policy->userId();
-        $cells = (new Query())->select(['x', 'y', 'state', 'created_at'])->from('world_map_cell')->where(['parent_id' => $id])
+        $survey = $node['owned_by_me'] && $user ? CampSurvey::forNode($this->db, $record) : null;
+        $fields = ['x', 'y', 'state', 'created_at'];
+        if ($survey) $fields[] = 'survey_json';
+        $cells = (new Query())->select($fields)->from('world_map_cell')->where(['parent_id' => $id])
             ->orderBy(['x' => SORT_ASC, 'y' => SORT_ASC])->all($this->db);
         $exploration = (new MapExploration($this->db))->state([
             'id' => $id, 'node_type' => $node['type'], 'owner_user_id' => $node['owned_by_me'] ? $user : null,
@@ -58,12 +61,16 @@ class WorldQuery
         $terrain = WorldTerrain::focus($path);
         $land = [];
         if ($terrain !== null) {
-            $survey = [];
+            $edges = [];
             foreach ($cells as $cell) {
                 $x = (int)$cell['x']; $y = (int)$cell['y'];
-                if (max(abs($x), abs($y)) === 2) $survey[] = [$x, $y, (int)$cell['created_at']];
+                if (max(abs($x), abs($y)) === 2) $edges[] = [$x, $y, (int)$cell['created_at']];
             }
-            $land = ['terrain' => ['version' => 1, 'tiles' => $terrain, 'survey' => $survey]];
+            $land = ['terrain' => ['version' => 1, 'tiles' => $terrain, 'survey' => $edges]];
+        }
+        if ($survey && $exploration['allowed']) {
+            $cells = $survey->withInheritedCells($cells);
+            $exploration['survey'] = $survey->projection($cells);
         }
         return $land + [
             'equipment_cells' => (new PlacementProvisioner($this->db))->equipmentCells($id, $user),
@@ -96,7 +103,7 @@ class WorldQuery
         $rows = array_column(array_merge($breadcrumbs, $siblings, $children, [$node]), null, 'id');
         $cards = array_column($this->present(array_values($rows)), null, 'id');
         $root = (int)($breadcrumbs[0]['id'] ?? $id);
-        $visitor = $pathOnly ? new WorldSnapshotVisitor(null, []) : new WorldSnapshotVisitor($id, $this->mapDetails($cards[$id], $breadcrumbs));
+        $visitor = $pathOnly ? new WorldSnapshotVisitor(null, []) : new WorldSnapshotVisitor($id, $this->mapDetails($cards[$id], $breadcrumbs, $node));
         return WorldComposite::tree($cards, $root)->accept($visitor);
     }
 
