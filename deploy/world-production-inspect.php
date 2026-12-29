@@ -65,6 +65,34 @@ SELECT (to_regclass('world_player_day') IS NOT NULL)::int AS day_table,
     (SELECT count(*) FROM world_node n WHERE n.node_type='PLOT' AND n.plot_kind='campsite' AND n.status='active'
         AND n.root_id IS DISTINCT FROM (SELECT active_world_id FROM world_registry WHERE id=1)) AS outside_active_world
 SQL)->queryOne();
+    // Check ID allocation without calling nextval or changing a sequence.
+    $report += $db->createCommand(<<<'SQL'
+WITH target AS (
+    SELECT pg_get_serial_sequence('world_map_cell','id')::regclass AS seq,
+        COALESCE(max(id),0) AS highest FROM world_map_cell
+), identity_source AS (
+    SELECT s.last_value,s.increment_by,s.cache_size,s.cycle,t.highest,s.max_value
+    FROM target t JOIN pg_class c ON c.oid=t.seq
+    JOIN pg_namespace n ON n.oid=c.relnamespace
+    JOIN pg_sequences s ON s.schemaname=n.nspname AND s.sequencename=c.relname
+)
+SELECT (SELECT count(*) FROM identity_source) AS sequence_found,
+    (SELECT count(*) FROM identity_source WHERE last_value>=highest AND increment_by=1 AND cache_size=1
+        AND NOT cycle AND max_value-last_value>=200000) AS sequence_safe,
+    (SELECT count(*) FROM pg_index i WHERE i.indrelid='world_map_cell'::regclass AND i.indisvalid
+        AND i.indisunique AND i.indpred IS NULL AND i.indnkeyatts=3 AND
+        (SELECT array_agg(a.attname::text ORDER BY a.attname) FROM pg_attribute a
+        WHERE a.attrelid=i.indrelid AND a.attnum=ANY(i.indkey))=ARRAY['parent_id','x','y']) AS unique_cell_indexes,
+    (SELECT count(*) FROM world_node n LEFT JOIN world_node p ON p.id=n.parent_id
+        WHERE n.status='active' AND n.node_type='PLOT' AND n.plot_kind='campsite'
+        AND (p.node_type IS DISTINCT FROM 'SETTLEMENT' OR p.status IS DISTINCT FROM 'active'
+            OR n.position_x NOT BETWEEN -2 AND 2 OR n.position_y NOT BETWEEN -2 AND 2)) AS odd_camp_parent,
+    (SELECT count(*) FROM world_map_cell c JOIN world_node n ON c.parent_id=n.id
+        WHERE n.status='active' AND n.node_type='PLOT' AND n.plot_kind='campsite' AND c.price>0) AS paid_l5,
+    (SELECT count(*) FROM world_map_cell c JOIN world_node n ON c.parent_id=n.id
+        WHERE n.status='active' AND n.node_type='PLOT' AND n.plot_kind='campsite'
+            AND (c.x IS NULL OR c.y IS NULL OR c.state IS NULL)) AS null_camp_cells
+SQL)->queryOne();
     // Technical coordinates stay in memory on the database host. Only aggregate counters leave this process.
     $nodes = $db->createCommand(<<<'SQL'
 WITH RECURSIVE maps AS (
@@ -94,7 +122,7 @@ SQL)->queryAll();
 } finally {
     $db->createCommand('ROLLBACK')->execute();
 }
-$report += array_fill_keys(explode(' ', 'camps camp_no_owner camp_empty camp_without_center camp_open camp_discovered corner_cells l5_outside l6_outside l7_outside nonstandard_l5 nonstandard_l6 nonstandard_l7 no_fit_l6 no_full_axis_l6 shifted_rooms active_same_owner_rooms foreign_l6 foreign_l7 pending_l6 duplicate_anchor bad_footprint footprint_overlap footprint_outside anchor_without_open item_overlap item_outside item_not_open real_map_strips projected_strips existing_in_strip new_in_strip complete_strips incomplete_rooms saved_l7_open'), 0);
+$report += array_fill_keys(explode(' ', 'camps camp_no_owner camp_empty camp_without_center camp_open camp_discovered corner_cells l5_outside l6_outside l7_outside nonstandard_l5 nonstandard_l6 nonstandard_l7 no_fit_l6 no_full_axis_l6 shifted_rooms active_same_owner_rooms foreign_l6 foreign_l7 pending_l6 duplicate_anchor bad_footprint footprint_overlap footprint_outside anchor_without_open item_overlap item_outside item_not_open real_map_strips projected_strips other_footprint_with_strip open_l6 discovered_l6 promoted_l6 inserted_l6 saved_open_in_rooms existing_in_strip new_in_strip complete_strips incomplete_rooms saved_l7_open'), 0);
 $byId = array_column($nodes, null, 'id');
 $fits = static fn($n,$x,$y) => $x >= $n['map_origin_x'] && $y >= $n['map_origin_y']
     && $x < $n['map_origin_x']+$n['map_width'] && $y < $n['map_origin_y']+$n['map_height'];
@@ -106,6 +134,7 @@ foreach ($nodes as $n) {
     foreach ($cells[$id] ?? [] as $key=>$state) {
         [$x,$y] = array_map('intval',explode(':',$key));
         if (max(abs($x),abs($y))>2) $report['l'.$lvl.'_outside']++;
+        if ($lvl===6 && in_array($state,['open','discovered'],true)) $report[$state.'_l6']++;
         if ($lvl===7 && $state==='open') $report['saved_l7_open']++;
     }
     if ($lvl===5) {
@@ -156,6 +185,7 @@ foreach ($nodes as $n) {
         if (abs($x)===2 && abs($y)===2) $report['corner_cells']++;
         $child = $children[$id][$key]??null;
         if (!$child || $child['status']!=='active' || $child['foreign_owner'] || $n['no_owner'] || ($child['node_type']==='PLOT' && $child['plot_kind']==='campsite')) {
+            if (!$child && isset($tiles[$id][$key])) ++$report['other_footprint_with_strip'];
             $report['projected_strips']++;
             $report['new_in_strip']+=3;
             continue;
@@ -177,9 +207,13 @@ foreach ($nodes as $n) {
             [$u,$v]=array_map('intval',explode(':',$p));
             if (!$fits($child,$u,$v)) continue;
             $report[($cells[$child['id']][$p]??null)==='open' ? 'existing_in_strip' : 'new_in_strip']++;
+            $prior=$cells[$child['id']][$p]??null;
+            if ($prior===null) ++$report['inserted_l6'];
+            if ($prior==='discovered') ++$report['promoted_l6'];
             $room=$children[$child['id']][$p]??null;
             if ($room && !$room['foreign_owner'] && $room['status']==='active') {
                 ++$report['active_same_owner_rooms'];
+                $report['saved_open_in_rooms'] += count(array_filter($cells[$room['id']]??[],static fn($s)=>$s==='open'));
                 if (!$fits($room,-2,-2) || !$fits($room,2,2)) {
                     ++$report['incomplete_rooms'];
                     if ($room['map_width']==5 && $room['map_height']==5) ++$report['shifted_rooms'];
