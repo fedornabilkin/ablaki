@@ -63,6 +63,11 @@ try {
     $craftStore = new \common\modules\world\modules\craft\models\domain\CraftStorage($db); $craftStore->operationId = $operation;
     $craftStore->move($freshUser, $bedItem, 1);
     $options = $storage->placementOptions($freshUser, $id, ['x' => 0, 'y' => 0]);
+    economyCheck(!array_filter($options['items'], static fn($item)=>$item['available']), 'the building reserves its centre against new items');
+    $yard = (new Query())->select(['x','y'])->from('world_map_cell')->where(['parent_id'=>$id,'state'=>'open'])
+        ->andWhere(['not',['x'=>0,'y'=>0]])->orderBy('id')->one($db);
+    economyCheck((bool)$yard,'a terminal yard has an open place on the approach');
+    $options = $storage->placementOptions($freshUser, $id, $yard);
     $choice = array_values(array_filter($options['items'], static fn($item) => $item['name'] === $bedItem['name'] && $item['available']))[0];
     $quote = $storage->preview($freshUser, $choice['input']); $key = bin2hex(random_bytes(16));
     $placed = $storage->transfer($freshUser, $key, $choice['input'], $quote['quote_id'], (array)$quote['expected_revisions']);
