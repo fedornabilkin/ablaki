@@ -83,8 +83,13 @@ class WorldQuery
                     WorldMapCells::purchasePricing($pricing, [['x' => $ring, 'y' => 0]])['total']];
             }
         }
+        $equipment = (new PlacementProvisioner($this->db))->equipmentCells($id, $user);
+        $parent = $path[count($path)-2] ?? null;
+        if ($parent && ($parent['plot_kind'] ?? null) === 'campsite') {
+            $land['centre_node_id'] = (new TerritoryCentre($this->db))->binding($record, $parent, $cells, $equipment);
+        }
         return $land + [
-            'equipment_cells' => (new PlacementProvisioner($this->db))->equipmentCells($id, $user),
+            'equipment_cells' => $equipment,
             'cells' => array_map(NodeCardView::cell(...), $cells),
             'can_expand' => $exploration['allowed'], 'exploration' => $exploration,
             'pricing' => $pricing,
