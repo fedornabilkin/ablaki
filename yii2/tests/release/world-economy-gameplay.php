@@ -143,11 +143,11 @@ final class EconomyGameplay
             $json = (new Query())->select('survey_json')->from('world_map_cell')->where(['parent_id'=>$this->nodes[$site]]+$p)->scalar($this->db);
             $grid = json_decode($json,true,16,JSON_THROW_ON_ERROR)['grid'];
             economyCheck(substr_count($grid,'2')===3,'entry leaves 22 discoveries before a full purchase');
-            foreach ([1,2] as $radius) {
+            foreach ([1,2,3] as $radius) {
                 $points = [];
                 foreach (str_split($grid) as $i=>$state) {
                     $a = $i%5-2; $b = intdiv($i,5)-2;
-                    if ($state==='0' && max(abs($a),abs($b))===$radius) $points[] = [$a,$b];
+                    if ($state==='0' && (abs($a)+abs($b)===4 ? 3 : max(abs($a),abs($b)))===$radius) $points[] = [$a,$b];
                 }
                 $this->mapAction($site,'explore',$points,false,[$p]);
             }
