@@ -250,6 +250,7 @@ class WorldMapCells
                     + ['cells' => $cells, 'cell' => $cells[0], 'amount' => $terms['price'], 'currency' => 'Cr'];
                 if (!empty($terms['auto_open'])) $result['auto_open'] = true;
                 if (!empty($payload['path'])) $result['path'] = $payload['path'];
+                if ($action === 'buy') (new WorldActivity($this->db))->mapPurchased($operation, (int)$payload['node_id']);
                 $bus->emit($operation, $user, 'world.map.' . $action, $result + ['transfer_id' => $transfer]);
                 return $result;
             });

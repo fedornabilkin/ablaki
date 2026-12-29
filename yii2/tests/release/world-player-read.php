@@ -290,4 +290,30 @@ $db->transaction(fn() => $feed->consume($meal, $serving));
 $invitations = $feed->history(2, 'object', 3, null, $mealCursor)['items'];
 $check(count($invitations) === 1 && $invitations[0]['rank'] === 2 && $invitations[0]['meal_code'] === 'breakfast' && $invitations[0]['unit_price'] === '8.0000'
     && $invitations[0]['ends_at'] === 200 && !isset($invitations[0]['wallet']) && $feed->history(2, 'world', 1, null, $mealCursor)['items'] === [], 'settlement receives one actionable meal invitation without publishing any private wallet facts');
+$start = $feed->history(2, 'object', 3)['cursor'];
+$publish(4, 'world.construction.started', 'public-build');
+$page = $feed->history(2, 'object', 3, null, $start);
+$check(($page['map_change'] ?? null) === ['version'=>1,'map_id'=>3,'revision'=>$start+1], 'new visible child invalidates exactly its parent map');
+$check(!isset($feed->history(2, 'object', 2, null, $start)['map_change']), 'ancestor does not receive a map change');
+$start = $page['cursor'];
+$publish(8, 'world.construction.started', 'private-build');
+$check(!isset($feed->history(2, 'object', 3, null, $start)['map_change']), 'hidden child is not advertised');
+$check(isset($feed->history(1, 'object', 3, null, $start)['map_change']), 'owner sees their private placement');
+$start = $feed->history(2, 'object', 3)['cursor'];
+$buy = fn() => $feed->mapPurchased('test-buy', 3);
+$db->transaction($buy);
+$db->transaction($buy);
+foreach ([1, 2] as $viewer) {
+    $page = $feed->history($viewer, 'object', 3, null, $start);
+    $check($page['items'] === [] && $page['cursor'] === $start+1 && $page['map_change'] === ['version'=>1,'map_id'=>3,'revision'=>$start+1], 'one committed purchase signal without details or story');
+    $check(!isset($feed->history($viewer, 'object', 3, null, $page['cursor'])['map_change']), 'no replay past cursor');
+}
+$trial = $db->beginTransaction();
+$feed->mapPurchased('rollback', 3);
+$trial->rollBack();
+$check(!isset($feed->history(2, 'object', 3, null, $start+1)['map_change']), 'rollback remains invisible');
+$db->transaction(fn() => $feed->mapPurchased('private-buy', 8));
+$db->createCommand()->update('world_node', ['visibility'=>'public'], ['id'=>8])->execute();
+$check(!isset($feed->history(2, 'object', 8, null, $start)['map_change']), 'opening a branch does not publish private purchases');
+$check(!isset($feed->history(2, 'object', 3, null, $start-1)['items'][0]), 'private placement stays private after opening');
 echo "World player read: $checks checks passed.\n";
