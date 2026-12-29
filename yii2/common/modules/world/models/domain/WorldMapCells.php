@@ -99,6 +99,9 @@ class WorldMapCells
         $survey = CampSurvey::forNode($this->db, $node);
         $entries = [];
         $free = $survey?->level === 7;
+        if ($free && $node['node_type'] === 'BED' && empty($node['unlocked'])) {
+            throw new GameError('BED_UNAVAILABLE', 'Откройте грядку в огороде, чтобы работать с её картой.', 422);
+        }
         if ($free && $action === 'buy') throw new GameError('MAP_CELL_INCLUDED', 'На седьмом уровне ячейки приобретаются при исследовании бесплатно.', 422);
         $interior = $survey?->inheritedInterior();
         if (!empty($input['path'])) {
