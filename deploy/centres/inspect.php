@@ -23,7 +23,7 @@ $app->setModule('user',['class'=>\dektrium\user\Module::class]);
 $app->setModule('world',['class'=>\common\modules\world\Module::class]);
 $db->createCommand('SET default_transaction_read_only=on')->execute();
 $tx=$db->beginTransaction(\yii\db\Transaction::REPEATABLE_READ);
-$db->createCommand('SET TRANSACTION READ ONLY')->execute();
+$db->createCommand('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')->execute();
 $db->createCommand("SET LOCAL lock_timeout='400ms'")->execute();
 $db->createCommand("SET LOCAL statement_timeout='5s'")->execute();
 $db->createCommand("SET LOCAL idle_in_transaction_session_timeout='8s'")->execute();

@@ -27,7 +27,7 @@ permissions:
 jobs:
   production_audit:
     name: Read-only production preflight
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.production_audit && inputs.checks_only && !inputs.progress_only && inputs.target == 'production' && inputs.economy_test == 'skip' && github.ref == 'refs/heads/audit/12-centres-release' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.production_audit && inputs.checks_only && !inputs.progress_only && inputs.target == 'production' && inputs.economy_test == 'skip' && github.ref == 'refs/heads/audit/12-yard-verify' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     environment: production-backend
@@ -59,7 +59,7 @@ jobs:
 
           # No deploy step, no server file, no inventory, log excerpt or artifact.
           bash deploy/centres/bundle.sh | ssh "${options[@]}" -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" \
-            'cd /var/www/api.ablakin.ru && test "$(pwd -P)" = /var/www/api.ablakin.ru && test "$(git -c safe.directory=/var/www/api.ablakin.ru rev-parse HEAD)" = 13cb7d3d296b602ba2b8d26a9ab79524d148cca4 && docker-compose exec -T -e PGOPTIONS=-cdefault_transaction_read_only=on php php -d display_errors=0' \
+            'cd /var/www/api.ablakin.ru && test "$(pwd -P)" = /var/www/api.ablakin.ru && test "$(git -c safe.directory=/var/www/api.ablakin.ru rev-parse HEAD)" = c97d43e10b822c9091c2fc4d51bb9e8cfa1fedec && test ! -e yii2/common/runtime/financial-maintenance/paused && test ! -e yii2/common/runtime/financial-maintenance/world-release.pending && python3 -B deploy/postgresql/environment.py verify-live c97d43e10b822c9091c2fc4d51bb9e8cfa1fedec </dev/null >/dev/null && docker-compose exec -T php service cron status </dev/null >/dev/null && docker-compose exec -T -e PGOPTIONS=-cdefault_transaction_read_only=on php php -d display_errors=0' \
             2>/dev/null | python3 -c '
           import json, re, sys
           counts = json.load(sys.stdin)
