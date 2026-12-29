@@ -5,7 +5,7 @@ define('YII_ENABLE_ERROR_HANDLER',false);
 define('YII_ENV','prod');
 set_exception_handler(static function (Throwable $e): void {
     $guard = $e instanceof LogicException && preg_match('/^centres\.[a-z_]+$/D',$e->getMessage()) ? $e->getMessage() : 'unavailable';
-    echo json_encode(['guard'=>$guard]),"\n";
+    echo json_encode(['guard'=>$guard,'source'=>(basename($e->getFile())==='Standard input code' ? (int)$e->getLine() : 0)]),"\n";
     exit(1);
 });
 $root = '/web/yii2';

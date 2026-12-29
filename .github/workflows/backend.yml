@@ -63,7 +63,7 @@ jobs:
             2>/dev/null | python3 -c '
           import json, re, sys
           counts = json.load(sys.stdin)
-          if re.fullmatch("centres[.][a-z_]+|unavailable", str(counts.get("guard"))): print(counts["guard"])
+          if re.fullmatch("centres[.][a-z_]+|unavailable", str(counts.get("guard"))): print(counts["guard"],int(counts.get("source",0)))
           assert counts["read_only"] == 1 and counts["pg16"] == 1
           assert all(re.fullmatch("[a-z][a-z0-9_]+", k) and type(v) is int and v >= 0 for k, v in counts.items())
           print("CENTRES_CHECK " + json.dumps(counts, separators=(",",":")))'
