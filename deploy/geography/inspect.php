@@ -27,7 +27,7 @@ $report = $db->createCommand("SELECT (current_setting('transaction_read_only')='
     (current_setting('server_version_num')::int/10000=16)::int AS pg16,
     (current_database()='ablaki_production')::int AS expected_db")->queryOne();
 if (array_sum($report)!==3) throw new LogicException('country.connection');
-$plan = (new CountryTransfer($db))->run(2);
+$plan = (new CountryTransfer($db))->run(1);
 unset($plan['preview']);
 $report += $db->createCommand("SELECT
     count(*) FILTER(WHERE node_type='REGION' AND map_width=5 AND map_height=5 AND map_origin_x=-2 AND map_origin_y=-2) standard_regions,
@@ -35,4 +35,20 @@ $report += $db->createCommand("SELECT
     count(*) FILTER(WHERE node_type='SETTLEMENT' AND map_width=5 AND map_height=5 AND map_origin_x=-2 AND map_origin_y=-2) standard_towns,
     count(*) FILTER(WHERE plot_kind='campsite' AND map_width=5 AND map_height=5 AND map_origin_x=-2 AND map_origin_y=-2) standard_camps
     FROM world_node WHERE root_id=(SELECT active_world_id FROM world_registry WHERE id=1) AND status='active'")->queryOne();
+$report += $db->createCommand(<<<'SQL'
+WITH w AS (SELECT active_world_id AS id FROM world_registry WHERE id=1),
+towns AS (SELECT n.id,n.code,n.plot_limit,a.id acct FROM w JOIN world_node n ON n.root_id=w.id
+ JOIN economy_subject s ON s.node_id=n.id JOIN economy_account a ON a.subject_id=s.id AND a.role='budget' AND a.currency='Cr'
+ WHERE n.status='active' AND n.node_type='SETTLEMENT'),
+contrib AS (SELECT t.code,sum(e.amount) paid FROM towns t JOIN economy_transfer e ON t.acct=e.destination_account_id WHERE e.kind='personal_investment' GROUP BY t.code)
+SELECT (SELECT count(*) FROM towns WHERE code IN ('north-city','north-village','south-city','south-village') AND plot_limit=64) matched,
+ (SELECT sum(plot_limit) FROM towns) capacity,
+ (SELECT count(*) FROM contrib WHERE code='north-city' AND paid=560) reference_matches,
+ (SELECT count(*) FROM contrib WHERE paid>0) funded_towns,
+ (SELECT count(*) FROM world_node WHERE code='ablakia') conflict,
+ (SELECT count(*) FROM w JOIN world_node n ON n.parent_id=w.id WHERE abs(n.position_x)<=2 AND abs(n.position_y)<=2) central_regions,
+ (SELECT count(*) FROM w JOIN world_map_cell m ON m.parent_id=w.id WHERE m.x=0 AND m.y=0 AND (state<>'open' OR price>0)) centre_blocked,
+ (SELECT count(*) FROM w JOIN world_npc_policy p ON p.world_id=w.id JOIN persone u ON u.user_id=p.bot_user_id WHERE u.credit>=0 AND p.enabled=1) wallet,
+ (SELECT count(*) FROM economy_registry WHERE id=1 AND wallet_ready=1) exact_wallet
+SQL)->queryOne();
 echo json_encode(array_map('intval',$report+$plan),JSON_THROW_ON_ERROR),"\n";

@@ -5,7 +5,7 @@ use common\modules\world\models\{Node, NodeFactory, NodeTemplate};
 use common\modules\world\models\domain\{EconomyRuntime, NpcInfrastructure, PlacementProvisioner, WorldLayout, WorldTree, WorldWalk};
 use common\modules\world\modules\economy\models\domain\EconomyHierarchy;
 use common\modules\world\support\Locks;
-use yii\db\{Connection, Expression, Query, Transaction};
+use yii\db\{Connection, Expression, Query};
 
 /** One geographical change. Never registered with migrations, application startup or a release. */
 final class CountryTransfer
@@ -117,7 +117,14 @@ final class CountryTransfer
         $outer = $db->getTransaction();
         self::check(!$outer || $db->createCommand('SELECT current_database()')->queryScalar()==='ablakin_ci', 'transaction');
         return $db->transaction(function () use ($db,$count,$expected,$outer) {
-            if (!$outer && $expected===null) $db->createCommand('SET TRANSACTION READ ONLY')->execute();
+            if (!$outer) {
+                // In this Yii version the isolation argument is sent BEFORE BEGIN.
+                // PostgreSQL ignores it outside a transaction. Set and verify it here.
+                $mode = $expected===null ? 'READ ONLY' : '';
+                $db->createCommand("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE $mode")->execute();
+                self::check($db->createCommand('SHOW transaction_isolation')->queryScalar()==='serializable'
+                    && $db->createCommand('SHOW transaction_read_only')->queryScalar()===($expected===null ? 'on' : 'off'), 'isolation');
+            }
             $db->createCommand("SET LOCAL lock_timeout='500ms'")->execute();
             $db->createCommand("SET LOCAL statement_timeout='5s'")->execute();
             $db->createCommand("SET LOCAL idle_in_transaction_session_timeout='15s'")->execute();
@@ -180,7 +187,7 @@ final class CountryTransfer
             foreach ($regions as $r) self::check(isset($open[$r['position_x'].':'.$r['position_y']]), 'region_cell');
             $plan = self::layout($root,$regions,$blocked,$count);
             $preview = self::digest([$world,$bot,$plan,$anchors,array_column($nodes,'parent_id'),array_column($nodes,'owner_user_id'),
-                array_column($nodes,'visibility'),array_column($nodes,'status'),$keep['rules'],array_keys($keep['cells'])]);
+                array_column($nodes,'visibility'),array_column($nodes,'status'),$keep['rules'],$keep['cells']]);
             $n = count($ids);
             $summary = ['countries'=>$count,'regions'=>2,'objects'=>$n,'pairs'=>intdiv($n*($n-1),2),
                 'camps'=>count(array_filter($nodes,fn($r)=>$r['plot_kind']==='campsite' && $r['status']==='active')),
@@ -221,7 +228,7 @@ final class CountryTransfer
                 ['id'=>$world,'ids'=>$ids,'links'=>$links,'countries'=>$count,'anchors'=>self::digest($anchors),
                     'preview'=>$preview,'summary'=>$summary],$op);
             return ['changed'=>1,'verified'=>1]+$summary;
-        }, $outer ? null : Transaction::SERIALIZABLE);
+        });
     }
 
     private static function digest(array $data): string
