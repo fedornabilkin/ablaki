@@ -10,7 +10,7 @@ class EquipmentPlacementPolicy
 {
     private $db;
     public function __construct(Connection $db) { $this->db = $db; }
-    public function assertAllowed(array $item, array $storage, array $slot, bool $installing = false): void
+    public function assertAllowed(array $item, array $storage, array $slot, bool $installing = false): ItemProfile
     {
         $profile = ItemProfile::batch($this->db, [$item])[$item['id']];
         $rule = new EquipmentSlot($slot);
@@ -22,7 +22,7 @@ class EquipmentPlacementPolicy
             $site = EquipmentSite::load($this->db, $node, $installing);
             if ($reason = $site->mismatch($profile, $rule)) throw new ConflictHttpException($reason);
             if ($reason = $site->unavailable((int)$slot['position'])) throw new ConflictHttpException($reason);
-            return;
+            return $profile;
         }
         $station = $profile->station !== null;
         $index = (int)$slot['position'] - 1; $width = (int)$node['map_width'];
@@ -33,7 +33,7 @@ class EquipmentPlacementPolicy
         catch (\common\modules\world\support\GameError $error) { throw new ConflictHttpException($error->getMessage()); }
         if ($profile->exposures !== null) {
             if (!(new Query())->from('world_map_cell')->where(['parent_id' => $node['id'], 'x' => $x, 'y' => $y, 'state' => 'open'])->exists($this->db)) throw new ConflictHttpException('Сначала откройте ячейку для размещения.');
-            return;
+            return $profile;
         }
         if ($node['node_type'] === 'PLOT') {
             if ($station) throw new ConflictHttpException('Станцию нельзя установить на стоянке. Выберите рабочее помещение или место внутри навеса, кузницы или мастерской.');
@@ -50,5 +50,6 @@ class EquipmentPlacementPolicy
             && !$rule->restricted()) {
             throw new ConflictHttpException('Станцию в жилой комнате можно разместить только при явном разрешении этого места.');
         }
+        return $profile;
     }
 }

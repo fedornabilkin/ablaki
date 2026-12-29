@@ -1,6 +1,7 @@
 <?php
 use common\modules\world\models\{Build, Command, Node, NodeFactory, NodeTemplate};
 use common\modules\world\models\domain\{EconomyConstruction, WorldTree};
+use common\modules\world\modules\craft\models\domain\{CraftStorage, WorldStorage};
 use yii\db\Query;
 
 function checkPlacementCases(\yii\db\Connection $db): void
@@ -47,3 +48,35 @@ function checkPlacementCases(\yii\db\Connection $db): void
     } finally { $tx->rollBack(); }
 }
 checkPlacementCases($db);
+
+function checkPlacementGroup(\yii\db\Connection $db, \common\modules\world\models\domain\WorldFlags $flags): void
+{
+    $tx = $db->beginTransaction();
+    try {
+        $node = (int)Node::requireOne(['code'=>'fixture-house'])->id;
+        $definition = (new Query())->from('craft_item')->where(['code'=>'classic-anvil'])->one($db);
+        $storage = new WorldStorage($db, $flags);
+        $read = static function () use ($storage, $node, $definition) {
+            $items = $storage->placementOptions(9001, $node, ['x'=>0,'y'=>1])['items'];
+            $matches = array_values(array_filter($items, static fn($i)=>$i['name'] === $definition['name']));
+            economyCheck(count($matches) === 1 && $matches[0]['placement_group'] === 'equipment', 'one anvil in equipment');
+            return $matches[0];
+        };
+        $before = $read();
+        $definition['icon'] = 'bed';
+        $db->createCommand()->update('craft_item', ['icon'=>'bed'], ['id'=>$definition['id']])->execute();
+        economyCheck($read() === array_replace($before, ['icon'=>'bed']) && $before['requires_crafting'] && !$before['available']
+            && $before['input'] === null, 'changing the icon grants no inventory or placement');
+        $operation = bin2hex(random_bytes(16));
+        $db->createCommand()->insert('game_operation', ['id'=>$operation,'user_id'=>9001,'type'=>'fixture.terminal','created_at'=>time()])->execute();
+        $store = new CraftStorage($db);
+        $store->operationId = $operation;
+        $store->move(9001, $definition, 1);
+        $owned = $read();
+        $row = (int)(new Query())->select('id')->from('craft_inventory')->where(['user_id'=>9001,'item_id'=>$definition['id']])->scalar($db);
+        $revisions = (array)$storage->preview(9001, $owned['input'])['expected_revisions'];
+        economyCheck($owned['available'] && $owned['input']['inventory_id'] === $row && isset($revisions['inventory:'.$row]),
+            'equipment preview targets the received inventory row');
+    } finally { $tx->rollBack(); }
+}
+checkPlacementGroup($db, $flags);
