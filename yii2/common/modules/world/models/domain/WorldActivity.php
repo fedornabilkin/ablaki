@@ -210,7 +210,7 @@ class WorldActivity
                 ['and', ['mode' => 'ranked'], ['<=', 'event_rank', $maxRank]]];
             // Already visible, ranked facts about this player's own movements and work.
             // Do not promote these events to the city, or to another player's feed.
-            if ($user > 0 && $place->node_type === 'PLOT' && $place->hasAttribute('plot_kind') && $place->plot_kind === 'campsite') {
+            if ($user > 0 && $place->hasAttribute('node_type') && $place->node_type === 'PLOT' && $place->hasAttribute('plot_kind') && $place->plot_kind === 'campsite') {
                 $field = fn(string $key) => new Expression(match ($this->db->driverName) {
                     'pgsql' => "payload_json::jsonb #>> '{".str_replace('.', ',', $key)."}'",
                     'sqlite' => "CAST(json_extract(payload_json, '$.$key') AS TEXT)",
