@@ -29,6 +29,8 @@ class EquipmentPlacementPolicy
         if (!$node) throw new ConflictHttpException('Локация оборудования недоступна.');
         $index = (int)$slot['position'] - 1; $width = (int)$node['map_width'];
         $x = (int)$node['map_origin_x'] + $index % $width; $y = (int)$node['map_origin_y'] + intdiv($index, $width);
+        if ($checkCell && \common\modules\world\models\domain\TerritoryCentre::reserved($this->db,$node,$x,$y))
+            throw new ConflictHttpException('Центр занимает сам объект. Выберите другую клетку двора.');
         try { if ($checkCell && $index >= 0 && $index < $width * (int)$node['map_height']) (new \common\modules\world\models\domain\WorldTree($this->db))->assertFreePosition((int)$node['id'], $x, $y, null, false); }
         catch (\common\modules\world\support\GameError $error) { throw new ConflictHttpException($error->getMessage()); }
         if (isset($node['hierarchy_level'])) {
