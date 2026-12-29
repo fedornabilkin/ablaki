@@ -99,22 +99,21 @@ $tx = $db->beginTransaction();
 try {
     $user = $freshUser;
     $map = new WorldMapCells($db, new \common\modules\world\models\domain\WorldFlags($db, $app->getModule('world')), new \common\modules\world\models\domain\WorldAccessPolicy($user));
-    // The four direct neighbours of the centre are occupied. Use an owned child map for the rollback check.
-    $point = null;
+    // L6 of an existing fully owned L5 is free. Exercise the paid share of an unpurchased plot.
+    $mapId = $siteId;
     $tree = new \common\modules\world\models\domain\WorldTree($db);
-    $children = (new Query())->select('id')->from('world_node')
-        ->where(['parent_id' => $siteId, 'status' => 'active', 'owner_user_id' => $user])->orderBy('id')->column($db);
-    foreach ($children as $mapId) {
-        foreach ([[0, -1], [-1, 0], [1, 0], [0, 1]] as [$x, $y]) {
-            try { $tree->assertFreePosition($mapId, $x, $y); }
-            catch (\common\modules\world\support\GameError $occupied) { continue; }
-            $point = compact('x', 'y');
-            break 2;
-        }
+    $point = null;
+    foreach ([[2,0],[0,2],[-2,0],[0,-2],[2,2],[-2,-2]] as [$x,$y]) {
+        try { $tree->assertFreePosition($mapId,$x,$y); }
+        catch (\common\modules\world\support\GameError $occupied) { continue; }
+        if ((new Query())->from('world_map_cell')->where(['parent_id'=>$mapId,'x'=>$x,'y'=>$y])->exists($db)) continue;
+        $point = compact('x','y');
+        break;
     }
-    if (!$point) throw new RuntimeException('Fixture needs a free cell.');
-    $db->createCommand()->delete('world_map_cell', ['parent_id' => $mapId] + $point)->execute();
-    $input = $map->input($mapId, ['cells' => [$point], 'top_up' => true]);
+    if (!$point) throw new RuntimeException('Fixture needs a free plot.');
+    $db->createCommand()->insert('world_map_cell',['parent_id'=>$mapId,'state'=>'discovered','created_at'=>time(),'updated_at'=>time(),
+        'survey_json'=>json_encode(['grid'=>\common\modules\world\models\domain\SurveyLine::entry(1,0)],JSON_THROW_ON_ERROR)] + $point)->execute();
+    $input = $map->input($mapId, ['path'=>[$point],'cells'=>[['x'=>0,'y'=>1]],'top_up'=>true]);
     foreach (['explore', 'buy'] as $action) {
         $quote = $map->preview($user, $input, $action);
         $key = bin2hex(random_bytes(16));
@@ -129,7 +128,8 @@ try {
             dropFixtureTrigger($db, 'rating_purchase_failure', 'history_rating');
             economyCheck((new Query())->from('persone')->where(['user_id' => $user])->one($db) === $wallet
                 && (new Query())->from('economy_account')->orderBy('id')->all($db) === $accounts
-                && (new Query())->select('state')->from('world_map_cell')->where(['parent_id' => $mapId] + $point)->scalar($db) === 'discovered',
+                && json_decode((new Query())->select('survey_json')->from('world_map_cell')->where(['parent_id'=>$mapId]+$point)
+                    ->scalar($db),true,16,JSON_THROW_ON_ERROR)['grid'][17] === '1',
                 'failed rating history rolls back a real cell purchase and both payment accounts');
         }
         $result = $map->execute($user, $key, $input, $quote['quote_id'], (array)$quote['expected_revisions'], $action);
