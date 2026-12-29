@@ -36,6 +36,16 @@ use yii\db\Query;
         $n = $commands();
         foreach (array_merge(array_fill(0,23,'yard_explore'),['yard_buy','yard_place']) as $i=>$phase) {
             $at = $now+300*$i;
+            if ($phase==='yard_buy') {
+                $trial = $db->beginTransaction();
+                try {
+                    $account = (new \common\modules\world\modules\economy\models\domain\EconomyHierarchy($db))->accounts($site)['budget'];
+                    $db->createCommand()->update('economy_account',['reserved'=>$account['amount']],['id'=>$account['id']])->execute();
+                    $count = $commands();
+                    economyCheck($pilot->tick(9004,$site,$flags,$at)==='yard_wait' && $wallet()===$before && $commands()===$count,
+                        'reserved credits do not finance expansion, no personal fallback or command on failure');
+                } finally { $trial->rollBack(); }
+            }
             $result=$pilot->tick(9004,$site,$flags,$at);
             if ($result!==$phase) throw new RuntimeException("Unexpected demo step $i: ".($result??'idle'));
             if ($pilot->tick(9004,$site,$flags,$at)!==null) throw new RuntimeException('Duplicate demo step.');
