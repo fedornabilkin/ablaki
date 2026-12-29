@@ -77,7 +77,8 @@ class WorkspaceAvailability
             foreach ($required as $item => $quantity) {
                 $have = max(0, ($stock[$item] ?? 0) - ($retained[$item] ?? 0));
                 $available = !empty($definitions[$item]['active']) && $have >= $quantity;
-                $recipe['materials'][] = ['item_id' => (int)$item, 'name' => trim($definitions[$item]['name'] ?? (string)$item),
+                $recipe['materials'][] = ['item_id' => (int)$item, 'item_code' => $definitions[$item]['code'] ?? null,
+                    'name' => trim($definitions[$item]['name'] ?? (string)$item),
                     'quantity' => $quantity, 'have' => $have, 'available' => $available, 'recipe_id' => $recipeByItem[$item] ?? null];
                 if (!$available) $missing[] = 'Не хватает: ' . ($definitions[$item]['name'] ?? $item) . ' — ' . $have . ' / ' . $quantity;
             }
