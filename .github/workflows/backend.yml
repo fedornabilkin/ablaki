@@ -60,7 +60,9 @@ jobs:
           ssh "${options[@]}" -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" 'bash -s' \
             < deploy/atlas-readiness.sh 2>/dev/null | python3 -c '
           import json,re,sys
-          counts=json.loads(sys.stdin.read().split("READINESS ",1)[1])
+          line=sys.stdin.read().strip()
+          if re.fullmatch("FAILED_LINE [0-9]+",line): sys.exit(line)
+          counts=json.loads(line.split("READINESS ",1)[1])
           assert counts["read_only"] == 1 and counts["db_major"]==16
           assert all(re.fullmatch("[a-z][a-z0-9_]+", k) and type(v) is int and v >= 0 for k, v in counts.items())
           print("ATLAS_ENV " + json.dumps(counts))'

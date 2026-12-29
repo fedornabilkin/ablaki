@@ -1,14 +1,15 @@
 #!/bin/bash
 # No inventory, file contents, configuration values or database rows leave this host.
 set -euo pipefail
+trap 'printf "FAILED_LINE %s\n" "$LINENO"' ERR
 cd /var/www/api.ablakin.ru
 [[ "$(pwd -P)" == /var/www/api.ablakin.ru ]]
 [[ "$(git -c safe.directory="$PWD" rev-parse HEAD)" == c4d3c1ea0d43e4a4c0a04cdf67d7b00217a253a5 ]]
 [[ "$(git -c safe.directory="$PWD" symbolic-ref --short HEAD)" == master ]]
 [[ ! -e yii2/common/runtime/financial-maintenance/paused && ! -e yii2/common/runtime/financial-maintenance/world-release.pending ]]
-python3 -B deploy/postgresql/environment.py verify-live c4d3c1ea0d43e4a4c0a04cdf67d7b00217a253a5 >/dev/null
-docker-compose exec -T php service cron status >/dev/null
-docker-compose exec -T nginx nginx -t >/dev/null
+python3 -B deploy/postgresql/environment.py verify-live c4d3c1ea0d43e4a4c0a04cdf67d7b00217a253a5 >/dev/null </dev/null
+docker-compose exec -T php service cron status >/dev/null </dev/null
+docker-compose exec -T nginx nginx -t >/dev/null </dev/null
 python3 -B - <<'PY'
 import os, json, shutil,sys
 sys.path.insert(0,'deploy/postgresql')
