@@ -69,3 +69,4 @@ use yii\db\Query;
     }
 })($db);
 require __DIR__.'/world-country-capital.php';
+require __DIR__.'/world-country-transfer.php';
