@@ -9,11 +9,74 @@ return static function (WorldCommandCases $api): void {
     $token = 'fresh-member';
     $point = ['x' => 1, 'y' => 0];
     $api->quoted("nodes/$site/map-explore", $point + ['top_up' => false], $token);
+    // Navigation HTTP wraps a separate financial snapshot. Read the same projection in this fixture transaction.
+    $read = static function (int $user) use ($site, $db): ?array {
+        $query = new \common\modules\world\models\domain\WorldQuery($db, new \common\modules\world\models\domain\WorldAccessPolicy($user));
+        $branch = $query->snapshot($site);
+        while ($branch['id'] !== $site) {
+            $branch = current(array_filter($branch['children'], static fn ($n) => $n['id'] === $site || $n['children']));
+            if (!$branch) throw new RuntimeException('Missing camp');
+        }
+        return $branch['map']['exploration']['survey'] ?? null;
+    };
+    $survey = $read(9004);
+    $strip = static fn ($view) => current(array_filter($view['maps'], static fn ($m) => $m['x'] === 1 && $m['y'] === 0));
+    economyCheck($survey['level'] === 5 && $strip($survey)['grid'] === '0000000000222000000000000'
+        && $read(9001) === null, 'only the owner sees three free cells immediately after exploration');
     $api->quoted("nodes/$site/map-buy", ['cells' => [$point], 'top_up' => true], $token);
+    $path = "nodes/$site/map-explore";
+    $next = ['x' => 2, 'y' => 0, 'top_up' => false, 'use_elixir' => true];
+    $blocked = $api->request("$path-preview", $next, $token, 422);
+    economyCheck($blocked->code === 'MAP_SURVEY_REQUIRED' && str_contains($blocked->message, '3 из 5'), 'three free cells do not open the next camp cell');
+    $inside = ['path' => [$point], 'top_up' => false];
+    $api->request("$path-preview", $inside + $next, $token, 422);
+    $api->request("$path-preview", $inside + ['x' => 3, 'y' => 0], $token, 422);
+    $api->request("$path-preview", $inside + $point, 'craft-test', 403);
+    $api->quoted($path, $inside + ['x' => 1, 'y' => 0], $token);
+    $api->supply('world-explorer-elixir', 1, 9004);
+    $api->quoted($path, $inside + $next, $token);
     $api->supply('world-explorer-elixir', 1, 9004);
     $edge = ['x' => 2, 'y' => 0];
     $explored = $api->quoted("nodes/$site/map-explore", $edge + ['top_up' => false, 'use_elixir' => true], $token);
     economyCheck($explored->cell->x === 2 && $explored->cell->state === 'discovered', 'the elixir explores the next ring without purchasing it');
+    economyCheck($strip($read(9004))['grid'] === '0000000000222110000000000', 'the other two are explored without buying');
+    $deep = ['path' => [$point, ['x' => 0, 'y' => 0]], 'top_up' => true, 'x' => 0, 'y' => 1];
+    economyCheck($api->request("$path-preview", $deep, $token, 422)->code === 'MAP_CELL_EXPLORED', 'the seventh level is already explored');
+    $api->request("nodes/$site/map-buy-preview", ['path' => [$point, $point]] + $deep, $token, 422);
+    $api->quoted("nodes/$site/map-buy", $deep, $token);
+    $below = $strip($read(9004))['below'][0];
+    economyCheck($below['index'] === 12 && substr_count($below['grid'], '1') === 24 && $below['grid'][17] === '2', 'one explicit purchase keeps 24 discoveries');
+    $api->request("nodes/$site/map-buy-preview", $deep, $token, 422);
+    $provision = $db->beginTransaction();
+    try {
+        $template = \common\modules\world\models\NodeTemplate::requireOne(['code' => 'forest-plot']);
+        $make = static function ($parent, $code, $p) use ($db, $template) {
+            $kind = $code === 'survey-one' ? $template : \common\modules\world\models\NodeTemplate::requireOne(['code' => 'mini-storage-level-' . (1 + (int)$parent->hierarchy_level)]);
+            $node = \common\modules\world\models\NodeFactory::create($kind, $parent, 9004, '', $code, $p, 'constructing');
+            $node->status = 'active';
+            $node->updateAttributes(['status' => 'active']);
+            (new \common\modules\world\models\domain\PlacementProvisioner($db))->openObjectMap($node);
+            return $node;
+        };
+        $child = $make(Node::requireOne($site), 'survey-one', $point);
+        $states = static fn ($id) => array_count_values((new \yii\db\Query())->select('state')->from('world_map_cell')
+            ->where(['parent_id' => $id])->column($db));
+        $counts = $states($child->id);
+        economyCheck(($counts['open'] ?? 0) === 3 && ($counts['discovered'] ?? 0) === 2, 'real child inherits explored strip');
+        $room = $make($child, 'survey-two', ['x' => 0, 'y' => 0]);
+        $counts = $states($room->id);
+        economyCheck(($counts['open'] ?? 0) === 1 && ($counts['discovered'] ?? 0) === 24, 'real interior retains explicit purchase and discoveries');
+        $other = $make($child, 'survey-three', ['x' => -1, 'y' => 0]);
+        economyCheck($states($other->id) === ['discovered' => 25], 'new interior has 25 discoveries without ownership');
+        // Simulate an existing map from before the survey rule. Keep its explicit purchase.
+        $db->createCommand()->delete('world_map_cell', ['parent_id' => $room->id, 'state' => 'discovered'])->execute();
+        $legacy = \common\modules\world\models\domain\CampSurvey::forNode($db, $room->getAttributes());
+        $projected = $legacy->withInheritedCells([['x' => 0, 'y' => 1, 'state' => 'open']]);
+        economyCheck(array_count_values(array_column($projected, 'state')) === ['open' => 1, 'discovered' => 24]
+            && $states($room->id) === ['open' => 1], 'legacy interior reads all cells without overwriting purchases or writing rows');
+        $api->quoted("nodes/{$room->id}/map-buy", ['x' => 1, 'y' => 0, 'top_up' => true], $token);
+        economyCheck($states($room->id) === ['open' => 2], 'legacy interior inserts only the explicitly confirmed purchase');
+    } finally { $provision->rollBack(); }
     $rename = ['expected_name' => Node::requireOne($site)->name, 'name' => 'Западная стоянка'];
     $label = $api->direct("objects/$site/rename", $rename);
     economyCheck($label->node->name === $rename['name'] && in_array($api->city(), $label->changed_node_ids, true), 'the parent sees the new site name');

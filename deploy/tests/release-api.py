@@ -83,6 +83,18 @@ class ReleaseApi(unittest.TestCase):
         self.cli('migrate', 'm261106_120000_telegram_settings')
         self.assertEqual(config(), {'telegram': {'enabled': True}})
 
+    def test_m261229_080000_camp_survey(self):
+        self.cli('migrate', 'm260927_100000_world_foundation', 'm260927_101000_game_commands',
+                 'm260928_004000_world_map_cells')
+        self.cli('square-world')
+        self.cli('migrate', 'm261211_120000_city_square')
+        before = self.http('GET', '/v1/world/square', 200)
+        placements = self.cli('square-placements')
+        for _ in range(2):
+            self.cli('migrate', 'm261229_080000_camp_survey')
+            self.assertEqual(self.http('GET', '/v1/world/square', 200), before)
+            self.assertEqual(self.cli('square-placements'), placements)
+
     def test_m261228_200000_world_terrain(self):
         self.cli('migrate', 'm260927_100000_world_foundation', 'm260927_101000_game_commands',
                  'm260928_004000_world_map_cells')

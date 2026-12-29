@@ -17,6 +17,9 @@ try {
     require_once __DIR__ . '/work-command-api-cases.php';
     require_once __DIR__ . '/mining-api-cases.php';
     checkMiningHeartbeat($db, $forestId);
+    require_once dirname(__DIR__, 2) . '/console/world-migrations/m261229_080000_camp_survey.php';
+    (new m261229_080000_camp_survey(['db' => $db, 'compact' => true]))->up();
+    $db->schema->refresh();
     require_once __DIR__ . '/world-command-cases.php';
     (new WorldCommandCases($db, $siteId, $forestId))->run();
     checkObjectRenameApiCases($db, 'craft-test');
