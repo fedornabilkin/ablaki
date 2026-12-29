@@ -76,6 +76,7 @@ return static function (WorldCommandCases $api): void {
             && $states($room->id) === ['open' => 1], 'legacy interior reads all cells without overwriting purchases or writing rows');
         $api->quoted("nodes/{$room->id}/map-buy", ['x' => 1, 'y' => 0, 'top_up' => true], $token);
         economyCheck($states($room->id) === ['open' => 2], 'legacy interior inserts only the explicitly confirmed purchase');
+        require __DIR__.'/../camp-survey-grants.php';
     } finally { $provision->rollBack(); }
     $rename = ['expected_name' => Node::requireOne($site)->name, 'name' => 'Западная стоянка'];
     $label = $api->direct("objects/$site/rename", $rename);
