@@ -16,7 +16,7 @@ class BuildWork extends Record
         $project = Build::findOne($build); if ($project) $ids[] = $project->owner_user_id;
         return $ids;
     }
-    public static function start(Build $build, int $user): array
+    public static function start(Build $build, int $user, ?string $operation = null): array
     {
         self::requireTransaction();
         Node::readable((int)$build->node_id, $user);
@@ -30,9 +30,15 @@ class BuildWork extends Record
             throw new GameError('BUILDER_BUSY', 'Сначала завершите работу на другой стройке.', 409);
         }
         self::requireSlot($build, $user);
+        if ($operation !== null) {
+            (new domain\WorldPresence($db))->requireAt($user, (int)($build->isRepair() ? $build->node_id : $build->parent_id), true);
+        }
         $work = new self(); $work->setAttributes(['build_id' => $build->id, 'user_id' => $user, 'started_at' => time(), 'last_seen_at' => time(), 'accounted_at' => time(), 'seconds' => 0, 'paid_amount' => '0.0000'], false);
         if (!$work->save(false)) throw new \RuntimeException('Work session write failed.');
         domain\WorkSlot::builder($user, (int)$work->id);
+        if ($operation !== null) {
+            domain\WorldActivity::characterAction($db, $operation, $user, (int)$build->node_id, $build->isRepair() ? 'repair' : 'build');
+        }
         return $work->toArray();
     }
     private static function requireSlot(Build $build, int $user): void

@@ -206,8 +206,21 @@ class WorldActivity
             $level = (int)$place->hierarchy_level;
             $maxRank = $level <= 2 ? 1 : ($level <= 4 ? 2 : 3);
             $subtree = $this->subtree($place, $user);
-            $query = (clone $subtree)->andWhere(['or', ['node_id' => $node], ['mode' => 'force'],
-                ['and', ['mode' => 'ranked'], ['<=', 'event_rank', $maxRank]]]);
+            $include = ['or', ['node_id' => $node], ['mode' => 'force'],
+                ['and', ['mode' => 'ranked'], ['<=', 'event_rank', $maxRank]]];
+            // Already visible, ranked facts about this player's own movements and work.
+            // Do not promote these events to the city, or to another player's feed.
+            if ($user > 0 && $place->node_type === 'PLOT' && $place->hasAttribute('plot_kind') && $place->plot_kind === 'campsite') {
+                $field = fn(string $key) => new Expression(match ($this->db->driverName) {
+                    'pgsql' => "payload_json::jsonb #>> '{".str_replace('.', ',', $key)."}'",
+                    'sqlite' => "CAST(json_extract(payload_json, '$.$key') AS TEXT)",
+                    default => "JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.$key'))",
+                });
+                $include[] = ['and', ['mode'=>'ranked'], ['=', $field('actor.id'), (string)$user],
+                    ['or', ['event_type'=>['world.character.arrived','world.character.departed']],
+                        ['and', ['event_type'=>'world.character.activity'], ['or', ['=', $field('action'), 'build'], ['=', $field('action'), 'repair']]]]];
+            }
+            $query = (clone $subtree)->andWhere($include);
         }
         $high = (int)(new Query())->select('value')->from('world_activity_clock')->where(['id' => 1])->scalar($this->db);
         $before = $high + 1; $snapshot = $high;

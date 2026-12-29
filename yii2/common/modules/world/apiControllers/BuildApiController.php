@@ -55,10 +55,10 @@ class BuildApiController extends CoreController
         $payload = ['build_id' => $this->id($id)];
         return $this->command('world.build.' . $action, $payload, function ($operation) use ($payload, $action) {
             $build = Build::requireOne($payload['build_id']); $user = (int)Yii::$app->user->id;
-            if (in_array($action, ['start','heartbeat'], true) && $build->status === 'building') {
+            if ($action === 'heartbeat' && $build->status === 'building') {
                 (new WorldPresence(Yii::$app->db))->requireAt($user,$build->isRepair() ? (int)$build->node_id : (int)$build->parent_id);
             }
-            if ($action === 'start') return BuildReceipt::shift($build, BuildWork::start($build, $user));
+            if ($action === 'start') return BuildReceipt::shift($build, BuildWork::start($build, $user, $operation));
             if ($action === 'cancel') {
                 $build->node->requireOwner($user); $build->assertOpen(); $build->finish($operation, true);
                 return BuildReceipt::cancelled($build);

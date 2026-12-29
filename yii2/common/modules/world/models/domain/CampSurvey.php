@@ -189,6 +189,18 @@ final class CampSurvey
             'x' => $node['position_x'], 'y' => $node['position_y'], 'state' => 'open'])->one($this->db);
         if (!$cell) return false;
         $data = self::data($cell, $this->level-1);
+        if ($this->level === 6) {
+            // An old/partially populated parent can be missing its entry. Preserve paid and
+            // explored positions, and materialise exactly the selected side in local axes.
+            $rows = [];
+            foreach ((new Query())->select(['x','y','state'])->from('world_map_cell')
+                ->where(['parent_id'=>$node['parent_id'], 'state'=>'open'])->all($this->db) as $p) {
+                $rows[$p['x'].':'.$p['y']] = $p;
+            }
+            [$dx,$dy] = CampSurveyGrants::approach($cell['x'],$cell['y'],$data,$rows);
+            $strip = CampSurveyGrants::strip($dx,$dy,$data['grid'],SurveyLine::EMPTY,$node);
+            $data = CampSurveyGrants::grant($data,$strip);
+        }
         if ($data['grid'] === SurveyLine::EMPTY) return false;
         $now = time();
         $inserted = false;

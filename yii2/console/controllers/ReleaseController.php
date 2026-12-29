@@ -78,6 +78,23 @@ class ReleaseController extends \yii\console\Controller
         return 0;
     }
 
+    /** Not part of world-update. Only run from a separately approved, pinned release. */
+    public function actionAtlas(string $mode = 'preview', string $expected = ''): int
+    {
+        $db = Yii::$app->db;
+        $sha = (string)getenv('ATLAS_RELEASE_SHA');
+        if (!preg_match('/^[a-f0-9]{40}$/D',$sha) || getenv('ATLAS_RELEASE_APPROVAL') !== "production-$mode-$sha"
+            || getenv('WORLD_TEST_MODE') || PHP_SAPI !== 'cli' || $db->driverName !== 'pgsql'
+            || $db->createCommand('SELECT current_database()')->queryScalar() !== 'ablaki_production'
+            || !$db->createCommand('SELECT completed FROM ablaki_cutover.receipt WHERE id=1')->queryScalar()
+            || (int)$db->createCommand('SHOW server_version_num')->queryScalar() >= 170000
+            || getenv('ATLAS_RELEASE_SOURCE') !== hash_file('sha256',Yii::getAlias('@common/modules/world/models/domain/AtlasRollout.php'))) {
+            throw new \RuntimeException('Expected an explicitly approved atlas release.');
+        }
+        $this->output((new \common\modules\world\models\domain\AtlasRollout($db))->run($mode,$expected));
+        return 0;
+    }
+
     private function output(array $result): void
     {
         $this->stdout(json_encode($result, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n");
