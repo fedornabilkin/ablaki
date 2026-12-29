@@ -97,8 +97,16 @@ final class EconomyGameplay
         $inventory = (new Query())->from('craft_inventory')->where(['storage_id' => $backpack['id'], 'item_id' => $this->item($code)['id']])->andWhere(['>', 'item_quantity', 0])->one($this->db);
         $storage = (new Query())->from('craft_storage')->where(['node_id' => $this->nodes[$place], 'kind' => 'placement'])->one($this->db);
         $node = Node::requireOne($this->nodes[$place]);
-        $input = ['source_storage_id' => (int)$backpack['id'], 'inventory_id' => (int)$inventory['id'], 'destination_storage_id' => (int)$storage['id'], 'position' => 1 - (int)$node->map_origin_y * (int)$node->map_width - (int)$node->map_origin_x, 'quantity' => 1, 'instance_id' => null];
-        $service = new WorldStorage($this->db, $this->flags); $quote = $service->preview($this->user, $input);
+        $service = new WorldStorage($this->db, $this->flags);
+        $options = $service->placementOptions($this->user,(int)$node->id);
+        $input = null;
+        foreach ($options['items'] as $item) {
+            if ($item['available'] && $item['input']['inventory_id']==$inventory['id'] && $item['input']['destination_storage_id']==$storage['id']) {
+                $input=$item['input']; break;
+            }
+        }
+        if (!$input) throw new RuntimeException('No available yard position for '.$code);
+        $quote = $service->preview($this->user, $input);
         $service->transfer($this->user, bin2hex(random_bytes(16)), $input, $quote['quote_id'], (array)$quote['expected_revisions']);
     }
     private function crop(string $action): void {
