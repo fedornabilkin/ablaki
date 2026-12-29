@@ -121,9 +121,10 @@ class Node extends LockedRecord
         }
         if ($parent) {
             try {
-                $tree = new domain\WorldTree(self::getDb());
-                foreach (domain\WorldMapGeometry::cells($this->footprint_json, (int)$this->position_x, (int)$this->position_y) as $cell)
-                    $tree->assertFreePosition((int)$parent->id, $cell['x'], $cell['y'], $this->isNewRecord ? null : (int)$this->id);
+                $moving = $this->isNewRecord || $this->isAttributeChanged('position_x') || $this->isAttributeChanged('position_y')
+                    || $this->isAttributeChanged('footprint_json');
+                domain\PlacementMap::load(self::getDb(), $parent->getAttributes(), $this->isNewRecord ? null : (int)$this->id,
+                    states: false, reserveCentre: $moving)->assertFootprint($this->footprint_json, (int)$this->position_x, (int)$this->position_y);
             } catch (GameError $error) { $this->addError('cellChoice', $error->getMessage()); }
         }
         if ($this->isNewRecord && $template->player_buildable && $this->status === 'active')

@@ -124,17 +124,21 @@ class NodeTemplate extends LockedRecord
     {
         return $this->hasMany(self::class, ['id' => 'parent_template_id'])->viaTable('world_template_parent', ['template_id' => 'id']);
     }
-    public function permits(?Node $parent): bool
+    public function permits(?Node $parent, ?array $allowedTemplateIds = null): bool
     {
         if ($this->code === domain\CitySquare::TEMPLATE && (!$parent || $parent->node_type !== 'SETTLEMENT' || $parent->settlement_kind !== 'city')) return false;
         if (!$parent) return (int)$this->hierarchy_level === 1;
         if (!(new domain\CommonNodePolicy())->permitsChild($parent->getAttributes())) return false;
         if (str_starts_with($this->code, 'mini-storage-level-') && !domain\MiniStorage::permitsParent($parent)) return false;
-        if ($parent->node_type === 'COUNTRY') return $this->kind === 'REGION' && (int)$this->hierarchy_level === 2
-            && $this->getAllowedParents()->andWhere(['id' => $parent->template_id])->exists();
-        if ($this->player_buildable) return $this->getAllowedParents()->andWhere(['id' => $parent->template_id])->exists();
-        return $parent->status === 'active' && (int)$parent->hierarchy_level + 1 === (int)$this->hierarchy_level
-            && $this->getAllowedParents()->andWhere(['id' => $parent->template_id])->exists();
+        if ($parent->node_type === 'COUNTRY') {
+            if ($this->kind !== 'REGION' || (int)$this->hierarchy_level !== 2) return false;
+        } elseif (!$this->player_buildable && (int)$parent->hierarchy_level + 1 !== (int)$this->hierarchy_level) {
+            return false;
+        }
+        // Only a catalogue read supplies the prefetched edges. A command always reads them again.
+        return $allowedTemplateIds === null
+            ? $this->getAllowedParents()->andWhere(['id' => $parent->template_id])->exists()
+            : in_array((int)$this->id, $allowedTemplateIds, true);
     }
     public function transactions() { return [self::SCENARIO_DEFAULT => self::OP_ALL]; }
     public function afterSave($insert, $changedAttributes)

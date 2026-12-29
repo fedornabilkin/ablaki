@@ -33,6 +33,13 @@ function checkWorldFamilyReads(Connection $db, int $site, int $forest): void
         'materials_json', 'defaults_json', 'economy', 'description', 'world_time_rate', 'world_build_seconds',
         'builder_elixir_used', 'material_summary', 'minimum_labor_budget', 'available', 'unavailable_reason', 'compatible',
     ], 'the template catalogue has an explicit public schema');
+    $point = (new Query())->select(['x'=>'position_x','y'=>'position_y'])->from('world_node')->where(['id'=>$forest,'parent_id'=>$site])->one($db);
+    $targeted = worldRead('templates', $member, ['parent_id'=>$site, 'per-page'=>100] + $point);
+    $suitable = array_filter($targeted->items, static fn($item)=>$item->compatible);
+    economyCheck($suitable && !array_filter($suitable, static fn($item)=>$item->available || $item->unavailable_reason !== 'В этих координатах уже расположен объект.'),
+        'an occupied cell cannot offer a construction preview');
+    economyCheck(fixtureApiRequest('GET','v1/world/templates',$member,['parent_id'=>$site,'x'=>'0'])[0] === 422,
+        'a partial cell address cannot silently fall back to the whole catalogue');
     $build = worldRead('builds', $member)->items[0];
     $detail = worldRead("builds/$build->id", $member);
     economyCheck(!property_exists($build, 'work') && worldFields($build) == worldFields($detail->build),

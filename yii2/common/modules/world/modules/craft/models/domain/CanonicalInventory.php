@@ -480,7 +480,7 @@ class CanonicalInventory
             \common\modules\world\models\domain\EconomyPlacement::check($this->db, $user, $item, $source, $target);
             $slot = (new Query())->from('world_slot')->where(['storage_id' => $destination, 'position' => $position, 'status' => 'active'])->one($this->db);
             if (!$slot) throw new ConflictHttpException('Предмет не подходит для этого места.');
-            (new EquipmentPlacementPolicy($this->db))->assertAllowed($item, $target, $slot);
+            (new EquipmentPlacementPolicy($this->db))->assertAllowed($item, $target, $slot, installing: true);
             if ($quantity !== 1 || $occupied) throw new ConflictHttpException('В монтажном слоте размещается одна вещь.');
             $stack = 1;
         }

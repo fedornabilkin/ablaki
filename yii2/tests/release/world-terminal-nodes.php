@@ -103,10 +103,17 @@ try {
     $options = $storage->placementOptions($freshUser, $id, $yard);
     $choice = array_values(array_filter($options['items'], static fn($item) => $item['name'] === $bedItem['name'] && $item['available']))[0];
     $quote = $storage->preview($freshUser, $choice['input']); $key = bin2hex(random_bytes(16));
+    $competing = $storage->preview($freshUser, $choice['input']);
     $placed = $storage->transfer($freshUser, $key, $choice['input'], $quote['quote_id'], (array)$quote['expected_revisions']);
     economyCheck($storage->transfer($freshUser, $key, $choice['input'], $quote['quote_id'], (array)$quote['expected_revisions']) === $placed
         && (new Query())->from('craft_inventory')->where(['storage_id' => $placement, 'item_id' => $bedItem['id'], 'item_quantity' => 1])->exists($db),
         'a compatible item is placed in the terminal object exactly once');
+
+    economyReject(static fn()=>$storage->transfer($freshUser, bin2hex(random_bytes(16)), $choice['input'],
+        $competing['quote_id'], (array)$competing['expected_revisions']), 'REVISION_CHANGED');
+    $afterPlace = $storage->placementOptions($freshUser, $id, $yard);
+    economyCheck(!array_filter($afterPlace['items'], static fn($item)=>$item['available']),
+        'an installed bed leaves no second destination on that cell');
 
     // Reproduce real pre-change accounts and a live commitment, not a contribution through new routing.
     $db->createCommand()->insert('economy_subject', ['node_id' => $id, 'created_at' => time()])->execute(); $subject = (int)$db->getLastInsertID();
@@ -131,3 +138,4 @@ try {
     economyCheck(Money::parse((string)$hierarchy->accounts($siteId)['budget']['reserved'])->compare(Money::parse((string)$before['budget']['reserved'])) === 0, 'accepted work can release its migrated reserve from the parent');
 } finally { $tx->rollBack(); }
 echo "World terminal-node checks passed.\n";
+require __DIR__ . '/world-placement-cases.php';

@@ -146,42 +146,28 @@ class WorldStorage
     private function commonPlacementOptions(int $user, array $location, ?array $cell): array
     {
         $node = (int)$location['id']; $owned = (int)$location['owner_user_id'] === $user;
-        $stationIds = (new Query())->select('item_id')->from('craft_station')->where(['active' => 1])->andWhere(['not', ['item_id' => null]]);
-        $furnitureIds = (new Query())->select('item_id')->from('world_furnishing_rule');
-        $placeable = array_fill_keys((new Query())->select('id')->from('craft_item')->where(['active' => 1])->andWhere(['or', ['id' => $stationIds], ['id' => $furnitureIds], ['storage_kind' => 'chest']])->column($this->db), true);
         $catalog = (new Query())->from('craft_item')->where(['active' => 1])->orderBy(['id' => SORT_ASC])->all($this->db);
         $headers = $owned ? $this->list($user, $node)['items'] : [];
         $sourceIds = array_column(array_filter($headers, static function ($h) { return in_array($h['kind'], ['backpack', 'chest', 'stockpile'], true); }), 'id');
         $rows = $sourceIds ? (new Query())->from('craft_inventory')->where(['storage_id' => $sourceIds])->andWhere(['>', 'item_quantity', 0])->orderBy(['id' => SORT_ASC])->all($this->db) : [];
         $target = $owned ? (new Query())->from('craft_storage')->where(['node_id' => $node, 'owner_user_id' => $user, 'kind' => 'placement', 'status' => 'active'])->one($this->db) : null;
         $slots = $target ? (new Query())->from('world_slot')->where(['storage_id' => $target['id'], 'status' => 'active'])->orderBy(['position' => SORT_ASC])->all($this->db) : [];
-        $compatibleSlots = [];
-        foreach ($slots as $slot) $compatibleSlots[json_encode([$slot['slot_type'], $slot['size'], $slot['exposure_class'], $slot['compatibility_json']])] = $slot;
+        $position = null;
         if ($cell !== null) {
             \common\modules\world\models\domain\WorldLayout::assertCell($location, $cell['x'], $cell['y']);
             $position = ($cell['y'] - (int)$location['map_origin_y']) * (int)$location['map_width'] + $cell['x'] - (int)$location['map_origin_x'] + 1;
-            $slots = array_filter($slots, static function ($slot) use ($position) { return (int)$slot['position'] === $position; });
         }
-        // Inspect only open, empty positions; command previews still repeat the full policy.
-        $open = []; $occupied = [];
-        foreach ((new Query())->select(['x', 'y'])->from('world_map_cell')->where(['parent_id' => $node, 'state' => 'open'])->all($this->db) as $point) $open[$point['x'] . ':' . $point['y']] = true;
-        foreach ((new Query())->select(['position_x', 'position_y', 'footprint_json'])->from('world_node')->where(['parent_id' => $node])->andWhere(['<>', 'status', 'archived'])->all($this->db) as $child)
-            foreach (\common\modules\world\models\domain\WorldMapGeometry::cells($child['footprint_json'], (int)$child['position_x'], (int)$child['position_y']) as $point) $occupied[$point['x'] . ':' . $point['y']] = true;
-        $used = $target ? (new Query())->select('slot')->from('craft_inventory')->where(['storage_id' => $target['id']])->andWhere(['>', 'item_quantity', 0])->column($this->db) : [];
-        $slots = array_filter($slots, static function ($slot) use ($location, $open, $occupied, $used) {
-            $index = (int)$slot['position'] - 1; $width = (int)$location['map_width'];
-            $key = ((int)$location['map_origin_x'] + $index % $width) . ':' . ((int)$location['map_origin_y'] + intdiv($index, $width));
-            return isset($open[$key]) && !isset($occupied[$key]) && !in_array($slot['position'], $used);
-        });
+        $byItem = [];
+        foreach ($rows as $row) $byItem[$row['item_id']][] = $row;
+        $site = $slots ? EquipmentSite::load($this->db, $location) : null;
+        $options = $site?->options($slots, $position, (int)$target['capacity']);
+        $profiles = $site ? ItemProfile::batch($this->db, $catalog) : [];
+        $inventoryService = new CanonicalInventory(new CraftStorage($this->db));
         $items = [];
         foreach ($catalog as $definition) {
-            $compatible = false;
-            foreach (isset($placeable[$definition['id']]) ? $compatibleSlots : [] as $slot) {
-                try { (new EquipmentPlacementPolicy($this->db))->assertAllowed($definition, $target, $slot, false); $compatible = true; break; }
-                catch (\yii\web\ConflictHttpException $error) { continue; }
-            }
+            [$compatible, $place] = $site?->match($profiles[$definition['id']], $options) ?? [false, null];
             $reason = !$owned ? 'Требуются права владельца.' : (!$compatible ? 'Предмет нельзя разместить в этой ноде.' : '');
-            $inventory = array_filter($rows, static function ($row) use ($definition) { return (int)$row['item_id'] === (int)$definition['id']; });
+            $inventory = $byItem[$definition['id']] ?? [];
             if (!$inventory) {
                 $items[] = ['id' => (int)$definition['id'], 'name' => trim($definition['name']), 'description' => trim($definition['description'] ?? ''), 'icon' => trim($definition['icon']), 'quantity' => 0, 'available' => false, 'input' => null, 'requires_crafting' => true, 'unavailable_reason' => $reason ?: 'Сначала получите или изготовьте предмет.'];
                 continue;
@@ -189,14 +175,14 @@ class WorldStorage
             $candidate = null;
             foreach ($inventory as $row) {
                 $destination = null;
-                if ($compatible && $location['status'] === 'active') foreach ($slots as $slot) {
+                // All remaining checks (owner, reservations, unit, quota) concern this stack, not the slot.
+                if ($place !== null) {
                     try {
-                        (new EquipmentPlacementPolicy($this->db))->assertAllowed($definition, $target, $slot);
-                        (new CanonicalInventory(new CraftStorage($this->db)))->inspectTransfer($user, (int)$row['id'], (int)$target['id'], (int)$slot['position'], 1);
-                        $destination = ['inventory_id' => (int)$row['id'], 'source_storage_id' => (int)$row['storage_id'], 'destination_storage_id' => (int)$target['id'], 'position' => (int)$slot['position'], 'quantity' => 1, 'instance_id' => null];
-                        break;
-                    } catch (\yii\web\HttpException $error) { continue; }
-                    catch (GameError $error) { continue; }
+                        $inventoryService->inspectTransfer($user, (int)$row['id'], (int)$target['id'], $place, 1);
+                        $destination = ['inventory_id' => (int)$row['id'], 'source_storage_id' => (int)$row['storage_id'], 'destination_storage_id' => (int)$target['id'], 'position' => $place, 'quantity' => 1, 'instance_id' => null];
+                    } catch (\yii\web\HttpException|GameError $error) {
+                        // A different owned stack may still be available.
+                    }
                 }
                 $candidate = ['id' => (int)$row['id'], 'name' => trim($definition['name']), 'description' => trim($definition['description'] ?? ''), 'icon' => trim($definition['icon']), 'quantity' => array_sum(array_column($inventory, 'item_quantity')), 'available' => $destination !== null, 'input' => $destination, 'unavailable_reason' => $destination ? '' : ($reason ?: 'Нет свободного подходящего места или предмет занят.')];
                 if ($destination) break;
