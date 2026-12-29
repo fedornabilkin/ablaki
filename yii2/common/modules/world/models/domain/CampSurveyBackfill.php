@@ -92,9 +92,8 @@ final class CampSurveyBackfill
                     $grid[SurveyLine::index($cell['x'], $cell['y'])] = $cell['state'] === 'open' ? '2' : '1';
                 }
             }
-            [$dx,$dy] = CampSurveyGrants::approach($row['x'], $row['y'], $data, $rows);
-            $strip = CampSurveyGrants::strip($dx, $dy, $data['grid'], $grid);
-            $realStrip = $child ? CampSurveyGrants::strip($dx, $dy, $grid, $data['grid'], $child) : $strip;
+            $strip = CampSurveyGrants::forCell($row, $rows, $data, $grid);
+            $realStrip = $child ? CampSurveyGrants::forCell($row, $rows, $data, $grid, $child) : $strip;
             // Without a saved strip, use the same fitting axis in both maps.
             if ($child && $strip !== $realStrip && array_filter($strip, static fn($i) => $data['grid'][$i] !== '2')) {
                 $strip = $realStrip;

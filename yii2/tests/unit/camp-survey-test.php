@@ -46,6 +46,16 @@ foreach ([[1,0],[-1,0],[0,1],[0,-1]] as [$dx,$dy]) {
     $rows = [(1-$dx).':'.(1-$dy) => ['state'=>'open']];
     if (CampSurveyGrants::approach(1,1,[], $rows) !== [$dx,$dy]) throw new RuntimeException('Single open side ignored');
     if (CampSurveyGrants::approach(1,1,['entry'=>$grid],[]) !== [$dx,$dy]) throw new RuntimeException('Lost recorded entry');
+    $opposite = SurveyLine::entry(-$dx, -$dy);
+    $cell = ['x'=>1,'y'=>1];
+    $old = ['grid'=>$opposite, 'transactions'=>[12=>['price'=>'1.2000']]];
+    $fix = CampSurveyGrants::forCell($cell, $rows, $old, SurveyLine::EMPTY);
+    $merged = CampSurveyGrants::grant($old, $fix);
+    if (substr_count($merged['grid'],'2') !== 5 || $merged['transactions'] !== $old['transactions']
+        || CampSurveyGrants::grant($merged, $fix) !== $merged ||
+        $fix !== CampSurveyGrants::forCell($cell, [], $old + ['entry'=>$grid], SurveyLine::EMPTY)) {
+        throw new RuntimeException('Missing side or lost purchase');
+    }
     if (!SurveyLine::traversable($grid,-2*$dx,-2*$dy) || SurveyLine::traversable($grid,$dx,$dy)
         || SurveyLine::traversable($grid,3,0)) throw new RuntimeException('Unexplored terrain is impassable');
 }
