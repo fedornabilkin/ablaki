@@ -6,6 +6,7 @@ final class SurveyLine
 {
     public const EMPTY = '0000000000000000000000000';
     public const KNOWN = '1111111111111111111111111';
+    public const OWNED = '2222222222222222222222222';
 
     public static function index(int $x, int $y): int
     {
