@@ -195,14 +195,20 @@ class WorldQuery
         $builds = $this->db->schema->getTableSchema('world_build') ? \common\modules\world\models\Build::find()->where(['node_id' => $ids, 'status' => 'building'])->indexBy('node_id')->all() : [];
         $lastBuilds = $this->db->schema->getTableSchema('world_build') ? (new Query())->select(['id', 'node_id'])->from('world_build')->where(['id' => (new Query())->select(new Expression('MAX([[id]])'))->from('world_build')->where(['node_id' => $ids])
             ->andWhere(['or', ['owner_user_id' => $this->policy->userId()], ['id' => (new Query())->select('build_id')->from('world_build_work')->where(['user_id' => $this->policy->userId()])]])->groupBy('node_id')])->indexBy('node_id')->all($this->db) : [];
-        $liveWork = [];
-        if ($builds) foreach ((new Query())->from('world_build_work')->where(['build_id' => array_map(static function ($build) { return $build->id; }, $builds), 'ended_at' => null])->all($this->db) as $work)
-            $liveWork[$work['build_id']] = ($liveWork[$work['build_id']] ?? 0) + max(0, min(time(), (int)$work['last_seen_at'] + 60) - (int)$work['accounted_at']);
+        $liveWork = $liveSeconds = [];
+        $now = time();
+        if ($builds) foreach ((new Query())->from('world_build_work')->where(['build_id' => array_map(static function ($build) { return $build->id; }, $builds), 'ended_at' => null])->all($this->db) as $work) {
+            $id = (int)$work['build_id'];
+            $limit = \common\modules\world\models\BuildWork::HEARTBEAT_SECONDS;
+            $until = min($now, (int)$work['last_seen_at']) + $limit;
+            $liveWork[$id] = ($liveWork[$id] ?? 0) + max(0, min($now, $until) - (int)$work['accounted_at']);
+            if ($until > $now) $liveSeconds[$id] = max($liveSeconds[$id] ?? 0, $until - $now);
+        }
         $treasuries = (new \common\modules\world\modules\economy\models\domain\TreasuryAvailability($this->db))->forNodes($ids);
         $presence = new WorldPresence($this->db);
         $present = $presence->counts($ids, $this->policy);
         $location = $presence->current($this->policy->userId());
-        $view = new NodeDetailsView($commonModel, $lodging['node_id'] ?? null, $builds, $liveWork, $lastBuilds);
+        $view = new NodeDetailsView($commonModel, $lodging['node_id'] ?? null, $builds, $liveWork, $lastBuilds, $liveSeconds);
         $result = [];
         foreach ($rows as $row) {
             $owned = $this->policy->owns($row);
