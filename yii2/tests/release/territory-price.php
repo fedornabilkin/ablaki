@@ -16,6 +16,27 @@ use yii\db\Query;
     $load = static function ($data) use ($db,$where) {
         $db->createCommand()->update('world_map_cell',['survey_json'=>json_encode($data)],$where)->execute();
     };
+    $repair = new \common\modules\world\models\domain\TerritoryUpgrade($db);
+    $readRow = static fn()=>(new Query())->from('world_map_cell')->where($where)->one($db);
+    $id = (int)$readRow()['id'];
+    $trial = $db->beginTransaction();
+    try {
+        $load(['grid'=>$grid]);
+        economyCheck($repair->preview($id)['status']==='incomplete','only 25 owned shares qualify');
+        $load(['grid'=>SurveyLine::OWNED,'transactions'=>[['price'=>'0.0800']]]);
+        $plan = $repair->preview($id);
+        economyCheck($plan['status']==='promote' && $readRow()===$plan['row'],'preview is read only');
+        $race = $db->beginTransaction();
+        $db->createCommand()->update('world_map_cell',['state'=>'open','price'=>'1.0000'],$where)->execute();
+        try { $repair->apply($plan); throw new LogicException('lost purchase'); }
+        catch (RuntimeException $error) { economyCheck($error->getMessage()==='Stale plan' && $readRow()['price']==='1.0000','concurrent payment preserved'); }
+        $race->rollBack();
+        $repair->apply($plan);
+        $after = $readRow();
+        $repair->apply($repair->preview($id));
+        economyCheck($after['state']==='open' && $after===$readRow() && $after['survey_json']===$plan['row']['survey_json']
+            && $after['price']===$plan['row']['price'] && $after['operation_id']===$plan['row']['operation_id'],'promotion preserves history on replay');
+    } finally { $trial->rollBack(); }
     foreach (['whole','parts','historic'] as $mode) {
         $tx = $db->beginTransaction();
         try {

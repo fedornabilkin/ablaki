@@ -10,6 +10,15 @@ use yii\db\Query;
     $cells = static fn() => (new Query())->from('world_map_cell')->where($where)->indexBy('id')->orderBy('id')->all($db);
     $read = static fn() => (new Query())->from('world_node')->where(['id'=>$node])->one($db);
     $assets = static fn() => array_map(static fn($table)=>(new Query())->from($table)->orderBy('id')->all($db),['craft_inventory','economy_account']);
+    $full = $db->beginTransaction();
+    try {
+        $shape = json_encode([['x'=>-2,'y'=>-2],['x'=>3,'y'=>-2],['x'=>3,'y'=>3],['x'=>-2,'y'=>3]]);
+        $db->createCommand()->update('world_node',['position_x'=>-2,'position_y'=>-2,'footprint_json'=>$shape],['id'=>$node])->execute();
+        $old = $read(); $before = $cells();
+        $plan = $move->plan($map);
+        $move->apply($plan);
+        economyCheck($plan['status']==='full' && $read()===$old && $cells()===$before,'no space leaves the centre and rights untouched');
+    } finally { $full->rollBack(); }
     foreach ([false,true] as $multi) {
         $tx = $db->beginTransaction();
         try {
@@ -26,6 +35,10 @@ use yii\db\Query;
             try { $move->apply($plan); throw new LogicException('Stale plan accepted'); }
             catch (RuntimeException $e) { economyCheck(str_contains($e->getMessage(),'changed'),'stale plan refused'); }
             $conflict->rollBack();
+            fixtureTrigger($db,'centre_move_failure','UPDATE','world_node','centre move failure');
+            try { $move->apply($plan); throw new LogicException('Expected rollback'); }
+            catch (\yii\db\Exception $e) { economyCheck($cells()===$before && $read()===$old,'failed translation rolls back the destination grant'); }
+            finally { dropFixtureTrigger($db,'centre_move_failure','world_node'); }
             $move->apply($plan);
             $after = $read();
             economyCheck($after['id']===$old['id'] && $after['owner_user_id']===$old['owner_user_id']

@@ -30,7 +30,11 @@ if (($argv[1] ?? '') === 'economy-worker') {
     $started = microtime(true);
     try {
         $user = (int)($payload['user_id'] ?? 9004);
-        if ($action === 'slots') $result = (new common\modules\world\models\domain\EconomyStorage($app->db, new common\modules\world\models\domain\WorldFlags($app->db, $app->getModule('world'))))->execute($user, $payload['storage_id'], $payload['code'], $key, $payload['quote_id'], $payload['expected_revisions']);
+        if ($action === 'territory') {
+            $flags = new common\modules\world\models\domain\WorldFlags($app->db,$app->getModule('world'));
+            $map = new common\modules\world\models\domain\WorldMapCells($app->db,$flags,new common\modules\world\models\domain\WorldAccessPolicy($user));
+            $result = $map->execute($user,$key,$payload['input'],$payload['quote_id'],$payload['expected_revisions'],'buy');
+        } elseif ($action === 'slots') $result = (new common\modules\world\models\domain\EconomyStorage($app->db, new common\modules\world\models\domain\WorldFlags($app->db, $app->getModule('world'))))->execute($user, $payload['storage_id'], $payload['code'], $key, $payload['quote_id'], $payload['expected_revisions']);
         elseif ($action === 'budget-grant') {
             $flags = new common\modules\world\models\domain\WorldFlags($app->db, $app->getModule('world'));
             $grants = new common\modules\world\modules\economy\models\domain\BudgetGrants($app->db, $flags);
@@ -64,11 +68,11 @@ use common\modules\world\models\domain\EconomyQuota;
 use common\modules\world\models\domain\WorldFood;
 use yii\db\Query;
 
-function economyRace(string $action, bool $same, array $payload = []): array {
+function economyRace(string $action, bool $same, array $payload = [], array $orders = []): array {
     $children = []; $shared = bin2hex(random_bytes(16));
     try {
         for ($index = 0; $index < 6; $index++) {
-            $input = $payload;
+            $input = $orders[$index] ?? $payload;
             if (isset($payload['user_ids'])) { $input['user_id'] = $payload['user_ids'][$index % count($payload['user_ids'])]; unset($input['user_ids']); }
             $command = [PHP_BINARY]; if (php_ini_loaded_file()) { $command[] = '-c'; $command[] = php_ini_loaded_file(); }
             $command = array_merge($command, [__FILE__, 'economy-worker', $action, $same ? $shared : bin2hex(random_bytes(16)), base64_encode(json_encode($action === 'kitchen' ? array_merge($input, ['node_id' => $payload['node_ids'][$index % count($payload['node_ids'])]]) : $input))]);
@@ -89,6 +93,13 @@ function economyRace(string $action, bool $same, array $payload = []): array {
         foreach ($children as list($process, $pipes)) if (is_resource($process)) { proc_terminate($process); foreach ($pipes as $pipe) if (is_resource($pipe)) fclose($pipe); proc_close($process); }
         throw $error;
     }
+}
+if (($argv[1] ?? '') === 'territory-only') {
+    require_once dirname(__DIR__,2).'/console/world-migrations/m261229_080000_camp_survey.php';
+    (new m261229_080000_camp_survey(['db'=>$db,'compact'=>true]))->up();
+    $db->schema->refresh();
+    require __DIR__.'/territory-race.php';
+    exit;
 }
 $where = ['user_id' => $freshUser, 'kind' => 'crafting_hourly'];
 $newSupply = static function (string $suffix) use ($db): string {
