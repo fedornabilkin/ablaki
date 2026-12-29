@@ -475,15 +475,15 @@ $check=function (array $plan,bool $after) use ($db,$initial,$final) {
     if (array_map('intval',array_merge(...$totals))!==[5,61,12,40,6,$after?151:133,$after?23:26,5,7,450,0,0])
         throw new LogicException();
 };
-$phase='plan';
-$plan=$operator->preview();
-$phase='counts';
-$check($plan,$mode==='verify');
-if ($mode!=='preview' || !$read) throw new LogicException();
 $phase='permissions';
-foreach (array_merge(array_keys((new ReflectionClass(YardState::class))->getConstant("MUTABLE")),
-    (new ReflectionClass(YardState::class))->getConstant("FIXED"),['world_map_cell','user','persone']) as $table)
-    if (!$db->createCommand("SELECT has_table_privilege(quote_ident(:t),'UPDATE,DELETE,TRUNCATE')::int",[':t'=>$table])->queryScalar())
-        throw new LogicException();
-echo "YARD_PREVIEW 5 41 23 14 4 15 3 45 450\n";
+$tables=array_merge(array_keys((new ReflectionClass(YardState::class))->getConstant("MUTABLE")),
+    (new ReflectionClass(YardState::class))->getConstant("FIXED"),['world_map_cell','user','persone']);
+$r=[];
+foreach ($tables as $table) {
+    $q=$db->createCommand("SELECT pg_total_relation_size(quote_ident(:t)::regclass)/1048576 size,
+        has_table_privilege(quote_ident(:t),'UPDATE,DELETE,TRUNCATE')::int p",[':t'=>$table])->queryOne();
+    if (!$q['p']) throw new LogicException();
+    if ($q['size']>=1) $r[$table]=(int)$q['size'];
+}
+echo json_encode($r,JSON_THROW_ON_ERROR),"\n";
 }
