@@ -66,6 +66,22 @@ $publish = static function (int $node, string $type, string $id, string $mode = 
 };
 $publish(1, 'world.mining.completed', 'world-local');
 $publish(4, 'world.construction.finished', 'camp');
+$finish = ['id'=>'camp','event_type'=>'world.construction.finished','created_at'=>time(),'event_version'=>1];
+$context = $feed::context($db, 4);
+$db->transaction(fn() => $feed->consume(['activity'=>$context], $finish));
+$check((new yii\db\Query())->from('world_activity')->where(['source_id'=>'camp','scope'=>'object'])->count('*', $db) == 1, 'completion replay preserves a single object row');
+$sample = ['activity'=>$context,'actor'=>['name'=>'private'],'items'=>[['name'=>'secret']],'balance'=>'100'];
+$db->transaction(fn() => $feed->consume($sample, ['id'=>'future','event_version'=>2] + $finish));
+$check(!(new yii\db\Query())->from('world_activity')->where(['source_id'=>'future'])->exists($db), 'unknown completion schema cannot be published as v1');
+$trial = $db->beginTransaction();
+try {
+    $db->transaction(fn() => $feed->consume($sample, ['id'=>'sample'] + $finish));
+    $body = json_decode((new yii\db\Query())->select('payload_json')->from('world_activity')->where(['source_id'=>'sample'])->scalar($db), true);
+    $expectedBody = ['version'=>1,'type'=>'world.construction.finished','server_time'=>$finish['created_at']]
+        + array_intersect_key($context, array_flip(['node_id','node_name','world_id'])) + ['actor'=>null,'items'=>[]];
+    ksort($expectedBody); ksort($body);
+    $check($body === $expectedBody, 'v1 completion preserves the public projection and excludes private data');
+} finally { $trial->rollBack(); }
 $publish(6, 'world.construction.finished', 'room');
 $publish(7, 'world.source.completed', 'source');
 $publish(7, 'world.mining.completed', 'batch');

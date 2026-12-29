@@ -139,3 +139,4 @@ try {
 } finally { $tx->rollBack(); }
 echo "World terminal-node checks passed.\n";
 require __DIR__ . '/world-placement-cases.php';
+require __DIR__ . '/world-signals.php';
