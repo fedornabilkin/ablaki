@@ -112,12 +112,12 @@ class WorldStorage
         $slots = (new Query())->from('world_slot')->where(['storage_id' => $target['id'], 'status' => 'active'])->orderBy(['position' => SORT_ASC])->all($this->db);
         $occupied = (new Query())->select('slot')->from('craft_inventory')->where(['storage_id' => $target['id']])->andWhere(['>', 'item_quantity', 0])->column($this->db);
         $sourceIds = array_column(array_filter($headers, static function ($h) { return in_array($h['kind'], ['backpack', 'chest', 'stockpile'], true); }), 'id');
-        $rows = (new Query())->select(['i.*', 'd.code', 'd.kind', 'd.storage_kind', 'd.name', 'd.description', 'd.icon', 'd.active'])->from(['i' => 'craft_inventory'])->innerJoin(['d' => 'craft_item'], '[[d.id]]=[[i.item_id]]')
+        $rows = (new Query())->select(['i.*', 'd.code', 'd.kind', 'd.storage_kind', 'd.use_xp', 'd.name', 'd.description', 'd.icon', 'd.active'])->from(['i' => 'craft_inventory'])->innerJoin(['d' => 'craft_item'], '[[d.id]]=[[i.item_id]]')
             ->where(['i.storage_id' => $sourceIds, 'd.active' => 1])->andWhere(['>', 'i.item_quantity', 0])->orderBy(['i.id' => SORT_ASC])->all($this->db);
         foreach ($rows as $row) {
-            $definition = $row; $definition['id'] = $row['item_id']; $compatible = false; $destination = null;
+            $definition = $row; $definition['id'] = $row['item_id']; $profile = null; $destination = null;
             foreach ($slots as $slot) {
-                try { (new EquipmentPlacementPolicy($this->db))->assertAllowed($definition, $target, $slot); $compatible = true; }
+                try { $profile = (new EquipmentPlacementPolicy($this->db))->assertAllowed($definition, $target, $slot); }
                 catch (\yii\web\ConflictHttpException $e) { continue; }
                 if ($position !== null && (int)$slot['position'] !== $position) continue;
                 if (in_array($slot['position'], $occupied)) continue;
@@ -126,7 +126,7 @@ class WorldStorage
                 catch (\yii\web\HttpException $e) { continue; }
                 catch (GameError $e) { continue; }
             }
-            if ($compatible) $items[] = ['id' => (int)$row['id'], 'name' => trim($row['name']), 'description' => trim($row['description'] ?? ''), 'icon' => trim($row['icon']), 'quantity' => (int)$row['item_quantity'], 'available' => $destination !== null, 'input' => $destination];
+            if ($profile) $items[] = ['placement_group' => $profile->placementGroup(), 'id' => (int)$row['id'], 'name' => trim($row['name']), 'description' => trim($row['description'] ?? ''), 'icon' => trim($row['icon']), 'quantity' => (int)$row['item_quantity'], 'available' => $destination !== null, 'input' => $destination];
         }
         // Furnishings are visible before crafting; only an owned inventory row can be placed.
         if ($this->db->schema->getTableSchema('world_furnishing_rule')) {
@@ -134,9 +134,9 @@ class WorldStorage
             foreach ($catalog as $definition) {
                 if (in_array((int)$definition['id'], array_map('intval', array_column($rows, 'item_id')), true)) continue;
                 foreach ($slots as $slot) {
-                    try { (new EquipmentPlacementPolicy($this->db))->assertAllowed($definition, $target, $slot); }
+                    try { $profile = (new EquipmentPlacementPolicy($this->db))->assertAllowed($definition, $target, $slot); }
                     catch (\yii\web\ConflictHttpException $e) { continue; }
-                    $items[] = ['id'=>(int)$definition['id'], 'name'=>trim($definition['name']), 'description'=>trim($definition['description'] ?? ''), 'icon'=>trim($definition['icon']), 'quantity'=>0, 'available'=>false, 'input'=>null, 'requires_crafting'=>true];
+                    $items[] = ['placement_group'=>$profile->placementGroup(), 'id'=>(int)$definition['id'], 'name'=>trim($definition['name']), 'description'=>trim($definition['description'] ?? ''), 'icon'=>trim($definition['icon']), 'quantity'=>0, 'available'=>false, 'input'=>null, 'requires_crafting'=>true];
                     break;
                 }
             }
@@ -161,15 +161,22 @@ class WorldStorage
         foreach ($rows as $row) $byItem[$row['item_id']][] = $row;
         $site = $slots ? EquipmentSite::load($this->db, $location) : null;
         $options = $site?->options($slots, $position, (int)$target['capacity']);
-        $profiles = $site ? ItemProfile::batch($this->db, $catalog) : [];
+        $profiles = ItemProfile::batch($this->db, $catalog);
+        $seeds = [];
+        if ($this->db->schema->getTableSchema('world_crop_revision')) {
+            $seeds = array_fill_keys((new Query())->select('seed_item_id')->distinct()->from('world_crop_revision')
+                ->where(['status'=>'published'])->column($this->db), true);
+        }
         $inventoryService = new CanonicalInventory(new CraftStorage($this->db));
         $items = [];
         foreach ($catalog as $definition) {
-            [$compatible, $place] = $site?->match($profiles[$definition['id']], $options) ?? [false, null];
+            $profile = $profiles[$definition['id']];
+            $group = $profile->placementGroup(isset($seeds[$definition['id']]));
+            [$compatible, $place] = $site?->match($profile, $options) ?? [false, null];
             $reason = !$owned ? 'Требуются права владельца.' : (!$compatible ? 'Предмет нельзя разместить в этой ноде.' : '');
             $inventory = $byItem[$definition['id']] ?? [];
             if (!$inventory) {
-                $items[] = ['id' => (int)$definition['id'], 'name' => trim($definition['name']), 'description' => trim($definition['description'] ?? ''), 'icon' => trim($definition['icon']), 'quantity' => 0, 'available' => false, 'input' => null, 'requires_crafting' => true, 'unavailable_reason' => $reason ?: 'Сначала получите или изготовьте предмет.'];
+                $items[] = ['placement_group' => $group, 'id' => (int)$definition['id'], 'name' => trim($definition['name']), 'description' => trim($definition['description'] ?? ''), 'icon' => trim($definition['icon']), 'quantity' => 0, 'available' => false, 'input' => null, 'requires_crafting' => true, 'unavailable_reason' => $reason ?: 'Сначала получите или изготовьте предмет.'];
                 continue;
             }
             $candidate = null;
@@ -184,7 +191,7 @@ class WorldStorage
                         // A different owned stack may still be available.
                     }
                 }
-                $candidate = ['id' => (int)$row['id'], 'name' => trim($definition['name']), 'description' => trim($definition['description'] ?? ''), 'icon' => trim($definition['icon']), 'quantity' => array_sum(array_column($inventory, 'item_quantity')), 'available' => $destination !== null, 'input' => $destination, 'unavailable_reason' => $destination ? '' : ($reason ?: 'Нет свободного подходящего места или предмет занят.')];
+                $candidate = ['placement_group' => $group, 'id' => (int)$row['id'], 'name' => trim($definition['name']), 'description' => trim($definition['description'] ?? ''), 'icon' => trim($definition['icon']), 'quantity' => array_sum(array_column($inventory, 'item_quantity')), 'available' => $destination !== null, 'input' => $destination, 'unavailable_reason' => $destination ? '' : ($reason ?: 'Нет свободного подходящего места или предмет занят.')];
                 if ($destination) break;
             }
             $items[] = $candidate;

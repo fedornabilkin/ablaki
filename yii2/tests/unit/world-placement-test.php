@@ -5,6 +5,9 @@ use common\modules\world\support\GameError;
 
 $world = dirname(__DIR__, 2) . '/common/modules/world/';
 require $world . 'support/GameError.php';
+require $world . 'domain/ConstructionTime.php';
+require $world . 'models/domain/ExplorationCatalog.php';
+require $world . 'models/domain/AutomationElixir.php';
 foreach (['WorldLayout','WorldMapGeometry','PlacementMap','BuildSite'] as $name) require $world . "models/domain/$name.php";
 foreach (['ItemProfile','EquipmentSlot','ItemCharacteristics'] as $name) require $world . "modules/craft/models/domain/$name.php";
 function expectPlacement(bool $ok, string $message): void
@@ -68,5 +71,16 @@ foreach ([[$base,$station,null],[['storage_kind'=>'chest']+$base,null,null],[$ba
     $item = ItemProfile::fromRows($row,$stationRow,$ruleRow);
     expectPlacement($item == ItemProfile::fromRows(['icon'=>'missing']+$row,$stationRow,$ruleRow), 'icon independence');
     expectPlacement(ItemCharacteristics::describe([$row],[1=>$item]) === ItemCharacteristics::describe([['icon'=>'unknown']+$row],[1=>$item]), 'stable public traits');
+}
+foreach (['industry','bed','unknown'] as $icon) {
+    $changed = ItemProfile::fromRows(['icon'=>$icon,'code'=>'classic-anvil'] + $base, $station);
+    expectPlacement($changed->placementGroup() === 'equipment' && $changed->placeable(), 'station independent of icon');
+}
+expectPlacement($bed->placementGroup() === 'furnishing' && $chest->placementGroup() === 'furnishing', 'indoor items');
+expectPlacement($material->placementGroup(true) === 'nature' && !$material->placeable(), 'seed group is not permission');
+foreach ([['material','world-magic-herb','nature'], ['tool','classic-axe','equipment'],
+    ['consumable','world-builder-elixir','equipment'], ['consumable','world-travel-ration','furnishing']] as [$kind,$code,$group]) {
+    $profile = ItemProfile::fromRows(compact('kind','code') + $base);
+    expectPlacement($profile->placementGroup() === $group && !$profile->placeable(), 'catalogue only: ' . $code);
 }
 echo "PASS placement geometry, template address and equipment compatibility\n";

@@ -1,6 +1,8 @@
 <?php
 namespace common\modules\world\modules\craft\models\domain;
 
+use common\modules\world\domain\ConstructionTime;
+use common\modules\world\models\domain\{AutomationElixir, ExplorationCatalog};
 use yii\db\{Connection, Query};
 
 /** Catalogue traits only. No icon, ownership, durability or command state. */
@@ -8,7 +10,7 @@ final readonly class ItemProfile
 {
     private function __construct(
         public string $code, public string $kind, public bool $active, public bool $chest,
-        public ?string $station, public ?array $exposures, public bool $lodging
+        public ?string $station, public ?array $exposures, public bool $lodging, private bool $usableSupply
     ) {}
 
     public static function fromRows(array $item, ?array $station = null, ?array $furniture = null): self
@@ -16,7 +18,8 @@ final readonly class ItemProfile
         $exposures = $furniture ? json_decode($furniture['exposures_json'], true) : null;
         return new self($item['code'] ?? '', $item['kind'] ?? '', !empty($item['active']),
             ($item['storage_kind'] ?? '') === 'chest', $station ? trim($station['name']) : null,
-            $furniture ? (is_array($exposures) ? $exposures : []) : null, !empty($furniture['lodging']));
+            $furniture ? (is_array($exposures) ? $exposures : []) : null, !empty($furniture['lodging']),
+            !empty($item['use_xp']) || ($item['storage_kind'] ?? '') === 'elixir');
     }
 
     /** @return array<int,self> */
@@ -34,6 +37,18 @@ final readonly class ItemProfile
             $result[$id] = self::fromRows($item, $stations[$id] ?? null, $furniture[$id] ?? null);
         }
         return $result;
+    }
+
+    /** Display filter only. Use catalogue facts even when the player owns no stack. */
+    public function placementGroup(bool $seed = false): string
+    {
+        if ($this->chest || $this->exposures !== null) return 'furnishing';
+        if ($this->station !== null || in_array($this->kind, ['station', 'tool'], true)) return 'equipment';
+        // The placement palette groups craft supplies with tools, and seeds with wild plants.
+        if ($this->kind === 'consumable' && ($this->usableSupply || in_array($this->code,
+            [AutomationElixir::CODE, ExplorationCatalog::ELIXIR, ConstructionTime::ELIXIR], true))) return 'equipment';
+        if ($this->kind === 'material' && ($seed || $this->code === 'world-magic-herb')) return 'nature';
+        return 'furnishing';
     }
 
     public function placeable(): bool
