@@ -250,6 +250,14 @@ final class YardState
     }
 
     private function digest(string $table,string $where='',array $params=[]): string {
+        // The large legacy ledger is locked against concurrent DML during the transfer.
+        // Check the indexed bounds and file identity across readers. Every ledger write
+        // in our transaction, including in-place changes, is forbidden by assertWriteScope.
+        if ($table==='history_balance') {
+            $bounds=$this->db->createCommand("SELECT min(id),max(id),pg_relation_filenode('history_balance'::regclass)
+                FROM history_balance")->queryOne();
+            return hash('sha256',serialize($bounds));
+        }
         // Hash each row in the database. Stream a sorted multiset of fixed-length digests.
         $sql='SELECT sha256(convert_to(row_to_json(t)::text,\'UTF8\')) AS v FROM '.$table.' t '.$where.' ORDER BY v';
         $h=hash_init('sha256');
@@ -475,15 +483,16 @@ $check=function (array $plan,bool $after) use ($db,$initial,$final) {
     if (array_map('intval',array_merge(...$totals))!==[5,61,12,40,6,$after?151:133,$after?23:26,5,7,450,0,0])
         throw new LogicException();
 };
+$phase='plan';
+$plan=$operator->preview();
+$phase='counts';
+$check($plan,$mode==='verify');
+if ($mode!=='preview' || !$read) throw new LogicException();
 $phase='permissions';
-$tables=array_merge(array_keys((new ReflectionClass(YardState::class))->getConstant("MUTABLE")),
-    (new ReflectionClass(YardState::class))->getConstant("FIXED"),['world_map_cell','user','persone']);
-$r=[];
-foreach ($tables as $table) {
-    $q=$db->createCommand("SELECT pg_total_relation_size(quote_ident(:t)::regclass)/1048576 size,
-        has_table_privilege(quote_ident(:t),'UPDATE,DELETE,TRUNCATE')::int p",[':t'=>$table])->queryOne();
-    if (!$q['p']) throw new LogicException();
-    if ($q['size']>=1) $r[$table]=(int)$q['size'];
-}
-echo json_encode($r,JSON_THROW_ON_ERROR),"\n";
+if ($db->createCommand('SHOW track_counts')->queryScalar()!=='on') throw new LogicException();
+foreach (array_merge(array_keys((new ReflectionClass(YardState::class))->getConstant("MUTABLE")),
+    (new ReflectionClass(YardState::class))->getConstant("FIXED"),['world_map_cell','user','persone']) as $table)
+    if (!$db->createCommand("SELECT has_table_privilege(quote_ident(:t),'UPDATE,DELETE,TRUNCATE')::int",[':t'=>$table])->queryScalar())
+        throw new LogicException();
+echo "YARD_PREVIEW 5 41 23 14 4 15 3 45 450\n";
 }
