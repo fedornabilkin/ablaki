@@ -12,7 +12,7 @@ use yii\db\Query;
 /** Committed projections; the clock lock serializes publication, not source gameplay. */
 class WorldActivity
 {
-    public const TYPES = ['world.source.completed', 'world.mining.completed', 'world.construction.started', 'world.construction.finished',
+    public const TYPES = ['world.source.completed', 'world.mining.completed', 'world.construction.started', ConstructionFinished::TYPE,
         'world.repair.started', 'world.building.repaired', 'world.crop.dig', 'world.crop.sow', 'world.crop.harvested',
         'world.build.hiring', 'world.repair.hiring', 'world.mine.stock-arrived', 'world.sale.listed', 'world.canteen.serving', 'world.dump.scavenged',
         'world.market.opened', 'world.market.restocked', 'world.market.bought', 'world.market.sold',
@@ -79,8 +79,17 @@ class WorldActivity
             $audience = $owner;
         }
         $type = $event['event_type'];
+        if ($type === ConstructionFinished::TYPE && (int)($event['event_version'] ?? 1) !== ConstructionFinished::VERSION) return;
+        $data = $type === ConstructionFinished::TYPE
+            ? ConstructionFinished::project($context, (int)$event['created_at'])
+            : self::project($type, $payload, $context, (int)$event['created_at']);
+        $this->append((string)$event['id'], 'object', $data, $audience, $context);
+    }
+
+    private static function project(string $type, array $payload, array $context, int $at): array
+    {
         $materials = in_array($type, ['world.source.completed', 'world.mining.completed', 'world.dump.scavenged', 'world.market.restocked', 'world.market.bought', 'world.market.sold'], true) ? ($payload['items'] ?? []) : [];
-        $data = ['version' => 1, 'type' => $type, 'server_time' => (int)$event['created_at']]
+        $data = ['version' => 1, 'type' => $type, 'server_time' => $at]
             + WorldReference::eventNode((int)$context['node_id'], (int)$context['world_id'], (string)$context['node_name'])
             + ['actor' => in_array($type, ['world.source.completed', 'world.dump.scavenged', 'world.market.bought', 'world.market.sold', 'world.character.arrived', 'world.character.departed', 'world.character.activity', 'world.supply.gathered',
                 'world.crop.dig', 'world.crop.sow', 'world.crop.harvested'], true) && isset($payload['actor'])
@@ -93,7 +102,7 @@ class WorldActivity
         }
         if (in_array($type, ['world.sale.listed', 'world.canteen.serving'], true)) $data['unit_price'] = $payload['unit_price'];
         if ($type === 'world.canteen.serving') $data += array_intersect_key($payload, array_flip(['meal_code', 'starts_at', 'ends_at']));
-        $this->append((string)$event['id'], 'object', $data, $audience, $context);
+        return $data;
     }
 
     public function append(string $source, string $scope, array $data, ?int $user, array $context = []): void

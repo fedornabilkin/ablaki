@@ -6867,7 +6867,7 @@
       "created": 1791009594237,
       "url": "{{ _.baseUrl }}/v1/world/nodes/{{ _.world_node_id }}/navigation",
       "name": "GET /world/nodes/{id}/navigation",
-      "description": "Дерево версии 2. У узла с id = focus_id в children находятся объекты на карте, в map.cells и map.equipment_cells — сведения о клетках. У ресурсных участков details.resource_kind содержит код шаблона, например meadow-plot. Признак children_loaded показывает полноту списка детей.",
+      "description": "Дерево версии 2. У узла с id = focus_id в children находятся объекты на карте, в map.cells и map.equipment_cells — сведения о клетках. У ресурсных участков details.resource_kind содержит код шаблона, например meadow-plot. Признак children_loaded показывает полноту списка детей.\nКарта выбранного объекта может содержать attention, массив сигналов для него и видимых прямых детей. В каждой записи id, собственные причины own (repair, full, harvest, sold) и признак below для потомков. Сведения о продаже доступны владельцу склада или продавцу на рынке за последние 24 часа. Сигналы не дают прав на команды. Поле details.work_progress (целое 0–100) передаётся при наличии проекта. Для мини-склада details.map_kind равен mini-storage.",
       "method": "GET",
       "body": {},
       "parameters": [],

@@ -11,7 +11,7 @@ use yii\db\Query;
 class WorldNotifications
 {
     public const EVENTS = [
-        'world.construction.finished' => 'construction',
+        ConstructionFinished::TYPE => ConstructionFinished::NOTIFICATION,
         'world.building.repaired' => 'construction',
         'world.crop.harvested' => 'cultivation',
         'production.completed' => 'production',

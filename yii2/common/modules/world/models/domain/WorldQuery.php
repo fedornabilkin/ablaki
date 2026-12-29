@@ -90,6 +90,8 @@ class WorldQuery
         if ($parent && ($parent['plot_kind'] ?? null) === 'campsite') {
             $land['centre_node_id'] = (new TerritoryCentre($this->db))->binding($record, $parent, $cells, $equipment);
         }
+        $attention = (new MapAttention($this->db))->read($id, $user, time());
+        if ($attention) $land['attention'] = $attention;
         return $land + [
             'equipment_cells' => $equipment,
             'cells' => array_map(NodeCardView::cell(...), $cells),
@@ -140,6 +142,7 @@ class WorldQuery
             'trap' => 'trap', 'workshop-building' => 'workshop', 'small-greenhouse' => 'greenhouse',
             'field-kitchen' => 'kitchen', 'bedroom' => 'room', 'workroom' => 'workshop',
         ];
+        for ($level = 2; $level <= 7; $level++) $kinds['mini-storage-level-' . $level] = 'mini-storage';
         $codes = (new Query())->select(['code', 'id'])->from('world_template')
             ->where(['id' => $templates, 'code' => array_keys($kinds)])->indexBy('id')->column($this->db);
         return array_map(static fn(string $code): string => $kinds[$code], $codes);

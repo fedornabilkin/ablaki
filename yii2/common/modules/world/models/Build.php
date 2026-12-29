@@ -192,7 +192,7 @@ class Build extends Record
             $this->publishActivity($operation, 'world.building.repaired');
         } else {
             BuildFacilities::provision($node, $operation);
-            $this->publishActivity($operation, 'world.construction.finished');
+            $this->publishActivity($operation, domain\ConstructionFinished::TYPE);
             domain\EconomyRuntime::fact(self::getDb(), (int)$this->owner_user_id, 'built:' . $node->template->code, 1, $operation);
             if ($node->template->code !== 'starter-site') {
                 (new \common\modules\world\modules\progression\models\domain\WorldRatingAwards(self::getDb()))->award(

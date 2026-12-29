@@ -59,6 +59,7 @@ final readonly class NodeDetailsView
             $detail['condition'] = BuildStrength::forProject($build, $worked, (int)$row['max_condition']);
             $detail['max_condition'] = (int)$row['max_condition'];
             $detail['repair_active'] = $build->isRepair();
+            $detail['work_progress'] = min(100, (int)floor(100 * max(0, $worked) / max(1, (int)$build->required_seconds)));
             // The public map needs an expiry, never a worker's identity or work log.
             $ttl = $this->liveSeconds[$build->id] ?? 0;
             if ($ttl > 0 && $worked < (int)$build->required_seconds) {
