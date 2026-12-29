@@ -101,7 +101,7 @@ WITH RECURSIVE maps AS (
     WHERE n.status<>'archived' AND m.lvl<7
 )
 SELECT m.lvl,n.id,n.parent_id,n.node_type,n.plot_kind,n.position_x,n.position_y,n.map_width,n.map_height,n.map_origin_x,n.map_origin_y,
-    n.status,n.unlocked,n.footprint_json, (n.owner_user_id IS NULL)::int AS no_owner,
+    n.status,(SELECT unlocked FROM world_bed WHERE node_id=n.id) AS unlocked,n.footprint_json, (n.owner_user_id IS NULL)::int AS no_owner,
     (n.owner_user_id IS DISTINCT FROM p.owner_user_id)::int AS foreign_owner
 FROM maps m JOIN world_node n USING(id) LEFT JOIN world_node p ON n.parent_id=p.id LIMIT 20001
 SQL)->queryAll();
