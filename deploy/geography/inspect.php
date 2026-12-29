@@ -27,8 +27,8 @@ $report = $db->createCommand("SELECT (current_setting('transaction_read_only')='
     (current_setting('server_version_num')::int/10000=16)::int AS pg16,
     (current_database()='ablaki_production')::int AS expected_db")->queryOne();
 if (array_sum($report)!==3) throw new LogicException('country.connection');
-$plan = (new CountryTransfer($db))->run(1);
-unset($plan['preview']);
+$plan = (new CountryTransfer($db))->run();
+unset($plan['preview'],$plan['debited_cr'],$plan['issued_cr'],$plan['credited_cr']);
 $report += $db->createCommand("SELECT
     count(*) FILTER(WHERE node_type='REGION' AND map_width=5 AND map_height=5 AND map_origin_x=-2 AND map_origin_y=-2) standard_regions,
     count(*) FILTER(WHERE node_type='SETTLEMENT') towns,
@@ -49,6 +49,6 @@ SELECT (SELECT count(*) FROM towns WHERE code IN ('north-city','north-village','
  (SELECT count(*) FROM w JOIN world_node n ON n.parent_id=w.id WHERE abs(n.position_x)<=2 AND abs(n.position_y)<=2) central_regions,
  (SELECT count(*) FROM w JOIN world_map_cell m ON m.parent_id=w.id WHERE m.x=0 AND m.y=0 AND (state<>'open' OR price>0)) centre_blocked,
  (SELECT count(*) FROM w JOIN world_npc_policy p ON p.world_id=w.id JOIN persone u ON u.user_id=p.bot_user_id WHERE u.credit>=0 AND p.enabled=1) wallet,
- (SELECT count(*) FROM economy_registry WHERE id=1 AND wallet_ready=1) exact_wallet
+ (SELECT count(*) FROM economy_registry WHERE id=1 AND wallet_ready IS TRUE) exact_wallet
 SQL)->queryOne();
 echo json_encode(array_map('intval',$report+$plan),JSON_THROW_ON_ERROR),"\n";
