@@ -328,6 +328,17 @@ final class NpcInfrastructure
     private function cell(Node $parent, string $operation): array
     {
         $occupied = [];
+        if (TerritoryCentre::reserved($this->db, $parent->getAttributes(), 0, 0)) {
+            $occupied['0:0'] = true;
+            // Do not block an existing approach when installing the NPC mini-store.
+            $open = (new Query())->select(['x','y'])->from('world_map_cell')
+                ->where(['parent_id'=>$parent->id, 'state'=>'open'])->all($this->db);
+            foreach ([[1,0],[-1,0],[0,1],[0,-1]] as [$x,$y]) {
+                if (in_array(['x'=>$x,'y'=>$y],$open) && in_array(['x'=>2*$x,'y'=>2*$y],$open)) {
+                    $occupied[$x.':'.$y] = $occupied[(2*$x).':'.(2*$y)] = true;
+                }
+            }
+        }
         foreach ((new Query())->select(['position_x', 'position_y', 'footprint_json'])->from('world_node')->where(['parent_id' => $parent->id])->andWhere(['<>', 'status', 'archived'])->all($this->db) as $row)
             foreach (WorldMapGeometry::cells($row['footprint_json'], (int)$row['position_x'], (int)$row['position_y']) as $cell) $occupied[$cell['x'] . ':' . $cell['y']] = true;
         foreach ((new PlacementProvisioner($this->db))->equipmentCells((int)$parent->id) as $cell) $occupied[$cell['x'] . ':' . $cell['y']] = true;
