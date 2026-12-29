@@ -11,7 +11,7 @@ require 'common/config/bootstrap.php';
 if (!in_array($mode,['preview','apply','verify'],true) || $ip!==gethostbyname(getenv('PG_DB_HOST'))
     || $name!==getenv('PG_DB_NAME') || $role!==getenv('PG_DB_USER') || $name==='ablaki_production') exit(21);
 $cfg=require 'common/config/main.php';
-$app=new yii\console\Application(['id'=>'centre-test','basePath'=>getcwd(),'runtimePath'=>'/tmp','modules'=>['world'=>$cfg['modules']['world']],'components'=>['db'=>$cfg['components']['db']]]);
+$app=new yii\console\Application(['id'=>'centre-test','basePath'=>getcwd(),'runtimePath'=>'/tmp','modules'=>['world'=>$cfg['modules']['world']],'components'=>['db'=>$cfg['components']['db'],'authManager'=>$cfg['components']['authManager']]]);
 $db=$app->db;
 $db->open();
 $db->createCommand('SET default_transaction_read_only=on')->execute();
@@ -66,5 +66,14 @@ try {
     echo $json;
 } catch (Throwable $e) {
     if ($db->transaction) $db->transaction->rollBack();
-    exit(23);
+    // Static code locations only. Never send message, SQL, stack arguments or identifiers.
+    $files = [];
+    foreach (array_merge([['file'=>$e->getFile(),'line'=>$e->getLine()]], $e->getTrace()) as $f) {
+        $base=basename($f['file']??'');
+        if (preg_match('/^[a-zA-Z]+[.]php$/D',$base) || $base==='Command line code') {
+            $files[]=str_replace('Command line code','batch.php',$base).':'.(int)$f['line'];
+        }
+    }
+    echo 'ABORT '.implode(' ',array_slice($files,0,9));
+    exit(0);
 }

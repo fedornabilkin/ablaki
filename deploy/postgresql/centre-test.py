@@ -39,8 +39,13 @@ try:
     settings=env(db)
     require(set(inspect(PHP)['NetworkSettings']['Networks'])=={NETWORK})
     def command(mode, data=''):
-        return run(['docker','exec','-i','--user','www-data',PHP,'php','-d','display_errors=0','-d','log_errors=0','-r',
+        value=run(['docker','exec','-i','--user','www-data',PHP,'php','-d','display_errors=0','-d','log_errors=0','-r',
                     CODE,mode,ip,settings['POSTGRES_DB'],settings['POSTGRES_USER']],data,timeout=40)
+        if re.fullmatch(r'ABORT( [a-zA-Z]+[.]php:[0-9]+){1,9}',value):
+            print(value,flush=True)
+            raise RuntimeError()
+        require(value.startswith('{'))
+        return value
     def independent():
         info=json.loads(psql(TEST,settings['POSTGRES_DB'],SQL))
         counts('PHYSICAL',info)
