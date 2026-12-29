@@ -54,6 +54,8 @@ final class EconomyGameplay
         } else {
             $template = NodeTemplate::requireOne(['code' => $code]);
             $input = ['parent_id' => $this->nodes[$parent], 'template_id' => (int)$template->id, 'name' => $template->name, 'labor_budget' => $template->minimumLaborBudget(), 'top_up' => true, 'terms_digest' => EconomyConstruction::terms($template)['terms_digest']];
+            // Pick an explicitly paid plot, not the free starter position at the origin.
+            if ($code === 'forest-plot') $input += ['x'=>1, 'y'=>0];
             $result = $this->run('world.build.create', $input, function ($op) use ($input) { return ['id' => (int)Build::begin($this->user, $input, $op)->id]; });
             $project = Build::requireOne($result['id']);
         }
