@@ -1,5 +1,5 @@
 <?php
-use common\modules\world\models\domain\SurveyLine;
+use common\modules\world\models\domain\{SurveyLine, CampSurveyGrants};
 require_once dirname(__DIR__, 2).'/common/modules/world/models/domain/SurveyLine.php';
 
 foreach ([[1, 0], [-1, 0], [0, 1], [0, -1]] as [$dx, $dy]) {
@@ -31,3 +31,31 @@ if (SurveyLine::approach([$north, $west], 1, 1) !== SurveyLine::approach([$west,
 }
 $north['state'] = 'discovered';
 if (!isset(SurveyLine::approach([$north], 2, 0)['reason'])) throw new RuntimeException('Previous plot still needs ownership');
+
+require_once dirname(__DIR__, 2).'/common/modules/world/models/domain/CampSurveyGrants.php';
+foreach ([[1,0],[-1,0],[0,1],[0,-1],[0,0],[2,-1],[-1,2],[2,2],[2,-2],[-2,2],[-2,-2]] as [$x,$y]) {
+    $indices = CampSurveyGrants::strip($x, $y, SurveyLine::EMPTY);
+    $start = CampSurveyGrants::grant(['grid' => SurveyLine::EMPTY], $indices);
+    $dx = abs($x) >= abs($y) ? ($x < 0 ? -1 : 1) : 0;
+    $dy = $dx ? 0 : ($y < 0 ? -1 : 1);
+    if ($start['grid'] !== SurveyLine::entry($dx, $dy)) throw new RuntimeException('Unexpected approach');
+    if (CampSurveyGrants::strip(-$x, -$y, $start['grid']) !== $indices) throw new RuntimeException('Changed existing direction');
+}
+$partial = SurveyLine::EMPTY;
+$partial[1] = '2';
+$partial[10] = '1';
+$record = ['grid' => $partial, 'transactions' => [1 => ['price'=>'3.1000', 'operation_id'=>'purchase']],
+    'below' => [12 => ['grid'=>$partial, 'transactions'=>[1=>['operation_id'=>'inside']]]]];
+$indices = CampSurveyGrants::strip(1, 0, $partial);
+$merged = CampSurveyGrants::grant($record, $indices);
+if ($merged['grid'][1] !== '2' || substr_count($merged['grid'], '2') !== 4
+    || $merged['transactions'] !== $record['transactions'] || $merged['below'][12]['transactions'] !== $record['below'][12]['transactions']
+    || $merged['below'][12]['grid'][1] !== '2' || substr_count($merged['below'][12]['grid'], '1') !== 24
+    || CampSurveyGrants::grant($merged, $indices) !== $merged) throw new RuntimeException('Changed paid progress or repeat');
+
+$east = SurveyLine::entry(-1, 0);
+$south = SurveyLine::entry(0, -1);
+foreach ([[$east, $south], [$south, $east]] as [$local, $other]) {
+    $one = CampSurveyGrants::strip(2, 2, $local, $other);
+    if (CampSurveyGrants::grant(['grid'=>$local], $one)['grid'] !== $local) throw new RuntimeException('Second strip on a corner');
+}

@@ -43,6 +43,25 @@ class ReleaseController extends \yii\console\Controller
         return 0;
     }
 
+    /** Explicitly restricted to the test checkout. Production requires a separately approved release. */
+    public function actionTestSurveyGrants(string $mode = 'preview'): int
+    {
+        $this->testGeographyContext();
+        if (!in_array($mode, ['preview', 'apply'], true) || $this->pending()) {
+            throw new \RuntimeException('Check the installed schema and survey mode.');
+        }
+        $backfill = new \common\modules\world\models\domain\CampSurveyBackfill(Yii::$app->db);
+        $preview = $backfill->run();
+        $this->output(['survey_preview' => $preview]);
+        if ($mode === 'apply') {
+            $this->output(['survey_applied' => $backfill->run(true)]);
+            $check = $backfill->run();
+            $this->output(['survey_verified' => $check]);
+            if ($check['parent_updates'] || $check['real_updates']) throw new \RuntimeException('Unfinished survey grants.');
+        }
+        return 0;
+    }
+
     public function actionTestGeography(): int
     {
         $this->testGeographyContext();
