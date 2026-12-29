@@ -101,7 +101,7 @@ WITH RECURSIVE maps AS (
     WHERE n.status<>'archived' AND m.lvl<7
 )
 SELECT m.lvl,n.id,n.parent_id,n.node_type,n.plot_kind,n.position_x,n.position_y,n.map_width,n.map_height,n.map_origin_x,n.map_origin_y,
-    n.status,n.footprint_json, (n.owner_user_id IS NULL)::int AS no_owner,
+    n.status,n.unlocked,n.footprint_json, (n.owner_user_id IS NULL)::int AS no_owner,
     (n.owner_user_id IS DISTINCT FROM p.owner_user_id)::int AS foreign_owner
 FROM maps m JOIN world_node n USING(id) LEFT JOIN world_node p ON n.parent_id=p.id LIMIT 20001
 SQL)->queryAll();
@@ -193,12 +193,20 @@ foreach ($nodes as $n) {
         ++$report['real_map_strips'];
         $h=[$x<0 ? 1:-1,0]; $v=[0,$y<0 ? 1:-1];
         $order=abs($x)>=abs($y) ? [$h,$v] : [$v,$h];
+        $known=[];
+        foreach ([[1,0],[-1,0],[0,1],[0,-1]] as [$u,$v]) {
+            if (($cells[$id][($x+$u).':'.($y+$v)]??null)==='open') $known[]=[$u,$v];
+        }
         $best=-1; $line=[];
         foreach ([...$order,[-$h[0],0],[0,-$v[1]]] as [$dx,$dy]) {
             $a = ['0:0',"$dx:$dy",(2*$dx).':'.(2*$dy)];
             $owned = count(array_filter($a, static fn($p)=>($cells[$child['id']][$p]??null)==='open'));
             $score = 4*(int)($fits($child,0,0) && $fits($child,2*$dx,2*$dy)) + (int)($owned===3);
             if ($score>$best) { $line=$a; $best=$score; }
+        }
+        if (($x || $y) && count($known)===1) {
+            [$u,$v]=$known[0];
+            $line=['0:0',"$u:$v",(2*$u).':'.(2*$v)];
         }
         if (!(($fits($child,-2,0) && $fits($child,2,0)) || ($fits($child,0,-2) && $fits($child,0,2)))) ++$report['no_full_axis_l6'];
         if ($best<4) ++$report['no_fit_l6'];
@@ -221,5 +229,17 @@ foreach ($nodes as $n) {
             }
         }
     }
+}
+$report += ['interiors'=>0,'locked_beds'=>0,'l7_add'=>0,'l7_upgrade'=>0,'changed_rooms'=>0];
+foreach ($nodes as $n) {
+    if ($n['lvl']!=7 || $n['foreign_owner'] || $n['status']!=='active' || $n['no_owner']) continue;
+    ++$report['interiors'];
+    if ($n['node_type']==='BED' && empty($n['unlocked'])) { ++$report['locked_beds'];continue; }
+    $roomCells=$cells[$n['id']]??[];
+    $new=25-count($roomCells);
+    $upgrade=count(array_filter($roomCells,static fn($s)=>$s==='discovered'));
+    $report['l7_add']+=$new;
+    $report['l7_upgrade']+=$upgrade;
+    if ($new || $upgrade) ++$report['changed_rooms'];
 }
 echo json_encode(array_map('intval',$report), JSON_THROW_ON_ERROR),"\n";

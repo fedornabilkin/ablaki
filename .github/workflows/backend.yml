@@ -27,7 +27,7 @@ permissions:
 jobs:
   production_audit:
     name: Read-only production preflight
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.production_audit && inputs.checks_only && github.ref == 'refs/heads/audit/12-camp-release-readonly' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.production_audit && inputs.checks_only && github.ref == 'refs/heads/audit/12-atlas-final-preview' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     environment: production-backend
