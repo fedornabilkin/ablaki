@@ -69,6 +69,33 @@ if [[ -n "$changes" ]]; then
   # Never stash away the operator's production configuration.
   git diff --quiet "$actual" "$expected_sha" -- docker-compose.yaml
 fi
+# This exact transition adds two nullable fields. Never fall through to a
+# maintenance pause on a stale base, interrupted checkout or unverified backup.
+atlas_base=c4d3c1ea0d43e4a4c0a04cdf67d7b00217a253a5
+atlas_game=c4c6f64fb7890cafcbbfaf2087114be0e3cf1093
+if [[ "$base" = "$atlas_base" || "$actual" = "$atlas_base" ]] && git cat-file -e "$expected_sha:deploy/atlas-live.sh" 2>/dev/null; then
+  [[ "$base" = "$atlas_base" && ( "$actual" = "$base" || "$actual" = "$expected_sha" ) ]]
+  [[ ! -e "$control/paused" && ! -e "$control/world-release.pending" && -z "$previous_lock" ]]
+  git merge-base --is-ancestor "$atlas_game" "$expected_sha"
+  git diff --quiet "$atlas_game" "$expected_sha" -- . ':!deploy' ':!docs' ':!yii2/tests' \
+    ':!yii2/common/modules/world/models/domain/AtlasRollout.php'
+  python3 -B deploy/postgresql/environment.py verify-live "$actual"
+  vol=ablaki-atlas-pg16-$atlas_base
+  [[ "$(docker volume inspect --format '{{index .Labels "ru.ablaki.atlas"}}' "$vol")" = "$atlas_base" ]]
+  image=$(docker inspect -f '{{.Image}}' ablaki-pg-production)
+  stamp=$(docker run --rm --network none --user postgres -v "$vol:/var/lib/postgresql/data:ro" --entrypoint sh "$image" \
+      -ec 'cd /var/lib/postgresql/data; test -s backup/backup_manifest; cat verified')
+  [[ "$stamp" =~ ^[0-9]{10}$ && "$stamp" -le "$(date +%s)" && "$stamp" -gt $(($(date +%s)-14400)) ]]
+  atlas_compose=$(sha256sum docker-compose.yaml | cut -d' ' -f1)
+  stage=$(mktemp -d)
+  git archive "$expected_sha" yii2/common/modules/world yii2/console/controllers yii2/console/world-migrations \
+    deploy/php-drain.sh deploy/atlas-live.sh | tar -xf - -C "$stage"
+  bash "$stage/deploy/atlas-live.sh" production "$expected_sha" "$base" "$stage"
+  [[ "$(git rev-parse HEAD)" = "$expected_sha" && "$(sha256sum docker-compose.yaml | cut -d' ' -f1)" = "$atlas_compose" ]]
+  python3 -B deploy/postgresql/environment.py verify-live "$expected_sha"
+  echo "[production-release] Atlas verified on $expected_sha"
+  exit 0
+fi
 # Load the reviewed helper before switching the bind-mounted application code.
 # The currently running release keeps its working DB connection while PHP and cron reload .env.
 if git cat-file -e "$expected_sha:deploy/postgresql/environment.py" 2>/dev/null; then

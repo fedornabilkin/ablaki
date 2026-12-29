@@ -53,7 +53,7 @@ final class AtlasRollout
     public function run(string $mode, string $expected = ''): array
     {
         $db = $this->db;
-        if (!in_array($mode,['prepare','preview','apply','verify'],true) || $db->driverName !== 'pgsql' || $db->getTransaction()
+        if (!in_array($mode,['prepare','preview','apply','verify','preview-interiors','apply-interiors','verify-interiors'],true) || $db->driverName !== 'pgsql' || $db->getTransaction()
             || (int)$db->createCommand('SHOW server_version_num')->queryScalar() < 160000
             || !$db->createCommand('SELECT pg_try_advisory_lock(7260927,120402)')->queryScalar()) {
             throw new \RuntimeException('Expected an idle PostgreSQL release session.');
@@ -65,6 +65,7 @@ final class AtlasRollout
             $versions = array_map(static fn($f)=>basename($f,'.php'),glob(\Yii::getAlias('@console/world-migrations/m*.php')));
             $pending = array_values(array_diff($versions,$done));
             $prepare = $mode==='prepare';
+            $this->checkSites();
             if (!$versions || !in_array('m261211_120000_city_square',$done,true)
                 || ($pending && (!$prepare || !in_array($pending,[[self::LAND,self::SURVEY],[self::SURVEY]],true)))) {
                 throw new \RuntimeException('Unexpected pending migrations.');
@@ -91,12 +92,58 @@ final class AtlasRollout
                 || $result['level6_verified']!==3*$result['strips'] || $result['level7_verified']!==75*$result['strips']) {
                 throw new \RuntimeException('Atlas verification incomplete. Inspect and preview again.');
             }
-            return $result;
+            if (!str_ends_with($mode, '-interiors')) return $result;
+            // Do not infer this second grant from the number of strips. Some rooms
+            // predate their parent strip, and closed garden beds remain excluded.
+            $interiors = new CampInteriorGrants($db);
+            $counts = $interiors->run();
+            if ($mode === 'preview-interiors') return $counts;
+            if ($mode === 'apply-interiors') {
+                if ($expected !== implode('/', array_values($counts))) {
+                    throw new \RuntimeException('Interior preview changed. Recheck before applying.');
+                }
+                $interiors->run(true);
+                $counts = $interiors->run();
+            }
+            if ($counts['changed'] || $counts['added'] || $counts['opened']) {
+                throw new \RuntimeException('Interior grants incomplete.');
+            }
+            return $counts;
         } finally {
             $db->createCommand('SELECT pg_advisory_unlock(7260927,120402)')->queryScalar();
             $db->createCommand('RESET lock_timeout')->execute();
             $db->createCommand('RESET statement_timeout')->execute();
         }
+    }
+
+    private function checkSites(): void
+    {
+        $invalid = $this->db->createCommand(<<<'SQL'
+WITH camps AS (
+    SELECT id, owner_user_id, map_width, map_height, map_origin_x, map_origin_y
+    FROM world_node
+    WHERE node_type = 'PLOT' AND plot_kind = 'campsite' AND status = 'active'
+), buildings AS (
+    SELECT b.id, b.owner_user_id, b.map_width, b.map_height, b.map_origin_x, b.map_origin_y,
+           c.owner_user_id IS NOT NULL AND b.owner_user_id IS NOT DISTINCT FROM c.owner_user_id
+           AND (b.node_type = 'PLOT' AND b.plot_kind = 'campsite') IS NOT TRUE AS same_site
+    FROM camps c JOIN world_node b ON b.parent_id = c.id AND b.status = 'active'
+), levels AS (
+    SELECT 5 AS lvl, owner_user_id IS NOT NULL AS same_site,
+           map_width, map_height, map_origin_x, map_origin_y FROM camps
+    UNION ALL
+    SELECT 6, same_site, map_width, map_height, map_origin_x, map_origin_y FROM buildings
+    UNION ALL
+    SELECT 7, r.owner_user_id IS NOT DISTINCT FROM b.owner_user_id,
+           r.map_width, r.map_height, r.map_origin_x, r.map_origin_y
+    FROM buildings b JOIN world_node r ON r.parent_id = b.id AND r.status = 'active'
+    WHERE b.same_site
+)
+SELECT count(*) FROM levels
+WHERE NOT same_site OR (map_width,map_height,map_origin_x,map_origin_y)
+    IS DISTINCT FROM (5,5,-2,-2)
+SQL)->queryScalar();
+        if ($invalid) throw new \RuntimeException('Review map geometry and owners before rollout.');
     }
 
     private function guard(array $plan): void
