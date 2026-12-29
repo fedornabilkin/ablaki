@@ -93,6 +93,7 @@ return static function (WorldCommandCases $api): void {
         $counts = $states($child->id);
         economyCheck(($counts['open'] ?? 0) === 3 && ($counts['discovered'] ?? 0) === 2, 'real child inherits explored strip');
         $room = $make($child, 'survey-two', ['x' => 0, 'y' => 0]);
+        require __DIR__.'/../territory-centre.php';
         $counts = $states($room->id);
         economyCheck($counts === ['open'=>25], 'legacy paid interior and free positions are all owned');
         $other = $make($child, 'survey-three', ['x' => -1, 'y' => 0]);
