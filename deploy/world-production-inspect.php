@@ -19,79 +19,173 @@ $db = Yii::createObject($config['components']['db']);
 if (!$db instanceof yii\db\Connection || $db->driverName !== 'pgsql') throw new RuntimeException('Unexpected database driver.');
 $db->open();
 $db->createCommand('SET default_transaction_read_only=on')->execute();
-if (getenv('WORLD_INSPECT_PROGRESS') === 'true') {
-    $report = ['read_only' => true, 'progress_only' => true,
-        'financial_pause' => is_file($root . '/common/runtime/financial-maintenance/paused'),
-        'preparation_completed' => is_file($root . '/common/runtime/financial-maintenance/completed')];
-    foreach (glob($root . '/common/runtime/financial-maintenance/engine-*.json') as $file) {
-        $checkpoint = json_decode(file_get_contents($file), true, 512, JSON_THROW_ON_ERROR);
-        $report['engines'][basename($file, '.json')] = (bool)$checkpoint['verified'];
+$db->createCommand('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')->execute();
+try {
+    $db->createCommand("SET LOCAL lock_timeout='500ms'")->execute();
+    $db->createCommand("SET LOCAL statement_timeout='5s'")->execute();
+    $db->createCommand("SET LOCAL idle_in_transaction_session_timeout='15s'")->execute();
+    $report = $db->createCommand("SELECT (current_setting('transaction_read_only')='on')::int AS read_only,
+        (current_setting('server_version_num')::int/10000=16)::int AS pg16,
+        (current_database()='ablaki_production')::int AS expected_db")->queryOne();
+    if (array_sum($report) !== 3) throw new RuntimeException();
+    $history = $db->createCommand('SELECT version FROM {{%migration}}')->queryColumn();
+    $old = array_map(static fn($f) => basename($f, '.php'), glob($root.'/console/world-migrations/m*.php'));
+    if (!$old) throw new RuntimeException();
+    $report['missing_prior_migrations'] = count(array_diff($old, $history));
+    $report['already_applied'] = count(array_intersect($history, ['m261222_060000_world_player_days',
+        'm261228_200000_world_terrain', 'm261229_080000_camp_survey']));
+    $report += $db->createCommand(<<<'SQL'
+SELECT (to_regclass('world_player_day') IS NOT NULL)::int AS day_table,
+    (SELECT count(*) FROM information_schema.columns WHERE table_schema=current_schema()
+        AND (table_name,column_name) IN (('world_node','terrain_v1'),('world_map_cell','survey_json'))) AS existing_new_columns,
+    (SELECT count(*) FROM world_node WHERE node_type='COUNTRY' AND status='active') AS countries,
+    (SELECT count(*) FROM world_node n JOIN world_node p ON p.id=n.parent_id
+        WHERE n.status='active' AND n.node_type='REGION' AND p.node_type='WORLD') AS direct_regions,
+    (SELECT count(*) FROM world_node n JOIN world_template t ON n.template_id=t.id
+        WHERE t.code='starter-site' AND n.status='active' AND (n.plot_kind IS DISTINCT FROM 'campsite' OR n.node_type<>'PLOT')) AS unmatched_starters,
+    (SELECT count(*) FROM world_node n WHERE n.status='active' AND n.node_type='SETTLEMENT'
+        AND (map_width,map_height,map_origin_x,map_origin_y)<>(5,5,-2,-2)) AS old_city_shapes,
+    (SELECT count(*) FROM world_map_cell c LEFT JOIN world_node n ON c.parent_id=n.id
+        WHERE n.id IS NULL OR c.x<n.map_origin_x OR c.y<n.map_origin_y OR c.x>=n.map_origin_x+n.map_width
+            OR c.y>=n.map_origin_y+n.map_height) AS invalid_cells,
+    (SELECT count(*) FROM (SELECT 1 FROM world_map_cell GROUP BY parent_id,x,y HAVING count(*)>1) z) AS duplicate_cells,
+    (SELECT count(*) FROM world_map_cell c LEFT JOIN game_operation o ON o.id=c.operation_id
+        WHERE c.state NOT IN ('discovered','open') OR c.price<0 OR (c.price>0 AND (o.id IS NULL OR c.state<>'open'))) AS suspect_receipts,
+    (SELECT count(*) FROM world_map_cell WHERE state='open' AND price>0) AS paid_cells,
+    (SELECT count(*) FROM world_map_cell WHERE state='open') AS all_open,
+    (SELECT count(*) FROM world_map_cell WHERE state='discovered') AS all_discovered,
+    (SELECT count(*) FROM world_construction WHERE status IN ('constructing','paused')) AS ongoing_constructions,
+    (SELECT count(*) FROM world_node WHERE node_type IN ('SETTLEMENT','PLOT')) AS terrain_candidates,
+    (SELECT count(*) FROM game_quote WHERE expires_at > EXTRACT(epoch FROM now()) AND operation_id IS NULL
+        AND command_type IN ('world.map.buy','world.map.explore','world.start')) AS live_quotes,
+    (SELECT count(*) FROM world_presence WHERE walk_arrives_at>EXTRACT(epoch FROM now())) AS pending_walks,
+    (SELECT count(*) FROM world_build WHERE status IN ('building','constructing','paused')) AS ongoing_builds,
+    (SELECT count(*) FROM world_node n WHERE n.status='active' AND n.node_type='PLOT' AND n.plot_kind='campsite'
+        AND NOT EXISTS(SELECT 1 FROM world_node_closure k WHERE k.ancestor_id=n.id AND k.descendant_id=n.id AND k.distance=0)) AS missing_self,
+    (SELECT count(*) FROM world_node n WHERE n.node_type='PLOT' AND n.plot_kind='campsite' AND n.status='active'
+        AND n.root_id IS DISTINCT FROM (SELECT active_world_id FROM world_registry WHERE id=1)) AS outside_active_world
+SQL)->queryOne();
+    // Technical coordinates stay in memory on the database host. Only aggregate counters leave this process.
+    $nodes = $db->createCommand(<<<'SQL'
+WITH RECURSIVE maps AS (
+    SELECT n.id, 5 AS lvl FROM world_node n WHERE n.node_type='PLOT' AND n.plot_kind='campsite' AND n.status='active'
+    UNION ALL SELECT n.id, m.lvl+1 FROM maps m JOIN world_node n ON n.parent_id=m.id
+    WHERE n.status<>'archived' AND m.lvl<7
+)
+SELECT m.lvl,n.id,n.parent_id,n.node_type,n.plot_kind,n.position_x,n.position_y,n.map_width,n.map_height,n.map_origin_x,n.map_origin_y,
+    n.status,n.footprint_json, (n.owner_user_id IS NULL)::int AS no_owner,
+    (n.owner_user_id IS DISTINCT FROM p.owner_user_id)::int AS foreign_owner
+FROM maps m JOIN world_node n USING(id) LEFT JOIN world_node p ON n.parent_id=p.id LIMIT 20001
+SQL)->queryAll();
+    if (count($nodes)>20000) throw new RuntimeException();
+    $ids = array_column($nodes, 'id');
+    $cells = $tiles = $children = $placed = [];
+    if ($ids) {
+        $records = (new yii\db\Query())->select(['parent_id','x','y','state'])->from('world_map_cell')
+            ->where(['parent_id'=>$ids])->limit(200001)->all($db);
+        if (count($records)>200000) throw new RuntimeException();
+        foreach ($records as $r) $cells[$r['parent_id']][$r['x'].':'.$r['y']] = $r['state'];
+        $items = (new yii\db\Query())->select(['s.node_id','i.slot'])->from(['s'=>'craft_storage'])
+            ->innerJoin(['i'=>'craft_inventory'], 'i.storage_id=s.id')->where(['s.node_id'=>$ids,'s.kind'=>'placement','s.status'=>'active'])
+            ->andWhere(['>','i.item_quantity',0])->limit(200001)->all($db);
+        if (count($items)>200000) throw new RuntimeException();
+        foreach ($items as $item) $placed[$item['node_id']][] = (int)$item['slot'];
     }
-    if ($db->schema->getTableSchema('economy_wallet_rollout', true)) {
-        $report['wallet'] = (new yii\db\Query())->select(['phase', 'updated_at'])->from('economy_wallet_rollout')->where(['id' => 1])->one($db);
-        $report['columns'] = (new yii\db\Query())->select(['column_key', 'phase', 'row_count', 'last_source_id'])->from('economy_wallet_column')->all($db);
+} finally {
+    $db->createCommand('ROLLBACK')->execute();
+}
+$report += array_fill_keys(explode(' ', 'camps camp_no_owner camp_empty camp_without_center camp_open camp_discovered corner_cells l5_outside l6_outside l7_outside nonstandard_l5 nonstandard_l6 nonstandard_l7 no_fit_l6 no_full_axis_l6 shifted_rooms active_same_owner_rooms foreign_l6 foreign_l7 pending_l6 duplicate_anchor bad_footprint footprint_overlap footprint_outside anchor_without_open item_overlap item_outside item_not_open real_map_strips projected_strips existing_in_strip new_in_strip complete_strips incomplete_rooms saved_l7_open'), 0);
+$byId = array_column($nodes, null, 'id');
+$fits = static fn($n,$x,$y) => $x >= $n['map_origin_x'] && $y >= $n['map_origin_y']
+    && $x < $n['map_origin_x']+$n['map_width'] && $y < $n['map_origin_y']+$n['map_height'];
+foreach ($nodes as $n) {
+    $id = $n['id'];
+    $lvl = (int)$n['lvl'];
+    $standard = $n['map_origin_x']==-2 && $n['map_origin_y']==-2 && $n['map_width']==5 && $n['map_height']==5;
+    if (!$standard) $report['nonstandard_l'.$lvl]++;
+    foreach ($cells[$id] ?? [] as $key=>$state) {
+        [$x,$y] = array_map('intval',explode(':',$key));
+        if (max(abs($x),abs($y))>2) $report['l'.$lvl.'_outside']++;
+        if ($lvl===7 && $state==='open') $report['saved_l7_open']++;
     }
-    if ($db->schema->getTableSchema('world_storage_rollout')) {
-        $report['storage'] = (new yii\db\Query())->select(['phase','activated_at'])->from('world_storage_rollout')->where(['id' => 1])->one($db);
-        $report['storage']['migrated_users'] = (int)(new yii\db\Query())->from('world_storage_baseline')->count('*', $db);
-        $report['storage']['verified_users'] = (int)(new yii\db\Query())->from('world_storage_baseline')->where(['not', ['verified_at' => null]])->count('*', $db);
+    if ($lvl===5) {
+        ++$report['camps'];
+        $report['camp_no_owner'] += (int)$n['no_owner'];
+        if (empty($cells[$id])) $report['camp_empty']++;
+        if (($cells[$id]['0:0']??null)!=='open') $report['camp_without_center']++;
+        continue;
     }
-    echo json_encode($report, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR), "\n";
-    exit(0);
-}
-$report = ['read_only' => true, 'php' => PHP_VERSION,
-    'server' => $db->createCommand("SELECT VERSION() AS version,current_database() AS database_name")->queryOne(),
-    'settings' => $db->createCommand("SELECT name,setting FROM pg_settings WHERE name IN ('server_version','TimeZone','default_transaction_read_only')")->queryAll(),
-    'tables' => $db->createCommand("SELECT TABLE_NAME,TABLE_TYPE,NULL AS engine FROM information_schema.TABLES WHERE TABLE_SCHEMA='public' ORDER BY TABLE_NAME")->queryAll(),
-    'columns' => $db->createCommand("SELECT TABLE_NAME,COLUMN_NAME,data_type AS column_type,IS_NULLABLE,COLUMN_DEFAULT FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='public' AND ((TABLE_NAME='persone' AND COLUMN_NAME IN ('credit','rating')) OR (TABLE_NAME='history_balance' AND COLUMN_NAME IN ('credit','credit_up')) OR (TABLE_NAME='history_rating' AND COLUMN_NAME IN ('rating','rating_up'))) ORDER BY TABLE_NAME,COLUMN_NAME")->queryAll(),
-    'triggers' => $db->createCommand("SELECT EVENT_OBJECT_TABLE,ACTION_TIMING,EVENT_MANIPULATION FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA='public'")->queryAll(),
-    'wallet_guard_available' => is_file($root . '/common/modules/world/modules/economy/models/domain/WalletMaintenanceBootstrap.php'),
-    'financial_guard_available' => is_file($root . '/common/services/user/FinancialMaintenanceBootstrap.php'),
-    'financial_pause' => is_file($root . '/common/runtime/financial-maintenance/paused'),
-    'preparation_completed' => is_file($root . '/common/runtime/financial-maintenance/completed'),
-    'container_pid1' => trim((string)@file_get_contents('/proc/1/comm')),
-];
-if (is_file($root . '/common/runtime/financial-maintenance/verified.json')) {
-    $report['preparation'] = json_decode(file_get_contents($root . '/common/runtime/financial-maintenance/verified.json'), true, 512, JSON_THROW_ON_ERROR);
-}
-if (is_file($root . '/common/runtime/financial-maintenance/rating-precision-verified.json')) {
-    $report['rating_precision'] = json_decode(file_get_contents($root . '/common/runtime/financial-maintenance/rating-precision-verified.json'), true, 512, JSON_THROW_ON_ERROR);
-}
-foreach (['user','persone','history_balance','history_rating','craft_inventory'] as $table) $report['row_counts'][$table] = (int)$db->createCommand('SELECT COUNT(*) FROM ' . $db->quoteTableName($table))->queryScalar();
-foreach (['economy_wallet_rollout','world_registry','economy_registry'] as $table) {
-    if (!$db->schema->getTableSchema($table, true)) continue;
-    $columns = $table === 'economy_wallet_rollout' ? ['phase'] : ($table === 'world_registry' ? ['schema_version','world_read','world_write','storage_v2','economy_tick'] : ['wallet_ready']);
-    $report[$table] = (new yii\db\Query())->select($columns)->from($table)->where(['id'=>1])->one($db);
-}
-$report['world_activation'] = [
-    'environment_flags' => array_combine(['WORLD_READ','WORLD_WRITE','STORAGE_V2','ECONOMY_TICK','WORLD_TEST_MODE'], array_map(static fn($key) => getenv($key) === '1', ['WORLD_READ','WORLD_WRITE','STORAGE_V2','ECONOMY_TICK','WORLD_TEST_MODE'])),
-    'configured_flags' => $config['modules']['world']['flags'] ?? [],
-    'registry' => (new yii\db\Query())->from('world_registry')->where(['id' => 1])->one($db),
-    'storage' => (new yii\db\Query())->from('world_storage_rollout')->where(['id' => 1])->one($db),
-    'nodes' => (new yii\db\Query())->select(['id','parent_id','node_type','name','owner_user_id','status'])->from('world_node')->orderBy('id')->limit(100)->all($db),
-    'economy_profile' => (new yii\db\Query())->select(['id','version','digest'])->from('world_economy_profile')->orderBy(['id' => SORT_DESC])->limit(1)->one($db),
-    'npc' => (new yii\db\Query())->from('world_npc_policy')->all($db),
-    'bot' => (new yii\db\Query())->select(['u.id','u.username','p.credit'])->from(['u'=>'user'])->leftJoin(['p'=>'persone'], 'p.user_id=u.id')->where(['u.username'=>'bot'])->one($db),
-    'account_total' => (new yii\db\Query())->from('economy_account')->count('*', $db),
-    'starter_reserves' => (new yii\db\Query())->from('world_starter_reserve')->all($db),
-];
-$moduleConfig = $config['modules']['world'];
-unset($moduleConfig['class']);
-$module = new common\modules\world\Module('world', null, $moduleConfig);
-$report['world_activation']['capabilities'] = (new common\modules\world\models\domain\WorldFlags($db, $module))->capabilities();
-$profile = (new yii\db\Query())->select('p.config_json')->from(['p' => 'world_economy_profile'])->innerJoin(['c' => 'world_economy_current'], 'c.profile_id=p.id')->where(['c.id' => 1])->scalar($db);
-$report['world_activation']['public_access'] = $profile && (json_decode($profile, true, 64, JSON_THROW_ON_ERROR)['closed_test']['restricted'] ?? true) === false;
-if ($report['world_activation']['public_access'] && $report['world_activation']['capabilities']['world_write']) {
-    // Exercise the production read model without credentials, HTTP login, presence writes or gameplay commands.
-    $config['components']['db'] = $db;
-    $app = new yii\console\Application($config);
-    $world = (int)$report['world_activation']['registry']['active_world_id'];
-    $reader = new common\modules\world\models\domain\WorldQuery($db, new common\modules\world\models\domain\WorldAccessPolicy(0));
-    $rootNode = $reader->node($world);
-    $report['world_activation']['public_root'] = ['id' => $rootNode['id'], 'name' => $rootNode['name'], 'type' => $rootNode['type']];
-    $report['world_activation']['npc_ready'] = (new common\modules\world\models\domain\NpcInfrastructure($db))->ready();
-    foreach ($report['world_activation']['starter_reserves'] as $reserve) {
-        $report['world_activation']['starter_availability'][] = (new common\modules\world\models\domain\StarterReserve($db))->state((int)$reserve['node_id']);
+    $parent = $n['parent_id'];
+    $x = (int)$n['position_x']; $y = (int)$n['position_y'];
+    $key = "$x:$y";
+    if (($cells[$parent][$key]??null)!=='open') $report['anchor_without_open']++;
+    if (isset($children[$parent][$key])) $report['duplicate_anchor']++;
+    if (!isset($children[$parent][$key]) || $n['status']==='active') $children[$parent][$key]=$n;
+    if ($n['foreign_owner']) $report['foreign_l'.$lvl]++;
+    if ($lvl===6 && $n['status']!=='active') $report['pending_l6']++;
+    try {
+        $json = $n['footprint_json'];
+        if ($json) {
+            $p = json_decode($json,true,16,JSON_THROW_ON_ERROR);
+            $xs = array_column($p,'x'); $ys = array_column($p,'y');
+            if (!$xs || !$ys || count($p)>32 || (max($xs)-min($xs))*(max($ys)-min($ys))>2500) throw new RuntimeException();
+        }
+        $parts = common\modules\world\models\domain\WorldMapGeometry::cells($json,$x,$y);
+    } catch (Throwable $e) { $report['bad_footprint']++; continue; }
+    foreach ($parts as $point) {
+        $k = $point['x'].':'.$point['y'];
+        if (isset($tiles[$parent][$k])) $report['footprint_overlap']++;
+        if (!$fits($byId[$parent],$point['x'],$point['y'])) $report['footprint_outside']++;
+        $tiles[$parent][$k]=true;
     }
 }
-echo json_encode($report, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), "\n";
+foreach ($nodes as $n) {
+    $id=$n['id'];
+    foreach ($placed[$id]??[] as $slot) {
+        $index = $slot-1;
+        if ($index<0 || $index >= $n['map_width']*$n['map_height']) { $report['item_outside']++; continue; }
+        $k = ($n['map_origin_x']+$index%$n['map_width']).':'.($n['map_origin_y']+intdiv($index,$n['map_width']));
+        if (isset($tiles[$id][$k])) $report['item_overlap']++;
+        if (($cells[$id][$k]??null)!=='open') $report['item_not_open']++;
+    }
+    if ($n['lvl']!=5) continue;
+    foreach ($cells[$id]??[] as $key=>$state) {
+        if (!in_array($state,['open','discovered'],true)) throw new RuntimeException();
+        $report['camp_'.$state]++;
+        [$x,$y] = array_map('intval',explode(':',$key));
+        if (abs($x)===2 && abs($y)===2) $report['corner_cells']++;
+        $child = $children[$id][$key]??null;
+        if (!$child || $child['status']!=='active' || $child['foreign_owner'] || $n['no_owner'] || ($child['node_type']==='PLOT' && $child['plot_kind']==='campsite')) {
+            $report['projected_strips']++;
+            $report['new_in_strip']+=3;
+            continue;
+        }
+        ++$report['real_map_strips'];
+        $h=[$x<0 ? 1:-1,0]; $v=[0,$y<0 ? 1:-1];
+        $order=abs($x)>=abs($y) ? [$h,$v] : [$v,$h];
+        $best=-1; $line=[];
+        foreach ([...$order,[-$h[0],0],[0,-$v[1]]] as [$dx,$dy]) {
+            $a = ['0:0',"$dx:$dy",(2*$dx).':'.(2*$dy)];
+            $owned = count(array_filter($a, static fn($p)=>($cells[$child['id']][$p]??null)==='open'));
+            $score = 4*(int)($fits($child,0,0) && $fits($child,2*$dx,2*$dy)) + (int)($owned===3);
+            if ($score>$best) { $line=$a; $best=$score; }
+        }
+        if (!(($fits($child,-2,0) && $fits($child,2,0)) || ($fits($child,0,-2) && $fits($child,0,2)))) ++$report['no_full_axis_l6'];
+        if ($best<4) ++$report['no_fit_l6'];
+        if ($best===5) ++$report['complete_strips'];
+        foreach ($line as $p) {
+            [$u,$v]=array_map('intval',explode(':',$p));
+            if (!$fits($child,$u,$v)) continue;
+            $report[($cells[$child['id']][$p]??null)==='open' ? 'existing_in_strip' : 'new_in_strip']++;
+            $room=$children[$child['id']][$p]??null;
+            if ($room && !$room['foreign_owner'] && $room['status']==='active') {
+                ++$report['active_same_owner_rooms'];
+                if (!$fits($room,-2,-2) || !$fits($room,2,2)) {
+                    ++$report['incomplete_rooms'];
+                    if ($room['map_width']==5 && $room['map_height']==5) ++$report['shifted_rooms'];
+                }
+            }
+        }
+    }
+}
+echo json_encode(array_map('intval',$report), JSON_THROW_ON_ERROR),"\n";
