@@ -41,7 +41,7 @@ final class CampSurvey
 
     public function withInheritedCells(array $cells): array
     {
-        if ($this->level !== 7 || $this->node['node_type'] === 'BED') return $cells;
+        if ($this->level !== 7 || ($this->node['node_type'] === 'BED' && empty($this->node['unlocked']))) return $cells;
         foreach ($cells as $i => $cell) {
             if ($cell['state'] === 'discovered') $cells[$i]['state'] = 'open';
         }
@@ -194,7 +194,7 @@ final class CampSurvey
     public function provision(): bool
     {
         $node = $this->node;
-        if ($this->level === 5) return false;
+        if ($this->level === 5 || ($node['node_type'] === 'BED' && empty($node['unlocked']))) return false;
         if (empty($node['owner_user_id']) || !(new Query())->from('world_node')->where([
             'id'=>$node['parent_id'], 'owner_user_id'=>$node['owner_user_id'],
         ])->exists($this->db)) return false;

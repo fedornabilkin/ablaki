@@ -17,7 +17,7 @@ final class CampInteriorGrants
             ->innerJoin(['c'=>'world_node'], 'c.id=b.parent_id AND c.owner_user_id=b.owner_user_id')
             ->where(['c.node_type'=>'PLOT', 'c.plot_kind'=>'campsite',
                 'c.status'=>'active', 'b.status'=>'active', 'r.status'=>'active'])
-            ->andWhere(['<>','r.node_type','BED'])->andWhere(['>','r.owner_user_id',0]);
+            ->andWhere(['>','r.owner_user_id',0]);
     }
 
     public function run(bool $apply = false): array

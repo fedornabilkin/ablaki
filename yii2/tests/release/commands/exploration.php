@@ -104,6 +104,13 @@ return static function (WorldCommandCases $api): void {
         $db->createCommand()->delete('world_map_cell', $inside+['price'=>0])->execute();
         $db->createCommand()->insert('world_map_cell', $inside+['x'=>1,'y'=>0,'state'=>'discovered','created_at'=>time(),'updated_at'=>time()])->execute();
         $legacy = \common\modules\world\models\domain\CampSurvey::forNode($db, $room->getAttributes());
+        $bed = ['node_type'=>'BED'] + $room->getAttributes();
+        foreach ([0,1] as $unlocked) {
+            $interior = \common\modules\world\models\domain\CampSurvey::forNode($db, ['unlocked'=>$unlocked] + $bed);
+            $visible = $interior->withInheritedCells([['x'=>1,'y'=>0,'state'=>'discovered']]);
+            economyCheck(count($visible) === ($unlocked ? 25 : 1) && $visible[0]['state'] === ($unlocked ? 'open' : 'discovered'),
+                'L7 survey respects separate garden entitlement');
+        }
         $projected = $legacy->withInheritedCells([$before,['x'=>1,'y'=>0,'state'=>'discovered']]);
         economyCheck(array_count_values(array_column($projected, 'state')) === ['open'=>25]
             && count($states($room->id)) === 2, 'read-only projection of missing and discovered positions');
