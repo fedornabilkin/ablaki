@@ -1,6 +1,7 @@
 <?php
 namespace common\modules\world\models\domain;
 
+use common\modules\world\domain\NodeProfile;
 use common\modules\world\models\Node;
 use common\modules\world\modules\economy\models\domain\{BudgetDisbursement, BudgetFunding, BudgetSpending, EconomyHierarchy, TreasuryLedger};
 use common\modules\world\modules\economy\value\Money;
@@ -79,7 +80,7 @@ final class NpcMaintenance
         $storageIds = NpcInfrastructure::saleStorages()->select('s.id')->andWhere(['p.world_id' => $policy['world_id']])->column($this->db);
         $this->priceLots($storageIds, $operation);
         foreach ($circulation as $node) {
-            if ($unified || \common\modules\world\domain\NodeStructure::isLeaf($node)) continue;
+            if ($unified || !NodeProfile::fromRow($node)->finance->hasBudget()) continue;
             $accounts = (new EconomyHierarchy($this->db))->accounts((int)$node['id']);
             if (!isset($accounts['treasury'])) continue;
             try {
@@ -112,7 +113,7 @@ final class NpcMaintenance
         usort($nodes, static fn($a, $b) => [NpcInfrastructure::role($a) !== 'source', $a['id']] <=> [NpcInfrastructure::role($b) !== 'source', $b['id']]);
         $shortfall = Money::parse('0');
         foreach ($nodes as $node) if (in_array(NpcInfrastructure::role($node), ['camp', 'source', 'workshop', 'equipment', 'warehouse', 'garden'], true)) {
-            if (\common\modules\world\domain\NodeStructure::isLeaf($node)) continue;
+            if (!NodeProfile::fromRow($node)->finance->hasBudget()) continue;
             $this->fund($node, $policy, $operation);
             $accounts = (new EconomyHierarchy($this->db))->accounts((int)$node['id']);
             $available = (new BudgetSpending($this->db))->available((int)$accounts['budget']['id']); $target = $this->targetBudget($node, $policy);

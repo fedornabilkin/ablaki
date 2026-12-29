@@ -1,6 +1,7 @@
 <?php
 namespace common\modules\world\models\domain;
 
+use common\modules\world\domain\FinanceBinding;
 use common\modules\world\models\NodeTemplate;
 use common\modules\world\support\GameError;
 use yii\db\Connection;
@@ -227,6 +228,7 @@ class WorldQuery
         $presence = new WorldPresence($this->db);
         $present = $presence->counts($ids, $this->policy);
         $location = $presence->current($this->policy->userId());
+        $policy = new NodeFacilitiesDecorator(new CommonNodePolicy());
         $view = new NodeDetailsView($commonModel, $lodging['node_id'] ?? null, $builds, $liveWork, $lastBuilds, $liveSeconds);
         $result = [];
         foreach ($rows as $row) {
@@ -242,19 +244,21 @@ class WorldQuery
                 ...NodeCardView::identity($row, $purchasedRooms[$row['id']]['building_name'] ?? null),
                 'status' => $row['status'], 'visibility' => $row['visibility'], 'revision' => (int)$row['revision'], 'portable' => (bool)$row['portable'],
                 'map' => NodeCardView::bounds($row),
-                'has_finances' => !empty($row['template_id']) || (!in_array($row['node_type'], ['ROOM', 'BED'], true) && ($detail['building_kind'] ?? '') !== 'warehouse' && !isset($shelters[$row['id']])),
                 ...NodeCardView::geometry($row),
                 'child_count' => (int)($descendants[$row['id']]['children'] ?? 0),
                 'treasury_enabled' => $treasuries[$row['id']] ?? false,
                 'presence_count' => $present[$row['id']] ?? 0, 'is_here' => $location['node_id'] === (int)$row['id'],
                 'descendant_count' => (int)($descendants[$row['id']]['amount'] ?? 0),
                 'population_total' => (int)($populations[$row['id']]['amount'] ?? 0),
-                'owned_by_me' => $this->policy->ownsItems($row),
+                'owned_by_me' => $this->policy->ownedByUser($row),
                 'details' => (object)$detail, 'permissions' => ['manage' => $owned, 'administer' => $this->policy->isAdmin(), 'storage' => $this->policy->ownsItems($row)],
                 'actions' => [['code' => 'open', 'allowed' => true, 'reasons' => []]]];
             if ($commonModel) {
-                $policy = new NodeFacilitiesDecorator(new CommonNodePolicy());
                 $dto = (new WorldComposite($row))->accept(new NodePresentationVisitor($policy, $this->policy->userId(), $dto));
+            } else {
+                $dto['has_finances'] = !empty($row['template_id']) || FinanceBinding::legacy(
+                    $row['node_type'], ($detail['building_kind'] ?? '') === 'warehouse', isset($shelters[$row['id']])
+                )->hasBudget();
             }
             if ($row['code'] === Casino::CODE && ($settings['npc_role'] ?? null) === 'casino') $dto['extensions'][] = 'casino';
             if (($settings['npc_role'] ?? null) === 'workshop' && (new NpcInfrastructure($this->db))->managed($row, ['workshop'])) $dto['extensions'][] = 'public_workspace';

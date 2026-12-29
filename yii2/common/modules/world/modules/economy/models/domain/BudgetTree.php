@@ -1,7 +1,8 @@
 <?php
 namespace common\modules\world\modules\economy\models\domain;
 
-use common\modules\world\domain\NodeStructure;
+use common\modules\world\domain\FinanceBinding;
+use common\modules\world\domain\NodeProfile;
 use common\modules\world\models\domain\WorldAccessPolicy;
 use common\modules\world\support\GameError;
 use yii\db\Connection;
@@ -14,7 +15,7 @@ final class BudgetTree
 
     public static function load(Connection $db, int $user, array $place, bool $withRecipients = false): self
     {
-        if (!$place['permissions']['storage']) throw new GameError('FINANCE_OWNER_REQUIRED', 'Сбор доступен владельцу объекта.', 403);
+        if (!$place['owned_by_me']) throw new GameError('FINANCE_OWNER_REQUIRED', 'Сбор доступен владельцу объекта.', 403);
         if (!$place['has_finances']) throw new GameError('PARENT_BUDGET_REQUIRED', 'Откройте бюджет родительского объекта.', 422);
         if ($place['status'] !== 'active') return new self(null);
         $source = $place['id'];
@@ -53,9 +54,9 @@ final class BudgetTree
         foreach ($rows as $row) {
             $id = (int)$row['id'];
             if (isset($nodes[$id])) throw self::invalid();
-            $leaf = $common ? NodeStructure::isLeaf($row)
-                : in_array($row['node_type'], ['ROOM', 'BED'], true) || $row['building_kind'] === 'warehouse';
-            if ($leaf) continue; // Structural leaves share their parent's account.
+            $binding = $common ? NodeProfile::fromRow($row)->finance
+                : FinanceBinding::legacy($row['node_type'], $row['building_kind'] === 'warehouse');
+            if (!$binding->hasBudget()) continue;
             if ($row['distance'] === null) {
                 if (isset($row['history_id'], $row['account_id'])) $other[] = ['id' => $id, 'name' => $row['name']];
                 continue;

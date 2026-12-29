@@ -41,7 +41,7 @@ class NodeEconomy
 
     private function read(int $user, int $node, int $page, bool $includeTree): array
     {
-        $place = $this->node($user, $node); $owner = $place['permissions']['storage'] && $place['has_finances'];
+        $place = $this->node($user, $node); $owner = BudgetAccess::canView($place);
         if ($page < 1 || $page > 1000000) throw new GameError('INVALID_PAGINATION', 'Некорректная страница.', 422);
         $accounts = $owner ? $this->accounts($node) : []; $balances = null; $entries = []; $total = 0;
         if ($owner) {
@@ -55,8 +55,10 @@ class NodeEconomy
             }
         }
         $rule = $owner ? (new EconomyHierarchy($this->db))->current($node) : null;
+        $walletReady = WalletSchema::ready($this->db);
         $common = isset($this->db->schema->getTableSchema('world_node')->columns['hierarchy_level']);
-        $writable = $place['has_finances'] && $place['status'] === 'active' && ($common || !(new \common\modules\world\models\domain\WorldTree($this->db))->isShelter($node)) && WalletSchema::ready($this->db) && $this->flags->capabilities()['world_write'];
+        $writable = BudgetAccess::canInvest($place, $walletReady, $this->flags->capabilities()['world_write'])
+            && ($common || !(new \common\modules\world\models\domain\WorldTree($this->db))->isShelter($node));
         $unified = BudgetRules::installed($this->db);
         if ($unified && $owner && !$rule) $rule = (new BudgetRules($this->db))->prospective($node);
         $childPolicy = $unified && $owner ? (new BudgetRules($this->db))->forChildren($node, $place['root_id']) : null;
@@ -72,13 +74,13 @@ class NodeEconomy
                 'budget_tree' => $tree?->root?->accept(new BudgetViewVisitor($canGrant)),
                 'other_recipients' => $tree?->otherRecipients ?? [],
             ] : []),
-            'wallet_ready' => WalletSchema::ready($this->db), 'treasury_catching_up' => $catchingUp, 'collect_available' => !$unified && $writable && !$catchingUp && $owner && $rule && $rule['status'] === 'published' && $rule['loss_policy'] !== null && $balances['treasury'] !== '0.0000',
+            'wallet_ready' => $walletReady, 'treasury_catching_up' => $catchingUp, 'collect_available' => !$unified && $writable && !$catchingUp && $owner && $rule && $rule['status'] === 'published' && $rule['loss_policy'] !== null && $balances['treasury'] !== '0.0000',
             'can_pay' => !$unified && $writable && $owner, 'entries' => ['items' => $entries, '_meta' => ['totalCount' => $total, 'pageCount' => (int)ceil($total / 50), 'currentPage' => $page, 'perPage' => 50]], 'server_time' => time()];
     }
     public function obligations(int $user, int $node, int $page): array
     {
         $place = $this->node($user, $node);
-        if (!$place['permissions']['storage']) throw new GameError('FINANCE_OWNER_REQUIRED', 'Обязательства доступны владельцу объекта.', 403);
+        if (!$place['owned_by_me']) throw new GameError('FINANCE_OWNER_REQUIRED', 'Обязательства доступны владельцу объекта.', 403);
         if (!$place['has_finances']) throw new GameError('PARENT_BUDGET_REQUIRED', 'Откройте обязательства родительского объекта.', 422);
         if ($page < 1 || $page > 1000000) throw new GameError('INVALID_PAGINATION', 'Некорректная страница.', 422);
         $accounts = $this->accounts($node); $items = []; $total = 0;
@@ -101,7 +103,7 @@ class NodeEconomy
         $place = $this->node($user, $input['node_id']); WalletSchema::requireReady($this->db);
         if (!isset($this->db->schema->getTableSchema('world_node')->columns['hierarchy_level']) && (new \common\modules\world\models\domain\WorldTree($this->db))->isShelter($place['id'])) throw new GameError('SHELTER_HAS_NO_BUDGET', 'Вкладывайте кредиты в бюджет стоянки. Шалаш — переносной предмет.');
         if (!$place['has_finances']) throw new GameError('PARENT_BUDGET_REQUIRED', 'Этот объект использует бюджет родителя. Откройте родительский объект.');
-        if ($place['status'] !== 'active') throw new GameError('INVESTMENT_UNAVAILABLE', 'Объект недоступен для вложений.');
+        if (!BudgetAccess::acceptsInvestment($place)) throw new GameError('INVESTMENT_UNAVAILABLE', 'Объект недоступен для вложений.');
         $amount = Money::parse($input['amount']);
         if ($amount->isZero() || $amount->isNegative()) throw new GameError('INVALID_AMOUNT', 'Укажите положительную сумму.', 422);
         $credit = (new Query())->select('credit')->from('persone')->where(['user_id' => $user])->scalar($this->db);

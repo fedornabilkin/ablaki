@@ -1,6 +1,8 @@
 <?php
 namespace common\modules\world\modules\economy\models\domain;
 
+use common\modules\world\domain\NodeProfile;
+use common\modules\world\domain\FinanceBinding;
 use common\modules\world\models\domain\WorldAccessPolicy;
 use common\modules\world\models\domain\WorldQuery;
 use common\modules\world\support\GameError;
@@ -24,7 +26,7 @@ class OwnedFinanceHierarchy
     {
         $policy = new WorldAccessPolicy($user);
         $root = $node['id'];
-        if (!$node['permissions']['storage']) throw new GameError('FINANCE_OWNER_REQUIRED', 'Финансовая иерархия доступна владельцу исходного объекта.', 403);
+        if (!$node['owned_by_me']) throw new GameError('FINANCE_OWNER_REQUIRED', 'Финансовая иерархия доступна владельцу исходного объекта.', 403);
         if (!$node['has_finances']) throw new GameError('PARENT_BUDGET_REQUIRED', 'Откройте финансовый отчёт родительского объекта.', 422);
         $subject = (new Query())->select('id')->from('economy_subject')->where(['node_id' => $root])->scalar($this->db);
         $nodes = [$root => ['id' => $root, 'name' => $node['name'], 'type' => $node['type'], 'parent_node_id' => null, 'depth' => 0]];
@@ -38,10 +40,12 @@ class OwnedFinanceHierarchy
                 ->innerJoin(['n' => 'world_node'], '[[n.id]]=[[s.node_id]]')
                 ->where(['h.parent_subject_id' => $frontier, 'h.effective_to' => null, 'n.owner_user_id' => $user]);
             if (!$common) $query->leftJoin(['b' => 'world_building'], '[[b.node_id]]=[[n.id]]')
-                ->andWhere(['not in', 'n.node_type', ['ROOM', 'BED']])->andWhere(['or', ['b.building_kind' => null], ['<>', 'b.building_kind', 'warehouse']]);
+                ->addSelect(['legacy_kind' => 'b.building_kind']);
             $rows = [];
             foreach ($policy->filter($query)->orderBy(['n.id' => SORT_ASC])->each(100, $this->db) as $row) {
-                if ($common && \common\modules\world\domain\NodeStructure::isLeaf($row)) continue;
+                $binding = $common ? NodeProfile::fromRow($row)->finance
+                    : FinanceBinding::legacy($row['node_type'], $row['legacy_kind'] === 'warehouse');
+                if (!$binding->hasBudget()) continue;
                 if ($depth >= self::MAX_DEPTH || count($nodes) + count($rows) >= self::MAX_NODES) {
                     throw new GameError('FINANCE_SCOPE_TOO_LARGE', 'Выберите меньшую финансовую ветвь для отчёта.', 422, ['max_nodes' => self::MAX_NODES, 'max_depth' => self::MAX_DEPTH]);
                 }

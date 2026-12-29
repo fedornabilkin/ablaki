@@ -1,6 +1,8 @@
 <?php
 namespace common\modules\world\modules\economy\models\domain;
 
+use common\modules\world\domain\FinanceBinding;
+use common\modules\world\domain\NodeProfile;
 use common\modules\world\support\Locks;
 use yii\db\Connection;
 use yii\db\Expression;
@@ -21,8 +23,9 @@ class EconomyHierarchy
             if ($depth === 0) $owner = $row['owner_user_id'];
             $common = isset($row['hierarchy_level']) || !empty($row['template_id']);
             $warehouse = !$common && $row['node_type'] === 'BUILDING' && (new Query())->from('world_building')->where(['node_id' => $node, 'building_kind' => 'warehouse'])->exists($this->db);
-            $leaf = $common ? \common\modules\world\domain\NodeStructure::isLeaf($row) : (in_array($row['node_type'], ['ROOM', 'BED'], true) || $warehouse);
-            if (!$leaf) {
+            $binding = $common ? NodeProfile::fromRow($row)->finance : FinanceBinding::legacy($row['node_type'], $warehouse);
+            if ($binding === FinanceBinding::None) throw new \LogicException('Object has no financial binding.');
+            if ($binding->hasBudget()) {
                 if ($origin !== $node && $row['owner_user_id'] != $owner) throw new \common\modules\world\support\GameError('FINANCIAL_OWNER_MISMATCH', 'Владельцы объекта и его финансового родителя должны совпадать. Обратитесь к администратору.');
                 return $node;
             }

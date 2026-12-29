@@ -5,9 +5,30 @@ require __DIR__ . '/world-cohort-presence.php';
 use common\modules\world\models\{Node, NodeFactory, NodeTemplate, TemplateSearch};
 use common\modules\world\models\domain\{CommonNodePolicy, PlacementProvisioner, WorldAccessPolicy, WorldQuery};
 use common\modules\world\modules\economy\models\Account;
-use common\modules\world\modules\economy\models\domain\{BudgetSpending, EconomyHierarchy, LeafFinanceMigration, NodeEconomy};
+use common\modules\world\modules\economy\models\domain\{BudgetSpending, EconomyHierarchy, LeafFinanceMigration, NodeEconomy, NodeFinanceReport};
 use common\modules\world\modules\economy\value\Money;
 use yii\db\Query;
+
+$counts = static fn() => array_map(static fn($table) => (new Query())->from($table)->count('*', $db),
+    ['economy_subject', 'economy_account', 'economy_transfer']);
+$beforeRead = $counts();
+$finance = new NodeEconomy($db, $flags);
+$report = new NodeFinanceReport($db, $flags);
+$ownerCard = (new WorldQuery($db, new WorldAccessPolicy($freshUser)))->node($siteId);
+$adminCard = (new WorldQuery($db, new WorldAccessPolicy(9001, true)))->node($siteId);
+$financeAllowed = static fn($card) => array_column($card['actions'], 'allowed', 'code')['finance'];
+economyCheck($ownerCard['owned_by_me'] && $financeAllowed($ownerCard), 'owner has a budget action');
+economyCheck($adminCard['permissions']['manage'] && !$adminCard['owned_by_me'] && !$financeAllowed($adminCard),
+    'administration does not grant financial ownership');
+$siteBudget = $finance->view($freshUser, $siteId, 1, true);
+$otherBudget = $finance->view(9001, $siteId, 1, true);
+economyCheck($siteBudget['finance_node_id'] === $siteId && $siteBudget['can_view_finances'] && $siteBudget['balances'] !== null,
+    'owner reads the same account as the site card');
+economyCheck(!$otherBudget['can_view_finances'] && $otherBudget['balances'] === null && $otherBudget['budget_tree'] === null
+    && !$otherBudget['can_grant'] && $otherBudget['can_invest'], 'contributing to a site does not reveal accounts');
+$report->view($freshUser, $siteId, 1, '', 'all', 'all');
+economyReject(static fn() => $report->view(9001, $siteId, 1, '', 'all', 'all'), 'FINANCE_OWNER_REQUIRED');
+economyCheck($counts() === $beforeRead, 'reading the financial card, report and tree creates no accounts or transfers');
 
 $tx = $db->beginTransaction();
 try {
@@ -27,7 +48,7 @@ try {
     economyReject(static fn() => Account::state($id, $freshUser), 'PARENT_BUDGET_REQUIRED');
     economyReject(static fn() => (new NodeEconomy($db, $flags))->obligations($freshUser, $id, 1), 'PARENT_BUDGET_REQUIRED');
     $view = (new NodeEconomy($db, $flags))->view($freshUser, $id);
-    economyCheck($view['balances'] === null && !$view['can_invest'] && !$view['can_grant'] && !$view['can_pay'], 'terminal finance reads expose no accounts or financial commands');
+    economyCheck(!$financeAllowed($dto) && $view['finance_node_id'] === $siteId && !$view['can_view_finances'] && $view['balances'] === null && !$view['can_invest'] && !$view['can_grant'] && !$view['can_pay'], 'terminal finance reads expose no accounts or financial commands');
     $operation = bin2hex(random_bytes(16));
     $db->createCommand()->insert('game_operation', ['id' => $operation, 'user_id' => $freshUser, 'type' => 'fixture.terminal', 'created_at' => time()])->execute();
     $automatic = $template->name . ' №' . $id;

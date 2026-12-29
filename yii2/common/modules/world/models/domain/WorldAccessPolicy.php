@@ -11,7 +11,8 @@ class WorldAccessPolicy
     public function __construct(int $userId, bool $admin = false) { $this->userId = $userId; $this->admin = $admin; }
     public function userId(): int { return $this->userId; }
     public function owns(array $node): bool { return $this->admin || (int)$node['owner_user_id'] === $this->userId; }
-    public function ownsItems(array $node): bool { return (int)$node['owner_user_id'] === $this->userId; }
+    public function ownedByUser(array $node): bool { return $this->userId > 0 && (int)$node['owner_user_id'] === $this->userId; }
+    public function ownsItems(array $node): bool { return $this->ownedByUser($node); }
     public function isAdmin(): bool { return $this->admin; }
     public function nodeNames(\yii\db\Connection $db, array $ids): array
     {
