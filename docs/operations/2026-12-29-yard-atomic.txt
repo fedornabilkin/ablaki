@@ -1,0 +1,55 @@
+PASS synthetic 5 camps, 41 yards and 18 interior maps
+{"maps":41,"clear":23,"node":14,"slot":4,"new":15,"surveyed":3}
+PASS 245 tables match the separate pg_restore database
+PASS initial L5-L7 rights and 45 paid cells
+PASS 5 camps, 3 affected, 41 maps, 23 clear, 14 nodes, 4 items, 15 new cells and 3 surveyed
+PASS all 18 targets one orthogonal step away
+PASS application refuses to write without an exclusive pause
+PASS HTTP writer admitted before pause
+PASS existing Yii writer admitted
+PASS second operator refused
+PASS drain timeout keeps admission closed
+PASS new scheduled writer rejected while admitted writer is running
+PASS admitted transaction finished before exclusive lease
+PASS writes blocked, independent SQL reads available
+PASS web hook rejects POST with 503 and Retry-After, admits allowlisted GET
+PASS uncooperative writer forces immediate lock refusal
+PASS held row forces bounded lock timeout
+PASS wrong approval refused
+PASS stale plan refused after recomputation
+PASS injected failure at last_slot
+PASS last item failure rolls back nodes, slots, revisions and grants
+PASS injected failure at commit
+PASS deferred COMMIT failure: receipt alone never proves success
+PASS lost acknowledgement resolved on a different connection
+PASS L6 151 owned, 23 discovered, no changes to 45 paid cells or 450 L7 cells
+PASS 18 verified destinations with same IDs, owner, storage, position and zero charge
+PASS chest inventory, durability, contents and ownership retained
+PASS only four approved tables changed
+PASS 41/41 bindings, zero pending
+PASS old request cannot repeat a committed transfer
+PASS repeat does not regrant, move or change revisions
+PASS admission stays closed between transfer and verification
+PASS intervening chest change detected
+PASS conflicting inverse refused
+PASS intervening change preserved, test override removed by CAS
+PASS changed price on a granted cell detected
+PASS inverse denied after a change to granted rights
+PASS price change preserved until removed explicitly by the fixture
+PASS injected failure at undo
+PASS incomplete inverse entirely rolled back with gate closed
+PASS inverse confirmed from independent connection
+PASS duplicate inverse refused
+PASS all business rows match pg_restore, including nested contents, rights, payments and history
+PASS original occupancy restored
+PASS write admission reopened and new transaction committed
+Rehearsal including fault injections 10.768s
+PASS current revisions require a new approval after inverse
+PASS clean window drained
+PASS prior window receipt cannot authorize a new inverse
+PASS clean transfer, 41 bindings, no pending moves or grants
+PASS 18 verified destinations with same IDs, owner, storage, position and zero charge
+PASS chest inventory, durability, contents and ownership retained
+PASS clean inverse, all business rows match after simulated loss of its acknowledgement
+PASS console and HTTP reopened after final verification
+Fixture only: verified transfer 2.141s, inverse to resume 1.201s
