@@ -196,6 +196,18 @@ final class EconomyGameplay
             elseif ($action === 'lodge') { $service = new WorldHousing($this->db, $this->flags); $input = ['node_id' => $this->nodes[$code]]; $q = $service->preview($this->user, $input, 'lodge'); $service->execute($this->user, bin2hex(random_bytes(16)), $input, $q['quote_id'], (array)$q['expected_revisions'], 'lodge'); }
             elseif ($action === 'explore' || $action === 'buy') {
                 if ($code === 'starter-site' && count($step['cells']) === 8) $this->firstRing($step['cells'], $action);
+                elseif ($code === 'forest-plot' && $action === 'explore' && count($step['cells']) === 3) {
+                    // The starter entrance now includes one of the four adjacent squares.
+                    // Exercise exactly three new discoveries, preserving the profile's XP and costs.
+                    $existing = (new Query())->from('world_map_cell')->where(['parent_id'=>$this->nodes[$code]])->all($this->db);
+                    $free = [[1,0],[0,1],[-1,0],[0,-1]];
+                    foreach ($existing as $row) {
+                        $i = array_search([(int)$row['x'],(int)$row['y']], $free, true);
+                        if ($i !== false) unset($free[$i]);
+                    }
+                    economyCheck(count($existing) === 3 && count($free) === 3, 'completed forest has one three-cell entrance');
+                    $this->mapAction($code, $action, array_values($free));
+                }
                 else $this->mapAction($code, $action, $step['cells'], $step['use_elixir'] ?? false);
             } elseif ($action === 'grant') {
                 $service = new \common\modules\world\modules\economy\models\domain\BudgetGrants($this->db, $this->flags);

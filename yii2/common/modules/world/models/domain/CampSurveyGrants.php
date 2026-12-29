@@ -6,7 +6,7 @@ final class CampSurveyGrants
 {
     /** Keep the recorded movement vector. For older cells a single open side is unambiguous.
      * Coordinates without a direction (including the initial centre) retain the legacy tie-break. */
-    public static function approach(int $x, int $y, array $data, array $rows): array
+    public static function knownApproach(int $x, int $y, array $data, array $rows): ?array
     {
         $sides = [];
         foreach ([[1,0],[-1,0],[0,1],[0,-1]] as [$dx,$dy]) {
@@ -14,7 +14,26 @@ final class CampSurveyGrants
             $key = ($x-$dx).':'.($y-$dy);
             if (($rows[$key]['state'] ?? null) === 'open') $sides[] = [$dx,$dy];
         }
-        return ($x || $y) && count($sides) === 1 ? $sides[0] : [$x,$y];
+        return ($x || $y) && count($sides) === 1 ? $sides[0] : null;
+    }
+
+    public static function approach(int $x, int $y, array $data, array $rows): array
+    {
+        return self::knownApproach($x, $y, $data, $rows) ?? [$x, $y];
+    }
+
+    /** An explicit entrance or a single acquired side overrides a conflicting legacy strip.
+     * Only fill missing cells on that side. Keep all existing paid and automatic grants. */
+    public static function forCell(array $row, array $rows, array $data, string $real, ?array $map = null): array
+    {
+        $known = self::knownApproach($row['x'], $row['y'], $data, $rows);
+        if ($known && (!$map || (WorldLayout::contains($map, 0, 0)
+            && WorldLayout::contains($map, -2*$known[0], -2*$known[1])))) {
+            return array_keys(str_split(SurveyLine::entry(...$known)), '2', true);
+        }
+        [$dx, $dy] = $known ?? [$row['x'], $row['y']];
+        return $map ? self::strip($dx, $dy, $real, $data['grid'], $map)
+            : self::strip($dx, $dy, $data['grid'], $real);
     }
 
     /** Prefer a complete existing strip. Otherwise approach from the centre, west for the origin. */

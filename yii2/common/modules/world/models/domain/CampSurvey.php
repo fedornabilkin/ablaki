@@ -185,6 +185,9 @@ final class CampSurvey
     {
         $node = $this->node;
         if ($this->level === 5) return false;
+        if (empty($node['owner_user_id']) || !(new Query())->from('world_node')->where([
+            'id'=>$node['parent_id'], 'owner_user_id'=>$node['owner_user_id'],
+        ])->exists($this->db)) return false;
         $cell = (new Query())->from('world_map_cell')->where(['parent_id' => $node['parent_id'],
             'x' => $node['position_x'], 'y' => $node['position_y'], 'state' => 'open'])->one($this->db);
         if (!$cell) return false;
@@ -197,8 +200,7 @@ final class CampSurvey
                 ->where(['parent_id'=>$node['parent_id'], 'state'=>'open'])->all($this->db) as $p) {
                 $rows[$p['x'].':'.$p['y']] = $p;
             }
-            [$dx,$dy] = CampSurveyGrants::approach($cell['x'],$cell['y'],$data,$rows);
-            $strip = CampSurveyGrants::strip($dx,$dy,$data['grid'],SurveyLine::EMPTY,$node);
+            $strip = CampSurveyGrants::forCell($cell, $rows, $data, SurveyLine::EMPTY, $node);
             $data = CampSurveyGrants::grant($data,$strip);
         }
         if ($data['grid'] === SurveyLine::EMPTY) return false;
