@@ -79,6 +79,7 @@ try {
             $store->move($freshUser,$item,-$entry['quantity']);
         }
     };
+    require __DIR__.'/territory-worker.php';
     $pickup = $db->beginTransaction();
     try {
         $travel = new \common\modules\world\models\domain\WorldPresence($db);

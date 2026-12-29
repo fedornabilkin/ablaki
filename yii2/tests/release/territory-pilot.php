@@ -18,10 +18,17 @@ use yii\db\Query;
         economyCheck(!$pilot->tick(9001,$site,$flags,$now),'another identity cannot use demo rights');
         $db->createCommand()->delete('world_presence',['user_id'=>9004])->execute();
         $db->createCommand()->insert('world_presence',['user_id'=>9004,'node_id'=>$site,'revision'=>1,'seen_at'=>$now])->execute();
+        $active = (new Query())->from('world_source_work')->where(['user_id'=>9004])->andWhere(['not',['active_key'=>null]]);
+        if ($active->exists($db)) {
+            economyCheck(!$pilot->tick(9004,$site,$flags,$now),'active gathering preempts territory work');
+            $db->createCommand()->update('world_source_work',['active_key'=>null],['user_id'=>9004])->execute();
+        }
         $profession = (int)(new Query())->select('id')->from('profession')->where(['code'=>'explorer','status'=>'published'])->scalar($db);
         $api->quoted("professions/$profession/enroll",[],$token);
         $actor = (int)(new Query())->select('id')->from('game_actor')->where(['user_id'=>9004,'kind'=>'player'])->scalar($db);
         $db->createCommand()->update('actor_profession',['level'=>2],['actor_id'=>$actor,'profession_id'=>$profession])->execute();
+        // Repurpose the synthetic forest as an older untemplated building for the first-placement case.
+        $db->createCommand()->update('world_node',['template_id'=>null],['parent_id'=>$site,'status'=>'active','position_x'=>0,'position_y'=>0])->execute();
         $api->fund($site,9004,'55');
         $wallet = static fn()=>(new Query())->select('credit')->from('persone')->where(['user_id'=>9004])->scalar($db);
         $before = $wallet();
