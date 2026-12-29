@@ -43,17 +43,32 @@ final class CountryTransfer
         return $balance;
     }
 
-    /** Fixed historical calibration. No sum of current receipts or fluctuating market income. */
+    /** Historical maps have no plot limit. Verify size and original NPC contribution separately. */
     private function capital(int $world, int $bot): array
     {
         WalletSchema::requireReady($this->db);
-        $rows = (new Query())->from('world_node')->select(['code','plot_limit'])->where([
-            'root_id'=>$world,'node_type'=>'SETTLEMENT','status'=>'active',
-        ])->orderBy('code')->all($this->db);
-        self::check(array_column($rows,'code')===['north-city','north-village','south-city','south-village']
-            && array_unique(array_map('intval',array_column($rows,'plot_limit')))===[64], 'capacity');
-        $target = Money::parse('560')->divideExact(64)->multiply(array_sum(array_column($rows,'plot_limit')));
-        self::check($target->decimal()==='2240.0000','ceiling');
+        $towns = (new Query())->select(['n.id','n.code','n.owner_user_id','n.plot_limit','n.map_width','n.map_height',
+                'n.map_origin_x','n.map_origin_y','account'=>'a.id'])
+            ->from(['n'=>'world_node'])->innerJoin(['r'=>'world_node'],'r.id=n.parent_id')
+            ->innerJoin(['s'=>'economy_subject'],'s.node_id=n.id')
+            ->innerJoin(['a'=>'economy_account'],'a.subject_id=s.id')
+            ->where(['n.root_id'=>$world,'n.node_type'=>'SETTLEMENT','n.status'=>'active',
+                'r.node_type'=>'REGION','r.parent_id'=>$world,'a.role'=>'budget','a.currency'=>'Cr'])
+            ->orderBy('n.code')->all($this->db);
+        self::check(array_column($towns,'code')===['north-city','north-village','south-city','south-village'],'settlements');
+        $size = 0;
+        foreach ($towns as $town) {
+            self::check((int)$town['owner_user_id']===$bot && $town['plot_limit']===null && (int)$town['map_width']===5
+                && (int)$town['map_height']===5 && (int)$town['map_origin_x']===-2 && (int)$town['map_origin_y']===-2,'capacity');
+            $size += $town['map_width']*$town['map_height'];
+        }
+        $seed = (new Query())->select(['destination_account_id','amount'])->from('economy_transfer')
+            ->where(['source_user_id'=>$bot,'destination_account_id'=>array_column($towns,'account'),
+                'kind'=>'personal_investment'])->all($this->db);
+        self::check(count($seed)===1 && $seed[0]['destination_account_id']==$towns[0]['account']
+            && Money::parse($seed[0]['amount'])->decimal()==='25000.0000','reference');
+        $target = Money::parse($seed[0]['amount'])->divideExact(25)->multiply($size);
+        self::check($target->decimal()==='100000.0000','ceiling');
         $wallet = $this->wallet($bot);
         $debit = $wallet->compare($target)<0 ? $wallet : $target;
         return ['credited_cr'=>$target->decimal(),'debited_cr'=>$debit->decimal(),'issued_cr'=>$target->subtract($debit)->decimal()];

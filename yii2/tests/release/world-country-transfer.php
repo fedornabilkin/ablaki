@@ -1,6 +1,8 @@
 <?php
 use common\modules\world\models\domain\{NpcInfrastructure, WorldAccessPolicy, WorldLayout, WorldQuery, WorldWalk};
 use common\modules\world\modules\economy\models\domain\EconomyHierarchy;
+use common\modules\world\modules\economy\models\domain\BudgetFunding;
+use common\modules\world\modules\economy\value\Money;
 use yii\db\Query;
 
 if ($db->driverName !== 'pgsql') return;
@@ -48,8 +50,8 @@ require_once dirname(__DIR__,3).'/deploy/geography/CountryTransfer.php';
         catch (yii\db\Exception $e) { $timeout = ($e->errorInfo[0]??null)==='55P03'; }
         economyCheck($timeout && $before()===$rows,'concurrent world write causes a bounded lock timeout with no partial changes');
     } finally { $blockedWriter->rollBack(); $other->close(); }
-    foreach ([[1,0,'100.1234','2139.8766','0.0000'],[0,-1,'0','2240.0000','0.0000'],
-        [-2,2,'2239.9999','0.0001','0.0000'],[2,-2,'2240','0.0000','0.0000'],[1,1,'3000','0.0000','760.0000']]
+    foreach ([[1,0,'100.1234','99899.8766','0.0000'],[0,-1,'0','100000.0000','0.0000'],
+        [-2,2,'99999.9999','0.0001','0.0000'],[2,-2,'100000','0.0000','0.0000'],[1,1,'110000','0.0000','10000.0000']]
         as [$x,$y,$cash,$issue,$left]) {
         $tx = $db->beginTransaction();
         try {
@@ -62,6 +64,14 @@ require_once dirname(__DIR__,3).'/deploy/geography/CountryTransfer.php';
             $db->createCommand()->update('world_presence',['walk_world_id'=>$world,'walk_from_x_mm'=>-1000,
                 'walk_from_y_mm'=>300,'walk_to_x_mm'=>4000,'walk_to_y_mm'=>8000,'walk_speed_mm_s'=>1500,
                 'walk_started_at'=>$now-1,'walk_arrives_at'=>$now+9])->execute();
+            $db->createCommand()->update('world_node',['plot_limit'=>null,'map_width'=>5,'map_height'=>5,
+                'map_origin_x'=>-2,'map_origin_y'=>-2],['root_id'=>$world,'node_type'=>'SETTLEMENT'])->execute();
+            $town = (int)$query('world_node')->select('id')->where(['root_id'=>$world,'code'=>'north-city'])->scalar($db);
+            $db->createCommand()->update('persone',['credit'=>'25000.0000'],['user_id'=>$bot])->execute();
+            $seed = bin2hex(random_bytes(16));
+            $db->createCommand()->insert('game_operation',['id'=>$seed,'user_id'=>$bot,'type'=>'fixture.town','created_at'=>time()])->execute();
+            economyCheck($expectedFailure(fn()=>$transfer->run(),'reference'),'missing NPC reference blocks issuance');
+            (new BudgetFunding($db))->contribute($bot,$town,Money::parse('25000'),'Fixture capital',$seed);
             $db->createCommand()->update('persone',['credit'=>$cash],['user_id'=>$bot])->execute();
             $old = $before();
             $walk = new WorldWalk($db);
@@ -93,9 +103,9 @@ require_once dirname(__DIR__,3).'/deploy/geography/CountryTransfer.php';
             $done = $transfer->run($preview['preview']);
             foreach ($balance as $idx=>$person) if ((int)$person['user_id']===$bot) $balance[$idx]['credit']=$left;
             $after = $before();
-            economyCheck($done['issued_cr']===$issue && $done['credited_cr']==='2240.0000' && $wallet()===$balance
-                && $done['debited_cr']===common\modules\world\modules\economy\value\Money::parse($cash)
-                    ->subtract(common\modules\world\modules\economy\value\Money::parse($left))->decimal(),
+            economyCheck($done['issued_cr']===$issue && $done['credited_cr']==='100000.0000' && $wallet()===$balance
+                && $done['debited_cr']===Money::parse($cash)
+                    ->subtract(Money::parse($left))->decimal(),
                 "fund one country with exact issue $issue and bot remainder $left");
             $cards = new WorldQuery($db,new WorldAccessPolicy(35001));
             $budget = new EconomyHierarchy($db);
@@ -108,7 +118,7 @@ require_once dirname(__DIR__,3).'/deploy/geography/CountryTransfer.php';
                     && !$cards->node($parent)['permissions']['manage'] && $path['children'][0]['id']===$parent
                     && $path['children'][0]['children'][0]['id']===$id && count($after)===count($old)+1
                     && WorldLayout::contains($country,(int)$after[$id]['position_x'],(int)$after[$id]['position_y'])
-                    && $budget->recordedRule($id)['parent_node_id']===$world && $budget->accounts($parent)['budget']['amount']==='2240.0000'
+                    && $budget->recordedRule($id)['parent_node_id']===$world && $budget->accounts($parent)['budget']['amount']==='100000.0000'
                     && (int)$after[$id]['position_x']===(int)$old[$id]['position_x']
                     && (int)$after[$id]['position_y']===(int)$old[$id]['position_y'],
                     'the original link opens through a public bot country and the recorded regional payee stays unchanged');
