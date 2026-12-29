@@ -27,8 +27,8 @@ $report = $db->createCommand("SELECT (current_setting('transaction_read_only')='
     (current_setting('server_version_num')::int/10000=16)::int AS pg16,
     (current_database()='ablaki_production')::int AS expected_db")->queryOne();
 if (array_sum($report)!==3) throw new LogicException('country.connection');
-$plan = (new CountryTransfer($db))->run(2);
-unset($plan['preview']);
+$plan = (new CountryTransfer($db))->run();
+unset($plan['preview'],$plan['credited_cr'],$plan['debited_cr'],$plan['issued_cr']);
 $report += $db->createCommand("SELECT
     count(*) FILTER(WHERE node_type='REGION' AND map_width=5 AND map_height=5 AND map_origin_x=-2 AND map_origin_y=-2) standard_regions,
     count(*) FILTER(WHERE node_type='SETTLEMENT') towns,

@@ -22,38 +22,35 @@ require_once dirname(__DIR__,3).'/deploy/geography/CountryTransfer.php';
         if ($i===$j) continue;
         $pair = [];
         foreach ([$i,$j] as $idx) $pair[] = ['position_x'=>$idx%5-2,'position_y'=>intdiv($idx,5)-2];
-        $grid = CountryTransfer::layout($root,$pair,[],2);
-        if ($grid['dist']!==1) throw new RuntimeException('Adjacent country cells required.');
-        foreach ($grid['local'] as $k=>$local) foreach (['x','y'] as $axis) {
-            $c = $grid['slots'][$local['slot']][$axis];
-            $r = $local['position_'.$axis];
-            if (5*$c+$r!==$pair[$k]['position_'.$axis] || $r<$grid['o'.$axis] || $r>=$grid['o'.$axis]+5)
-                throw new RuntimeException('Non-invertible country offset.');
-        }
+        $grid = CountryTransfer::layout($root,$pair,[]);
+        foreach ($pair as $r) if (!WorldLayout::contains($grid,$r['position_x'],$r['position_y']))
+            throw new RuntimeException('Unexpected country bounds.');
         ++$cases;
     }
-    economyCheck($cases===600,'all 600 ordered central region pairs fit two adjacent countries at unchanged physical positions');
+    economyCheck($cases===600,'all 600 ordered central region pairs fit one standard country at unchanged physical positions');
     $expectedFailure = static function ($fn,$reason) {
         try { $fn(); } catch (LogicException $e) { if ($e->getMessage()==="country.$reason") return true; throw $e; }
         return false;
     };
     $blocked = [];
     foreach ([-1,0,1] as $x) foreach ([-1,0,1] as $y) $blocked["$x:$y"] = true;
-    economyCheck($expectedFailure(fn()=>CountryTransfer::layout($root,$pair,$blocked,2),'unavailable'),
+    economyCheck($expectedFailure(fn()=>CountryTransfer::layout($root,$pair,$blocked),'unavailable'),
         'a protected country slot cannot be overwritten');
 
-    $dry = $transfer->run(2);
-    economyCheck(!$dry['changed'] && $before()===$rows,'read-only country projection leaves the current map unchanged');
+    economyCheck($expectedFailure(fn()=>$transfer->run(),'outside_country') && $before()===$rows,
+        'a region outside the central country blocks the transfer instead of moving a map');
     $other = Yii::createObject(fixtureDatabase());
     $blockedWriter = $other->beginTransaction();
     try {
         $other->createCommand('SELECT id FROM world_registry WHERE id=1 FOR UPDATE')->queryScalar();
         $timeout = false;
-        try { $transfer->run(2,$dry['preview']); }
+        try { $transfer->run(str_repeat('0',64)); }
         catch (yii\db\Exception $e) { $timeout = ($e->errorInfo[0]??null)==='55P03'; }
         economyCheck($timeout && $before()===$rows,'concurrent world write causes a bounded lock timeout with no partial changes');
     } finally { $blockedWriter->rollBack(); $other->close(); }
-    foreach ([[1,0,2],[0,-1,2],[-2,2,2],[4,3,2],[1,1,1]] as [$x,$y,$count]) {
+    foreach ([[1,0,'100.1234','2139.8766','0.0000'],[0,-1,'0','2240.0000','0.0000'],
+        [-2,2,'2239.9999','0.0001','0.0000'],[2,-2,'2240','0.0000','0.0000'],[1,1,'3000','0.0000','760.0000']]
+        as [$x,$y,$cash,$issue,$left]) {
         $tx = $db->beginTransaction();
         try {
             $db->createCommand()->update('world_node',['position_x'=>$x,'position_y'=>$y],['id'=>$south['id']])->execute();
@@ -65,6 +62,7 @@ require_once dirname(__DIR__,3).'/deploy/geography/CountryTransfer.php';
             $db->createCommand()->update('world_presence',['walk_world_id'=>$world,'walk_from_x_mm'=>-1000,
                 'walk_from_y_mm'=>300,'walk_to_x_mm'=>4000,'walk_to_y_mm'=>8000,'walk_speed_mm_s'=>1500,
                 'walk_started_at'=>$now-1,'walk_arrives_at'=>$now+9])->execute();
+            $db->createCommand()->update('persone',['credit'=>$cash],['user_id'=>$bot])->execute();
             $old = $before();
             $walk = new WorldWalk($db);
             $positions = array_map(fn($n)=>$walk->anchor((int)$n['id']),$old);
@@ -72,21 +70,33 @@ require_once dirname(__DIR__,3).'/deploy/geography/CountryTransfer.php';
             $inventory = fn()=>$query('craft_inventory')->orderBy('id')->all($db);
             $balance = $wallet();
             $items = $inventory();
-            $preview = $transfer->run($count);
-            economyCheck($expectedFailure(fn()=>$transfer->run($count,str_repeat('0',64)),'stale') && $before()===$old,
+            $preview = $transfer->run();
+            economyCheck($expectedFailure(fn()=>$transfer->run(str_repeat('0',64)),'stale') && $before()===$old,
                 'a stale preview cannot write to the world');
             if ($x===1 && $y===0) {
                 fixtureTrigger($db,'country_stop','UPDATE','world_node','country test failure',
                     "NEW.code='south' AND OLD.parent_id<>NEW.parent_id");
                 $failed = false;
-                try { $transfer->run($count,$preview['preview']); }
+                try { $transfer->run($preview['preview']); }
                 catch (yii\db\Exception $e) { $failed = str_contains($e->getMessage(),'country test failure'); }
                 dropFixtureTrigger($db,'country_stop','world_node');
-                economyCheck($failed && $before()===$old && $transfer->run(2)===$preview && $wallet()===$balance,
-                    'failure at the second region rolls back both countries and allows retry');
+                economyCheck($failed && $before()===$old && $transfer->run()===$preview && $wallet()===$balance,
+                    'failure at the second region rolls back the entire country and allows retry');
+                fixtureTrigger($db,'capital_stop','INSERT','economy_transfer','issue test failure',"NEW.kind='country_issue'");
+                $failed = false;
+                try { $transfer->run($preview['preview']); }
+                catch (yii\db\Exception $e) { $failed = str_contains($e->getMessage(),'issue test failure'); }
+                dropFixtureTrigger($db,'capital_stop','economy_transfer');
+                economyCheck($failed && $before()===$old && $transfer->run()===$preview && $wallet()===$balance,
+                    'failure at the issue rolls back the bot debit, ledger and geography');
             }
-            $done = $transfer->run($count,$preview['preview']);
+            $done = $transfer->run($preview['preview']);
+            foreach ($balance as $idx=>$person) if ((int)$person['user_id']===$bot) $balance[$idx]['credit']=$left;
             $after = $before();
+            economyCheck($done['issued_cr']===$issue && $done['credited_cr']==='2240.0000' && $wallet()===$balance
+                && $done['debited_cr']===common\modules\world\modules\economy\value\Money::parse($cash)
+                    ->subtract(common\modules\world\modules\economy\value\Money::parse($left))->decimal(),
+                "fund one country with exact issue $issue and bot remainder $left");
             $cards = new WorldQuery($db,new WorldAccessPolicy(35001));
             $budget = new EconomyHierarchy($db);
             foreach ($regions as $region) {
@@ -96,9 +106,11 @@ require_once dirname(__DIR__,3).'/deploy/geography/CountryTransfer.php';
                 $path = $cards->snapshot($id,true);
                 economyCheck($country['node_type']==='COUNTRY' && $country['owner_user_id']==$bot
                     && !$cards->node($parent)['permissions']['manage'] && $path['children'][0]['id']===$parent
-                    && $path['children'][0]['children'][0]['id']===$id
+                    && $path['children'][0]['children'][0]['id']===$id && count($after)===count($old)+1
                     && WorldLayout::contains($country,(int)$after[$id]['position_x'],(int)$after[$id]['position_y'])
-                    && $budget->recordedRule($id)['parent_node_id']===$world && (float)$budget->accounts($parent)['budget']['amount']===0.0,
+                    && $budget->recordedRule($id)['parent_node_id']===$world && $budget->accounts($parent)['budget']['amount']==='2240.0000'
+                    && (int)$after[$id]['position_x']===(int)$old[$id]['position_x']
+                    && (int)$after[$id]['position_y']===(int)$old[$id]['position_y'],
                     'the original link opens through a public bot country and the recorded regional payee stays unchanged');
             }
             $new = array_map(fn($n)=>$walk->anchor((int)$n['id']),$old);
@@ -108,7 +120,7 @@ require_once dirname(__DIR__,3).'/deploy/geography/CountryTransfer.php';
                     throw new RuntimeException('Route distance or duration changed.');
                 ++$pairs;
             }
-            $again = $transfer->run($count,$preview['preview']);
+            $again = $transfer->run($preview['preview']);
             economyCheck($done['changed'] && $done['verified'] && !$again['changed'] && $again['verified']
                 && $done['pairs']===$pairs && $done['paid']>0 && $wallet()===$balance && $inventory()===$items && $before()===$after,
                 "country transfer ($x,$y) preserves $pairs distances, times, land, private access, inventory and wallets on retry");

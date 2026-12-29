@@ -2,16 +2,17 @@
 declare(strict_types=1);
 
 use common\modules\world\models\{Node, NodeFactory, NodeTemplate};
-use common\modules\world\models\domain\{EconomyRuntime, NpcInfrastructure, PlacementProvisioner, WorldLayout, WorldTree, WorldWalk};
-use common\modules\world\modules\economy\models\domain\EconomyHierarchy;
+use common\modules\world\models\domain\{EconomyRuntime, NpcInfrastructure, PlacementProvisioner, WorldAccessPolicy, WorldLayout, WorldQuery, WorldTree, WorldWalk};
+use common\modules\world\modules\economy\models\domain\{BudgetFunding, EconomyHierarchy, WalletSchema};
+use common\modules\world\modules\economy\value\Money;
 use common\modules\world\support\Locks;
-use yii\db\{Connection, Expression, Query, Transaction};
+use yii\db\{Connection, Expression, Query};
 
 /** One geographical change. Never registered with migrations, application startup or a release. */
 final class CountryTransfer
 {
     private const ACTION = 'world.country.preserve.v1';
-    private const COUNTRIES = ['north'=>['severia','Северия'], 'south'=>['yuzhnorechye','Южноречье']];
+    private const CODE = 'ablakia';
     public function __construct(private readonly Connection $db) {}
 
     private static function check(bool $ok, string $guard): void
@@ -19,38 +20,108 @@ final class CountryTransfer
         if (!$ok) throw new LogicException('country.'.$guard);
     }
 
-    /** The same 5x5 lattice on both sides. A country step is five region steps. */
-    public static function layout(array $world, array $regions, array $blocked, int $count): array
+    /** Origin zero is the only allowed country slot. Never move a regional anchor. */
+    public static function layout(array $world, array $regions, array $blocked): array
     {
-        self::check(in_array($count,[1,2],true) && count($regions)===2, 'count');
-        $best = null;
-        $result = null;
-        $old = [];
-        foreach ($regions as $row) $old[$row['position_x'].':'.$row['position_y']] = true;
-        self::check(count($old)===2, 'overlap');
-        for ($ox=-4; $ox<=0; ++$ox) for ($oy=-4; $oy<=0; ++$oy) {
-            $slots = $local = [];
-            foreach ($regions as $key=>$r) {
-                $px = (int)$r['position_x'];
-                $py = (int)$r['position_y'];
-                $x = (int)floor(($px-$ox)/5);
-                $y = (int)floor(($py-$oy)/5);
-                $slot = "$x:$y";
-                if (isset($blocked[$slot]) || !WorldLayout::contains($world,$x,$y)) continue 2;
-                $slots[$slot] ??= ['x'=>$x,'y'=>$y,'country'=>$key];
-                $local[$key] = ['slot'=>$slot,'position_x'=>$px-5*$x,'position_y'=>$py-5*$y];
-            }
-            if (count($slots)!==$count) continue;
-            $dist = abs(max(array_column($slots,'x'))-min(array_column($slots,'x')))
-                + abs(max(array_column($slots,'y'))-min(array_column($slots,'y')));
-            $score = [$dist, abs($ox+2)+abs($oy+2), count(array_diff_key($slots,$old)), $ox, $oy];
-            if ($best===null || $score<$best) {
-                $best = $score;
-                $result = compact('ox','oy','slots','local','dist');
-            }
+        self::check(count($regions)===2 && !isset($blocked['0:0']) && WorldLayout::contains($world,0,0),'unavailable');
+        $bounds = WorldLayout::defaults('COUNTRY');
+        $used = [];
+        foreach ($regions as $row) {
+            $x = (int)$row['position_x'];
+            $y = (int)$row['position_y'];
+            self::check(WorldLayout::contains($bounds,$x,$y) && !isset($used["$x:$y"]),'outside_country');
+            $used["$x:$y"] = true;
         }
-        self::check($result!==null, 'unavailable');
-        return $result;
+        return $bounds;
+    }
+
+    private function wallet(int $bot): Money
+    {
+        $raw = (new Query())->select('credit')->from('persone')->where(['user_id'=>$bot])->scalar($this->db);
+        $balance = Money::parse((string)$raw);
+        self::check(!$balance->isNegative(),'wallet');
+        return $balance;
+    }
+
+    /** Fixed historical calibration. No sum of current receipts or fluctuating market income. */
+    private function capital(int $world, int $bot): array
+    {
+        WalletSchema::requireReady($this->db);
+        $rows = (new Query())->from('world_node')->select(['code','plot_limit'])->where([
+            'root_id'=>$world,'node_type'=>'SETTLEMENT','status'=>'active',
+        ])->orderBy('code')->all($this->db);
+        self::check(array_column($rows,'code')===['north-city','north-village','south-city','south-village']
+            && array_unique(array_map('intval',array_column($rows,'plot_limit')))===[64], 'capacity');
+        $target = Money::parse('560')->divideExact(64)->multiply(array_sum(array_column($rows,'plot_limit')));
+        self::check($target->decimal()==='2240.0000','ceiling');
+        $wallet = $this->wallet($bot);
+        $debit = $wallet->compare($target)<0 ? $wallet : $target;
+        return ['credited_cr'=>$target->decimal(),'debited_cr'=>$debit->decimal(),'issued_cr'=>$target->subtract($debit)->decimal()];
+    }
+
+    private function fund(int $id, int $bot, string $op, array $amounts): void
+    {
+        $db = $this->db;
+        $wallet = $this->wallet($bot);
+        $debit = Money::parse($amounts['debited_cr']);
+        $issue = Money::parse($amounts['issued_cr']);
+        $target = Money::parse($amounts['credited_cr']);
+        self::check(!$issue->isNegative() && !$debit->isNegative() && $issue->add($debit)->compare($target)===0,'funding');
+        if (!$debit->isZero()) {
+            (new BudgetFunding($db))->contribute($bot,$id,$debit,'Стартовый взнос бота в бюджет страны',$op);
+        }
+        $account = (new EconomyHierarchy($db))->accounts($id)['budget'];
+        self::check(Money::parse($account['amount'])->compare($debit)===0 && Money::parse($account['reserved'])->isZero()
+            && $this->wallet($bot)->compare($wallet->subtract($debit))===0, 'debit');
+        if (!$issue->isZero()) {
+            self::check($this->wallet($bot)->isZero(),'shortfall');
+            $changed = $db->createCommand()->update('economy_account',
+                ['amount'=>$target->decimal(),'revision'=>new Expression('revision+1')],
+                ['id'=>$account['id'],'revision'=>$account['revision'],'amount'=>$debit->decimal(),'reserved'=>'0.0000'])->execute();
+            self::check($changed===1,'credit');
+            self::check($db->createCommand()->insert('economy_transfer',[
+                'operation_id'=>$op,'line_code'=>'country-capital','kind'=>'country_issue',
+                'source_account_id'=>null,'source_user_id'=>null,'source_after'=>'0.0000',
+                'destination_account_id'=>$account['id'],'amount'=>$issue->decimal(),'destination_after'=>$target->decimal(),
+                'purpose'=>'Дополнительный капитал страны','created_at'=>time(),
+            ])->execute()===1,'issue');
+        }
+        $this->verifyFunding($id,$op,$amounts);
+    }
+
+    private function verifyFunding(int $id, string $op, array $amounts): void
+    {
+        $account = (new EconomyHierarchy($this->db))->accounts($id)['budget'];
+        $ledger = (new Query())->from('economy_transfer')->where(['destination_account_id'=>$account['id'],'operation_id'=>$op]);
+        foreach (['personal_investment'=>'debited_cr','country_issue'=>'issued_cr'] as $kind=>$key) {
+            $lines = (clone $ledger)->andWhere(['kind'=>$kind]);
+            $value = Money::parse($amounts[$key]);
+            self::check((int)$lines->count('*',$this->db)===(int)!$value->isZero()
+                && Money::parse((string)($lines->sum('amount',$this->db)??'0'))->compare($value)===0,'journal');
+        }
+        $net = $this->db->createCommand('SELECT COALESCE(SUM((CASE WHEN destination_account_id=:id THEN amount ELSE 0 END)
+            - (CASE WHEN source_account_id=:id THEN amount ELSE 0 END)),0) FROM economy_transfer
+            WHERE destination_account_id=:id OR source_account_id=:id',[':id'=>$account['id']])->queryScalar();
+        $balance = Money::parse($account['amount']);
+        self::check($balance->compare(Money::parse((string)$net))===0 && $balance->compare(Money::parse($account['reserved']))>=0,
+            'accounting');
+    }
+
+    private function verifyCountry(array $links): void
+    {
+        self::check(count($links)===2 && count(array_unique(array_column($links,'country')))===1,'links');
+        $id = (int)$links[0]['country'];
+        $reader = new WorldQuery($this->db,new WorldAccessPolicy(0));
+        $country = $reader->snapshot($id)['children'][0];
+        $bounds = $country['map'];
+        self::check($country['id']===$id && $country['type']==='COUNTRY' && !$country['permissions']['manage']
+            && $bounds['x']===-2 && $bounds['y']===-2 && $bounds['width']===5 && $bounds['height']===5
+            && count($country['children'])===2,'country_snapshot');
+        foreach ($links as $link) {
+            $r = (int)$link['region'];
+            $branch = $reader->snapshot($r,true)['children'][0];
+            self::check($branch['id']===$id && $branch['children'][0]['id']===$r, 'region_snapshot');
+        }
     }
 
     private function nodes(int $root): array
@@ -110,14 +181,21 @@ final class CountryTransfer
     }
 
     /** Without a preview fingerprint this is strictly a read-only operation. */
-    public function run(int $count, ?string $expected = null): array
+    public function run(?string $expected = null): array
     {
         $db = $this->db;
         self::check($db===Node::getDb() && $db->driverName==='pgsql', 'database');
         $outer = $db->getTransaction();
         self::check(!$outer || $db->createCommand('SELECT current_database()')->queryScalar()==='ablakin_ci', 'transaction');
-        return $db->transaction(function () use ($db,$count,$expected,$outer) {
-            if (!$outer && $expected===null) $db->createCommand('SET TRANSACTION READ ONLY')->execute();
+        return $db->transaction(function () use ($db,$expected,$outer) {
+            if (!$outer) {
+                // In this Yii version the isolation argument is sent BEFORE BEGIN.
+                // PostgreSQL ignores it outside a transaction. Set and verify it here.
+                $mode = $expected===null ? 'READ ONLY' : '';
+                $db->createCommand("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE $mode")->execute();
+                self::check($db->createCommand('SHOW transaction_isolation')->queryScalar()==='serializable'
+                    && $db->createCommand('SHOW transaction_read_only')->queryScalar()===($expected===null ? 'on' : 'off'), 'isolation');
+            }
             $db->createCommand("SET LOCAL lock_timeout='500ms'")->execute();
             $db->createCommand("SET LOCAL statement_timeout='5s'")->execute();
             $db->createCommand("SET LOCAL idle_in_transaction_session_timeout='15s'")->execute();
@@ -136,10 +214,10 @@ final class CountryTransfer
             $root = $nodes[$world];
             self::check($root['code']==='ablaki' && $root['node_type']==='WORLD' && $root['status']==='active'
                 && (int)$root['owner_user_id']===$bot, 'world');
-            $old = (new Query())->select('after_json')->from('world_audit')->where(['node_id'=>$world,'action'=>self::ACTION])->scalar($db);
+            $old = (new Query())->select(['after_json','operation_id'])->from('world_audit')->where(['node_id'=>$world,'action'=>self::ACTION])->one($db);
             if ($old) {
-                $receipt = json_decode($old,true,512,JSON_THROW_ON_ERROR);
-                self::check($receipt['countries']===$count && ($expected===null || hash_equals($receipt['preview'],$expected)), 'receipt');
+                $receipt = json_decode($old['after_json'],true,512,JSON_THROW_ON_ERROR);
+                self::check($receipt['countries']===1 && ($expected===null || hash_equals($receipt['preview'],$expected)), 'receipt');
                 foreach ($receipt['links'] as $link) {
                     $r = $nodes[$link['region']];
                     $c = $nodes[$link['country']];
@@ -147,12 +225,16 @@ final class CountryTransfer
                         && (int)$c['parent_id']===$world && (int)$c['owner_user_id']===$bot && $c['status']==='active'
                         && $c['visibility']==='public', 'verify_link');
                 }
+                self::check(count($receipt['links'])===2 && $c['code']===self::CODE && (int)$c['position_x']===0
+                    && (int)$c['position_y']===0 && array_intersect_key($c,WorldLayout::defaults('COUNTRY'))==WorldLayout::defaults('COUNTRY'), 'country');
+                $this->verifyCountry($receipt['links']);
+                $this->verifyFunding((int)$c['id'],$old['operation_id'],$receipt['summary']);
                 $anchors = $this->anchors($receipt['ids']);
                 self::check($receipt['anchors']===self::digest($anchors), 'verify_positions');
                 return ['changed'=>0,'verified'=>1]+$receipt['summary'];
             }
             $regions = [];
-            foreach (self::COUNTRIES as $code=>[$target]) {
+            foreach (['north','south'] as $code) {
                 $match = array_filter($nodes,fn($n)=>$n['code']===$code);
                 $r = reset($match);
                 self::check(count($match)===1 && $r['node_type']==='REGION' && (int)$r['parent_id']===$world
@@ -165,7 +247,7 @@ final class CountryTransfer
                 && count(array_filter($nodes,fn($n)=>$n['node_type']==='REGION'))===2
                 && !in_array('COUNTRY',array_column($nodes,'node_type'),true)
                 && max(array_column($nodes,'depth'))<30 && !NodeTemplate::findOne(['code'=>'country'])
-                && !Node::findOne(['code'=>array_column(self::COUNTRIES,0)]), 'existing');
+                && !Node::findOne(['code'=>self::CODE]), 'existing');
             $ids = array_keys($nodes);
             $anchors = $this->anchors($ids);
             $visible = $this->visible($nodes);
@@ -178,29 +260,28 @@ final class CountryTransfer
             }
             foreach ((new PlacementProvisioner($db))->equipmentCells($world) as $cell) $blocked[$cell['x'].':'.$cell['y']] = true;
             foreach ($regions as $r) self::check(isset($open[$r['position_x'].':'.$r['position_y']]), 'region_cell');
-            $plan = self::layout($root,$regions,$blocked,$count);
-            $preview = self::digest([$world,$bot,$plan,$anchors,array_column($nodes,'parent_id'),array_column($nodes,'owner_user_id'),
-                array_column($nodes,'visibility'),array_column($nodes,'status'),$keep['rules'],array_keys($keep['cells'])]);
+            $plan = self::layout($root,$regions,$blocked);
+            $capital = $this->capital($world,$bot);
+            $preview = self::digest([$world,$bot,$plan,$capital,$anchors,array_column($nodes,'parent_id'),array_column($nodes,'owner_user_id'),
+                array_column($nodes,'visibility'),array_column($nodes,'status'),$keep['rules'],$keep['cells']]);
             $n = count($ids);
-            $summary = ['countries'=>$count,'regions'=>2,'objects'=>$n,'pairs'=>intdiv($n*($n-1),2),
+            $summary = ['countries'=>1,'regions'=>2,'objects'=>$n,'pairs'=>intdiv($n*($n-1),2),
                 'camps'=>count(array_filter($nodes,fn($r)=>$r['plot_kind']==='campsite' && $r['status']==='active')),
                 'cells'=>count($keep['cells']),'paid'=>count(array_filter($keep['cells'],fn($c)=>$c['state']==='open' && (float)$c['price']>0)),
-                'adjacent'=>(int)($plan['dist']===1),'viewers'=>count($visible),'shifted'=>0];
-            foreach ($regions as $key=>$r) {
-                $slot = $plan['slots'][$plan['local'][$key]['slot']];
-                foreach (['x','y'] as $axis) {
-                    $delta = $slot[$axis]*5+$plan['local'][$key]['position_'.$axis]-(int)$r['position_'.$axis];
-                    self::check($delta===0,'projection');
-                }
-            }
+                'viewers'=>count($visible),'shifted'=>0]+$capital;
             if ($expected===null) return ['changed'=>0,'verified'=>0,'preview'=>$preview]+$summary;
             self::check(hash_equals($preview,$expected), 'stale');
             $op = bin2hex(random_bytes(16));
             $db->createCommand()->insert('game_operation',['id'=>$op,'user_id'=>$bot,'type'=>self::ACTION,'created_at'=>time()]
                 + EconomyRuntime::operationContext($db,['node_id'=>$world]))->execute();
-            $links = $this->insertCountries($root,$regions,$plan,$bot,$op,$blocked);
+            $links = $this->insertCountry($root,$regions,$bot,$op,$blocked);
+            $this->verifyCountry($links);
+            $country = $links[0]['country'];
+            $this->fund($country,$bot,$op,$capital);
+            $funded = (new EconomyHierarchy($db))->accounts($country)['budget'];
+            self::check($funded['amount']===$capital['credited_cr'] && Money::parse($funded['reserved'])->isZero(),'funded');
             $after = $this->nodes($world);
-            self::check(count($after)===$n+$count && $anchors===$this->anchors($ids), 'positions');
+            self::check(count($after)===$n+1 && $anchors===$this->anchors($ids), 'positions');
             self::check($visible===$this->visible($nodes), 'visibility');
             foreach ($links as $link) {
                 $id = $link['region'];
@@ -216,12 +297,12 @@ final class CountryTransfer
             $now['cells'] = array_intersect_key($now['cells'],$keep['cells']);
             self::check($now===$keep,'protected');
             $db->createCommand()->update('world_registry',['content_revision'=>new Expression('content_revision+1')],['id'=>1])->execute();
-            (new WorldTree($db))->audit($bot,self::ACTION,'Страны с сохранением географии и прежних прав',
+            (new WorldTree($db))->audit($bot,self::ACTION,'Страна с сохранением географии и прежних прав',
                 ['regions'=>array_map(fn($r)=>array_intersect_key($r,array_flip(['id','parent_id','position_x','position_y'])),$regions)],
-                ['id'=>$world,'ids'=>$ids,'links'=>$links,'countries'=>$count,'anchors'=>self::digest($anchors),
+                ['id'=>$world,'ids'=>$ids,'links'=>$links,'countries'=>1,'anchors'=>self::digest($anchors),
                     'preview'=>$preview,'summary'=>$summary],$op);
             return ['changed'=>1,'verified'=>1]+$summary;
-        }, $outer ? null : Transaction::SERIALIZABLE);
+        });
     }
 
     private static function digest(array $data): string
@@ -229,7 +310,7 @@ final class CountryTransfer
         return hash('sha256',json_encode($data,JSON_THROW_ON_ERROR));
     }
 
-    private function insertCountries(array $root, array $regions, array $plan, int $bot, string $op, array $blocked): array
+    private function insertCountry(array $root, array $regions, int $bot, string $op, array $blocked): array
     {
         $db = $this->db;
         $world = (int)$root['id'];
@@ -245,11 +326,11 @@ final class CountryTransfer
         // No temporary map cells, coordinate swaps, receipt rewrites or out-of-bounds positions.
         foreach ($regions as $r) $blocked[$r['position_x'].':'.$r['position_y']] = true;
         foreach ($regions as $r) {
-            if (!isset($plan['slots'][$r['position_x'].':'.$r['position_y']])) continue;
+            if ((int)$r['position_x']!==0 || (int)$r['position_y']!==0) continue;
             $moved = false;
             for ($x=(int)$root['map_origin_x']; $x<$root['map_origin_x']+$root['map_width']; ++$x) {
                 for ($y=(int)$root['map_origin_y']; $y<$root['map_origin_y']+$root['map_height']; ++$y) {
-                    if (isset($blocked["$x:$y"]) || isset($plan['slots']["$x:$y"])) continue;
+                    if (isset($blocked["$x:$y"])) continue;
                     $tree->assertFreePosition($world,$x,$y);
                     $moved = $db->createCommand()->update('world_node',['position_x'=>$x,'position_y'=>$y],
                         ['id'=>$r['id'],'parent_id'=>$world])->execute()===1;
@@ -259,27 +340,19 @@ final class CountryTransfer
             }
             self::check($moved,'no_staging_space');
         }
-        $geo = [];
         $parent = Node::requireOne($world);
         $budget = new EconomyHierarchy($db);
-        foreach ($plan['slots'] as $slot=>$position) {
-            [$code,$name] = self::COUNTRIES[$position['country']];
-            $country = NodeFactory::create($template,$parent,$bot,$name,$code,$position);
-            $id = (int)$country->id;
-            $bounds = ['map_origin_x'=>$plan['ox'],'map_origin_y'=>$plan['oy'],'map_width'=>5,'map_height'=>5];
-            WorldLayout::resize($db,$id,$bounds);
-            self::check($db->createCommand()->update('world_node',$bounds,['id'=>$id])->execute()===1,'bounds');
-            $accounts = $budget->provision($id,$op);
-            self::check((float)$accounts['budget']['amount']===0.0 && $budget->recordedRule($id)['parent_node_id']===$world,'budget');
-            $geo[$slot] = $id;
-        }
+        $country = NodeFactory::create($template,$parent,$bot,'Аблакия',self::CODE,['x'=>0,'y'=>0]);
+        $id = (int)$country->id;
+        $bounds = WorldLayout::defaults('COUNTRY');
+        self::check(array_intersect_key($country->getAttributes(),$bounds)==$bounds,'bounds');
+        $accounts = $budget->provision($id,$op);
+        self::check(Money::parse($accounts['budget']['amount'])->isZero() && $budget->recordedRule($id)['parent_node_id']===$world,'budget');
         $links = [];
         $touch = ['revision'=>new Expression('revision+1'),'updated_at'=>time()];
         foreach ($regions as $code=>$r) {
             $region = (int)$r['id'];
-            $local = $plan['local'][$code];
-            $id = $geo[$local['slot']];
-            unset($local['slot']);
+            $local = ['position_x'=>$r['position_x'],'position_y'=>$r['position_y']];
             $tree->assertFreePosition($id,$local['position_x'],$local['position_y']);
             $expected = ['parent_id'=>$id]+$local;
             $branch = (new Query())->select(['descendant_id','distance'])->from('world_node_closure')->where(['ancestor_id'=>$region])->all($db);
