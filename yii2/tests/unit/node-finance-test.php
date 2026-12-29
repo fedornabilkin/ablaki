@@ -32,8 +32,12 @@ foreach (['PLOT', 'ROOM', 'BUILDING', 'CHEST', 'PLACE', 'storage'] as $kind) {
             checkFinance($dto['has_finances'] === $own && $dto['can_contain_nodes'] === $own, $case);
             checkFinance($actions['finance'] === ($own && $actor === 1), $case);
             checkFinance(BudgetAccess::canView($dto) === $actions['finance'], $case);
-            checkFinance(BudgetAccess::canInvest($dto, true, true) === ($own && $status === 'active'), $case);
-            checkFinance(!BudgetAccess::canInvest($dto, false, true) && !BudgetAccess::canInvest($dto, true, false), $case);
+            checkFinance(BudgetAccess::canInvest($dto, true, static fn() => true) === ($own && $status === 'active'), $case);
+            if (!$own || $status !== 'active') {
+                checkFinance(!BudgetAccess::canInvest($dto, true, static fn() => throw new LogicException("unneeded flags read")), $case);
+            }
+            checkFinance(!BudgetAccess::canInvest($dto, false, static fn() => throw new LogicException("unneeded wallet read")), $case);
+            checkFinance(!BudgetAccess::canInvest($dto, true, static fn() => false), $case);
         }
     }
 }

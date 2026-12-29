@@ -49,6 +49,18 @@ try {
     economyReject(static fn() => (new NodeEconomy($db, $flags))->obligations($freshUser, $id, 1), 'PARENT_BUDGET_REQUIRED');
     $view = (new NodeEconomy($db, $flags))->view($freshUser, $id);
     economyCheck(!$financeAllowed($dto) && $view['finance_node_id'] === $siteId && !$view['can_view_finances'] && $view['balances'] === null && !$view['can_invest'] && !$view['can_grant'] && !$view['can_pay'], 'terminal finance reads expose no accounts or financial commands');
+    $denials = $db->beginTransaction();
+    try {
+        $db->createCommand()->update('world_node', ['owner_user_id' => 9001], ['id' => $id])->execute();
+        economyReject(static fn() => $hierarchy->financialNode($id), 'FINANCIAL_OWNER_MISMATCH');
+        $db->createCommand()->update('economy_registry', ['wallet_ready' => 0], ['id' => 1])->execute();
+        $unavailable = $finance->view($freshUser, $siteId);
+        economyCheck(!$unavailable['wallet_ready'] && !$unavailable['can_invest'] && $unavailable['can_view_finances'],
+            'wallet downtime prevents payment but preserves authorised reads');
+        economyReject(static fn() => $finance->preview($freshUser, [
+            'node_id' => $siteId, 'amount' => '1', 'purpose' => 'fixture',
+        ]), 'EXACT_WALLET_NOT_READY');
+    } finally { $denials->rollBack(); }
     $operation = bin2hex(random_bytes(16));
     $db->createCommand()->insert('game_operation', ['id' => $operation, 'user_id' => $freshUser, 'type' => 'fixture.terminal', 'created_at' => time()])->execute();
     $automatic = $template->name . ' №' . $id;

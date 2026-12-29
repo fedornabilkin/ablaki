@@ -57,7 +57,7 @@ class NodeEconomy
         $rule = $owner ? (new EconomyHierarchy($this->db))->current($node) : null;
         $walletReady = WalletSchema::ready($this->db);
         $common = isset($this->db->schema->getTableSchema('world_node')->columns['hierarchy_level']);
-        $writable = BudgetAccess::canInvest($place, $walletReady, $this->flags->capabilities()['world_write'])
+        $writable = BudgetAccess::canInvest($place, $walletReady, fn(): bool => $this->flags->capabilities()['world_write'])
             && ($common || !(new \common\modules\world\models\domain\WorldTree($this->db))->isShelter($node));
         $unified = BudgetRules::installed($this->db);
         if ($unified && $owner && !$rule) $rule = (new BudgetRules($this->db))->prospective($node);
