@@ -99,15 +99,22 @@ $tx = $db->beginTransaction();
 try {
     $user = $freshUser;
     $map = new WorldMapCells($db, new \common\modules\world\models\domain\WorldFlags($db, $app->getModule('world')), new \common\modules\world\models\domain\WorldAccessPolicy($user));
+    // The four direct neighbours of the centre are occupied. Use an owned child map for the rollback check.
     $point = null;
-    foreach ([[-1,-1], [0,-1], [1,-1], [-1,0], [1,0], [-1,1], [0,1], [1,1]] as [$x, $y]) {
-        try { (new \common\modules\world\models\domain\WorldTree($db))->assertFreePosition($siteId, $x, $y); }
-        catch (\common\modules\world\support\GameError $occupied) { continue; }
-        $point = ['x' => $x, 'y' => $y]; break;
+    $tree = new \common\modules\world\models\domain\WorldTree($db);
+    $children = (new Query())->select('id')->from('world_node')
+        ->where(['parent_id' => $siteId, 'status' => 'active', 'owner_user_id' => $user])->orderBy('id')->column($db);
+    foreach ($children as $mapId) {
+        foreach ([[0, -1], [-1, 0], [1, 0], [0, 1]] as [$x, $y]) {
+            try { $tree->assertFreePosition($mapId, $x, $y); }
+            catch (\common\modules\world\support\GameError $occupied) { continue; }
+            $point = compact('x', 'y');
+            break 2;
+        }
     }
     if (!$point) throw new RuntimeException('Fixture needs a free cell.');
-    $db->createCommand()->delete('world_map_cell', ['parent_id' => $siteId] + $point)->execute();
-    $input = $map->input($siteId, ['cells' => [$point], 'top_up' => true]);
+    $db->createCommand()->delete('world_map_cell', ['parent_id' => $mapId] + $point)->execute();
+    $input = $map->input($mapId, ['cells' => [$point], 'top_up' => true]);
     foreach (['explore', 'buy'] as $action) {
         $quote = $map->preview($user, $input, $action);
         $key = bin2hex(random_bytes(16));
@@ -122,7 +129,7 @@ try {
             dropFixtureTrigger($db, 'rating_purchase_failure', 'history_rating');
             economyCheck((new Query())->from('persone')->where(['user_id' => $user])->one($db) === $wallet
                 && (new Query())->from('economy_account')->orderBy('id')->all($db) === $accounts
-                && (new Query())->select('state')->from('world_map_cell')->where(['parent_id' => $siteId] + $point)->scalar($db) === 'discovered',
+                && (new Query())->select('state')->from('world_map_cell')->where(['parent_id' => $mapId] + $point)->scalar($db) === 'discovered',
                 'failed rating history rolls back a real cell purchase and both payment accounts');
         }
         $result = $map->execute($user, $key, $input, $quote['quote_id'], (array)$quote['expected_revisions'], $action);
