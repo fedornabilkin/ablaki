@@ -118,7 +118,9 @@ class ReleaseController extends \yii\console\Controller
             $required[] = basename($file, '.php');
         }
         $pending = $this->pending($required);
-        $this->output(['pending_migrations' => $pending, 'php' => PHP_VERSION, 'yii' => Yii::getVersion()]);
+        $db = Yii::$app->db;
+        $major = $db->driverName === 'pgsql' ? intdiv((int)$db->createCommand('SHOW server_version_num')->queryScalar(), 10000) : null;
+        $this->output(['pending_migrations' => $pending, 'php' => PHP_VERSION, 'yii' => Yii::getVersion(), 'postgresql_major' => $major]);
         return $pending ? 2 : 0;
     }
 
@@ -277,6 +279,7 @@ class ReleaseController extends \yii\console\Controller
                 'Production release: approved construction pacing, NPC market and rewards');
         }
         if (getenv('WORLD_RELEASE') === 'confirmed-test-checkout') {
+            $result['pilot_funding'] = (new \common\modules\world\models\domain\PilotFunding($db))->snapshot();
             $root = \common\modules\world\models\Registry::worldId();
             $reader = new \common\modules\world\models\domain\WorldQuery($db, new \common\modules\world\models\domain\WorldAccessPolicy($user));
             $tree = (new \common\modules\world\modules\economy\models\domain\FinanceReadSnapshot($db))->run(fn() => $reader->snapshot($root));

@@ -23,6 +23,8 @@ if (!$db->getTableSchema('user')->getColumn('auth_key')) {
     $db->createCommand()->addColumn('user','auth_key',$db->getSchema()->createColumnSchemaBuilder('string',64))->execute();
     $db->schema->refresh();
 }
+require_once $yiiRoot . '/console/world-migrations/m261201_210000_world_absence.php';
+(new m261201_210000_world_absence(['db'=>$db]))->up();
 $tx = $db->beginTransaction();
 try {
     $world = EconomyRuntime::world($db);
@@ -77,6 +79,7 @@ try {
             $store->move($freshUser,$item,-$entry['quantity']);
         }
     };
+    require __DIR__.'/territory-worker.php';
     $pickup = $db->beginTransaction();
     try {
         $travel = new \common\modules\world\models\domain\WorldPresence($db);
@@ -477,6 +480,11 @@ try {
     $tick();
     economyCheck((int)$stories->count('*',$db)===$storyCount,'repeating the worker tick creates no additional story');
     $startOfWork = Clock::$at;
+    $target = \common\modules\world\models\domain\HiredExtraction::target($water, $freshUser, $terms);
+    $stock = static fn($code) => (int)(new Query())->from(['i'=>'craft_inventory'])
+        ->innerJoin(['c'=>'craft_item'], 'c.id=i.item_id')->where(['i.storage_id'=>$target['id'], 'c.code'=>$code])
+        ->sum('i.item_quantity', $db);
+    $previousStock = array_map($stock, array_keys($terms['output']));
     $progress = static fn()=>(int)(new Query())->select('worked_seconds')->from('world_source_work')->where(['id'=>$work['id']])->scalar($db);
     foreach ([0 => 5, 12 => 7, 120 => 10] as $doseLeft => $expectedSeconds) {
         $trial = $db->beginTransaction();
@@ -488,10 +496,26 @@ try {
             economyCheck($progress() - $priorSeconds === $expectedSeconds, "same 30 seconds of extraction credit exactly $expectedSeconds seconds with $doseLeft seconds of elixir left");
         } finally { $trial->rollBack(); Clock::$at = $startOfWork; }
     }
+    $recovered = false;
     for ($n=0; $n<=intdiv($duration,5)+1; $n++) {
-        Clock::$at+=30; $tick();
+        Clock::$at += 30;
+        if ($duration - $progress() <= 5 && !$recovered) {
+            // A worker disappears after claiming the tick that should deliver the batch.
+            $queue = new \common\modules\world\support\JobQueue($db);
+            $jobId = $queue->enqueue(CharacterAutomation::JOB, 'last-paid-tick', ['world'=>$world, 'user'=>$freshUser], $freshUser, 1);
+            $lost = $queue->claim([CharacterAutomation::JOB]);
+            economyCheck((int)$lost['id'] === $jobId, 'the old worker claims the last paid tick');
+            $db->createCommand()->update('game_job', ['lease_until'=>1], ['id'=>$jobId])->execute();
+            $queue = new \common\modules\world\support\JobQueue($db);
+            $replacement = $queue->claim([CharacterAutomation::JOB]);
+            economyCheck((int)$replacement['id'] === $jobId && !$queue->perform($lost, [$engine,'perform'])
+                && $queue->perform($replacement, [$engine,'perform']) && !$queue->perform($replacement, [$engine,'perform']),
+                'only the replacement worker can finish the expired paid job');
+            $recovered = true;
+        } else $tick();
         if ((new Query())->from('world_source_work')->where(['id'=>$work['id'],'status'=>'completed'])->exists($db)) break;
     }
+    economyCheck($recovered, 'the lease recovery scenario ran on a real source batch');
     $expected=$prior->add(\common\modules\world\modules\economy\value\Money::parse($terms['employment']['reward_cr']));
     economyCheck($expected->compare(\common\modules\world\modules\economy\value\Money::parse($balance()))===0,'offline source completion credits precisely the accepted wage');
     $completed = array_values(array_filter($engine->view($freshUser)['diary'],static fn($entry)=>$entry['kind']==='source_completed'));
@@ -499,6 +523,30 @@ try {
         && $completed[0]['facts']['items']===$terms['output'],'the private diary records the actual output and exact wage');
     $hire=(new Query())->select('hire_id')->from('world_automation')->where($key)->scalar($db);
     economyCheck($hire && $engine->view($freshUser)['job_node']===(int)$water->id,'employment survives completion of its batch');
+    // Compare the actual offline completion with both independent records of the return.
+    $tick();
+    economyCheck((new Query())->from('world_player_day')->where($key + ['kind'=>'automatic', 'action'=>'source'])->exists($db)
+        && !(new Query())->from('world_player_day')->where($key + ['kind'=>['visit','manual']])->exists($db),
+        'the offline worker produces an automation signal without returning the player');
+    $return = $db->beginTransaction();
+    try {
+        $periods = new \common\modules\world\models\domain\AbsencePeriods($db);
+        $periods->returned($freshUser, $startOfWork - 301, Clock::$at);
+        $report = new \common\modules\world\models\domain\AbsenceSummary($db);
+        $page = $report->page($freshUser);
+        $jobs = array_values(array_filter($page['items'], static fn($r) => $r['kind'] === 'source_completed'));
+        economyCheck(count($jobs) === 1 && $jobs[0]['node_id'] === (int)$water->id
+            && $jobs[0]['earned_cr'] === $terms['employment']['reward_cr']
+            && $expected->decimal() === \common\modules\world\modules\economy\value\Money::parse($balance())->decimal(),
+            'return after an offline job shows one settled wage, including a repeated tick');
+        $delivered = array_column($jobs[0]['items'], 'quantity', 'code');
+        foreach (array_keys($terms['output']) as $index=>$code) {
+            economyCheck($delivered[$code] === $terms['output'][$code] && $stock($code) - $previousStock[$index] === $delivered[$code],
+                "return report matches the employer storage increase for $code");
+        }
+        economyCheck($page['items'] === $report->page($freshUser, $page['period']['id'])['items'],
+            'reopening the absence report reproduces the same delivery');
+    } finally { $return->rollBack(); }
     $other=9010;
     $db->createCommand()->insert('world_automation',['world_id'=>$world,'user_id'=>$other,'job_node'=>$water->id,'action_code'=>'gather-water',
         'hire_id'=>CharacterAutomation::log($db,$world,$other,'hired',(int)$water->id)])->execute();

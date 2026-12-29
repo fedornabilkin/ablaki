@@ -12,6 +12,11 @@ export function createGateway({ upstream, origins, pollMs = 2000, fetcher = fetc
     if (req.headers.origin && !origins.includes(req.headers.origin)) { res.writeHead(403).end(); return; }
     if (!authorization?.startsWith('Bearer ') || authorization.length > 8192) { res.writeHead(401).end(); return; }
     if ([...url.searchParams.keys()].some(k => !['scope', 'node_id', 'after'].includes(k))) { res.writeHead(400).end(); return; }
+    // A reconnect repeats the original URL but acknowledges a newer batch in the header.
+    let after = req.headers['last-event-id'] || url.searchParams.get('after');
+    if (after !== null && (!/^[0-9]{1,16}$/.test(after) || !Number.isSafeInteger(Number(after)))) {
+      res.writeHead(400).end(); return;
+    }
     const key = createHash('sha256').update(authorization).digest('hex');
     if ((clients.get(key) || 0) >= 6 || [...clients.values()].reduce((a, b) => a + b, 0) >= 500) { res.writeHead(429).end(); return; }
     clients.set(key, (clients.get(key) || 0) + 1);
@@ -28,10 +33,10 @@ export function createGateway({ upstream, origins, pollMs = 2000, fetcher = fetc
     const send = (event, data) => {
       if (res.writableLength > 65536) { close(); return false; }
       // Never buffer an unbounded queue for a slow reader.
-      if (!res.write('event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n')) { close(); return false; }
+      const id = Number.isSafeInteger(data.cursor) ? 'id: ' + data.cursor + '\n' : '';
+      if (!res.write(id + 'event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n')) { close(); return false; }
       return true;
     };
-    let after = url.searchParams.get('after');
     const step = async () => {
       try {
         const target = new URL(upstream);
@@ -52,6 +57,7 @@ export function createGateway({ upstream, origins, pollMs = 2000, fetcher = fetc
           else send('disabled', {});
           close(); return;
         }
+        if (!Number.isSafeInteger(data.cursor) || data.cursor < 0) throw new Error('Invalid event cursor');
         if (!res.headersSent) res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store',
           'X-Accel-Buffering': 'no', ...(req.headers.origin ? { 'Access-Control-Allow-Origin': req.headers.origin, Vary: 'Origin' } : {}) });
         if (!send(data.reset ? 'reset' : 'batch', data)) return;

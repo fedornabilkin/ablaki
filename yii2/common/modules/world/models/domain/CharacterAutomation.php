@@ -347,6 +347,19 @@ final class CharacterAutomation
                             if (isset($foodTask[2])) $next = min($next,$foodTask[2]);
                         }
                     }
+                    $site = (int)$member['starter_site_id'];
+                    if ($phase === 'idle' && !$step && !$resident && $until > $now && TerritoryPilot::enabled($user,$site)
+                        && TerritoryIntent::ready($state,$food,$schedule,WorldFood::hungry($db,$user))) {
+                        $recent = (new Query())->from('world_automation_log')->where($key+['kind'=>['yard_wait','yard_buy','yard_explore','yard_place']])
+                            ->andWhere(['>','created_at',$now-300])->exists($db);
+                        $failures = (new Query())->from('world_automation_log')->where($key+['kind'=>'yard_wait'])
+                            ->andWhere(['>','created_at',$now-86400])->count('*',$db);
+                        if (!$recent && $failures < 3 && ($result = (new TerritoryPilot($db))->tick($user,$site,$flags,$now))) {
+                            $phase = $result;
+                            $node = $site;
+                            $facts['reason'] = $result;
+                        }
+                    }
                     if ($step && (int)$state['step_id'] === $step && $phase === $state['phase'])
                         $carry = $units % $divisor;
                 }
@@ -383,7 +396,7 @@ final class CharacterAutomation
             } elseif (!in_array($phase,['travel','food_travel','supply_travel'],true)) $this->assistance($world,$member,$seen,null,$node,$op);
         }
         $changed = $state['phase'] !== $phase || (int)$state['target_id'] !== (int)$node || (int)$state['step_id'] !== (int)$step;
-        if ($changed || in_array($phase,self::FOOD_ACTIONS,true) || in_array($phase,['gather','eating','tool_repaired','chest','furnishing'],true)) {
+        if ($changed || str_starts_with($phase,'yard_') || in_array($phase,self::FOOD_ACTIONS,true) || in_array($phase,['gather','eating','tool_repaired','chest','furnishing'],true)) {
             self::log($db,$world,$user,$phase,$node,null,$facts);
             if (in_array($phase,self::CHRONICLE_ACTIONS,true) || ($phase === 'rest' && ($facts['reason'] ?? '') === 'at_lodging')) {
                 $place = $node ?: (new WorldPresence($db))->current($user)['node_id'] ?: (int)$member['starter_site_id'];

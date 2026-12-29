@@ -22,6 +22,8 @@ foreach (glob($yiiRoot . '/console/world-migrations/*.php') as $file) {
     // Keep legacy NPC funding assertions as an upgrade fixture. world-npc-funding.php
     // installs this additive migration on its populated state and checks the new authority.
     if ($class === 'm261106_210000_world_npc_funding') continue;
+    // Exercise the survey upgrade on populated, old maps in world-api-cases.
+    if (!empty($deferCampSurveyMigration) && $class === 'm261229_080000_camp_survey') continue;
     // The square requires the unified object table installed later by world-admin-entities.
     if ($class === 'm261211_120000_city_square') continue;
     // The unified-budget fixture upgrades these populated legacy treasury accounts.

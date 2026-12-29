@@ -7,6 +7,7 @@ import { createInterface } from 'node:readline';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { WebSocket } from 'ws';
+import { createGateway } from './world-events.mjs';
 
 if (process.argv[2] === 'realtime/serve') {
   // Isolated replacement for the gateway's private PHP pipe.
@@ -80,6 +81,37 @@ if (process.argv[2] === 'realtime/serve') {
     hint.send('changed', port, '127.0.0.1');
     assert.deepEqual((await observer.read()).data.items, [{ id: 'new:object' }]);
   } finally { hint.close(); }
+  const resumed = await connect();
+  resumed.ws.send(JSON.stringify({ op: 'sub', key: 1, channel: 'chronicle', after: 6 }));
+  assert.deepEqual((await resumed.read()).data.items, []);
+  const missed = await connect();
+  missed.ws.send(JSON.stringify({ op: 'sub', key: 1, channel: 'chronicle', after: story.data.cursor }));
+  assert.deepEqual((await missed.read()).data.items, [{ id: 'new:object' }]);
   observer.ws.send(JSON.stringify({ op: 'sub', key: 4, channel: 'inbox' }));
   assert.equal((await once(observer.ws, 'close'))[0], 1008);
+});
+
+if (process.argv[2] !== 'realtime/serve') test('SSE resumes the confirmed batch, then rechecks access', { timeout: 5000 }, async t => {
+  const calls = [];
+  const server = createGateway({
+    upstream: 'http://fixture.invalid/activity', origins: [], pollMs: 20,
+    fetcher: async (target, options) => {
+      calls.push([target.searchParams.get('after'), options.headers.Authorization]);
+      if (calls.length > 1) return new Response(null, { status: 403 });
+      return Response.json({ stream_enabled: true, items: [{ id: 'one' }], cursor: 9, reset: false });
+    }
+  }).listen(0, '127.0.0.1');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  await once(server, 'listening');
+  const url = 'http://127.0.0.1:' + server.address().port + '/world-events?scope=personal&after=3';
+  const headers = { Authorization: 'Bearer fixture', 'Last-Event-ID': '8' };
+  const response = await fetch(url, { headers });
+  const messages = (await response.text()).trim().split('\n\n');
+  assert.deepEqual(calls, [['8', headers.Authorization], ['9', headers.Authorization]]);
+  assert.equal(messages.length, 2);
+  assert.match(messages[0], /^id: 9\nevent: batch\n/);
+  assert.equal(messages[1], 'event: revoked\ndata: {}');
+  headers['Last-Event-ID'] = '-1';
+  assert.equal((await fetch(url, { headers })).status, 400);
+  assert.equal(calls.length, 2);
 });

@@ -42,6 +42,12 @@ $emptySources=static function() use($db,$nodes): void {
 };
 $db->createCommand()->update('persone',['credit'=>'10000.0000'],['user_id'=>35001])->execute();
 $db->createCommand()->update('persone',['credit'=>'5000.0000'],['user_id'=>$npcUser])->execute();
+$report = new \common\modules\world\models\domain\PilotFunding($db);
+$baseline = $report->snapshot();
+$funded = array_filter($baseline['cities'], static fn($c) => $c['two_starts_funded']);
+economyCheck($baseline['npc']['wallet_cr'] === '5000.0000' && count($baseline['npc']['workplaces']) > 0
+    && count($baseline['cities']) > 0 && !$funded
+    && $baseline['cities'] === $report->snapshot()['cities'], 'pilot snapshot reports NPC balances and never creates missing starts');
 // Exercise the real market settlement, excluding delivery and the city's fee from eligible bot revenue.
 $fixture(static function($op) use($db,$npcUser,$market,$stone) {
     $store=new CraftStorage($db); $store->operationId=$op; $inventory=new CanonicalInventory($store);

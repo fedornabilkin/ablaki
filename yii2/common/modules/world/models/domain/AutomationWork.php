@@ -255,6 +255,7 @@ final class AutomationWork
                     WorldSources::start($node,$user,$op,$batch['action_code'],null,null,true);
                     $db->createCommand()->update('world_source_work',['worked_seconds'=>new \yii\db\Expression('[[worked_seconds]] + :credit',[':credit'=>$seconds])],['id'=>$batch['id']])->execute();
                     WorldSources::checkpoint($node,$op,$user);
+                    PlayerDays::record($db, $user, 'automatic', 'source');
                 } elseif (in_array($state['phase'],['repair','build'],true)) {
                     $build=Build::findOne(['id'=>$state['step_id'],'active_node_id'=>$node]);
                     if (!$build) return;
@@ -262,6 +263,7 @@ final class AutomationWork
                     if ((int)$build->owner_user_id !== $user && (!$build->commitment_id || !BuildWork::hasSlot($build,$user))) return;
                     if (!NodeAvailability::activePath($db,(int)$build->parent_id)) return;
                     $this->advanceBuild($build,$user,$seconds,$op);
+                    PlayerDays::record($db, $user, 'automatic', $state['phase']);
                     if ($build->status !== 'building') {
                         $paid = BuildWork::find()->where(['build_id'=>$build->id,'user_id'=>$user])->sum('paid_amount');
                         CharacterAutomation::log($db,(int)$state['world_id'],$user,'build_completed',$node,null,[

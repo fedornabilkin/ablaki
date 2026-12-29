@@ -70,7 +70,10 @@ final class RealtimeController extends \yii\console\Controller
         if ($action === 'inbox') return (new NotificationCenter($db))->listing($user, null);
         if ($action === 'touch') {
             PresenceService::recordActivity($user);
-            if (($request['visit'] ?? false) === true) \common\modules\world\models\domain\NpcElixirSupply::onVisit($db, $user, false);
+            if (($request['visit'] ?? false) === true) {
+                \common\modules\world\models\domain\PlayerDays::record($db, $user, 'visit');
+                \common\modules\world\models\domain\NpcElixirSupply::onVisit($db, $user, false);
+            }
             return [];
         }
         // Yii's RBAC manager caches assignments for one request. Each bridge call is a new request.

@@ -5,12 +5,20 @@ import re
 import subprocess
 import sys
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import time
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 from urllib.parse import urlencode
 from urllib.request import build_opener, HTTPCookieProcessor
 
+from pilot_funding import summary as pilot_funding
 from http_fixture import php, request, root, server
-from deployed_release_api import check_worker, main as verify_deployed, validate_chronicle
+from deployed_release_api import database_version, check_worker, main as verify_deployed, validate_chronicle
+
+sys.path.insert(0, str(root / 'deploy/postgresql'))
+import test_cluster
 
 fixtures = root / 'yii2/tests/release/fixtures'
 chronicle = '/v1/world/chronicle'
@@ -70,7 +78,9 @@ class ReleaseApi(unittest.TestCase):
         # The API reports the actual CLI interpreter. The image and deployed host verify the pinned patch.
         cli_version = subprocess.check_output([php, '-r', 'echo PHP_VERSION;'], text=True).strip()
         self.assertRegex(cli_version, r'^8\.3\.\d+$')
-        self.assertEqual(state, {'pending_migrations': [], 'php': cli_version, 'yii': locked_yii_version()})
+        major = 16 if environment['ABLAKIN_HTTP_TEST_DSN'] else None
+        self.assertEqual(state, {'pending_migrations': [], 'php': cli_version, 'yii': locked_yii_version(),
+                                 'postgresql_major': major})
 
     def test_m261106_120000_telegram_settings(self):
         def config():
@@ -179,6 +189,60 @@ class ReleaseApi(unittest.TestCase):
         save('1')
         self.assertTrue(switch())
 
+    def test_m261222_060000_world_player_days(self):
+        migration = 'm261222_060000_world_player_days'
+        self.cli('migrate', 'm260927_100000_world_foundation', 'm260927_101000_game_commands')
+        self.cli('world')
+        self.cli('pilot-member')
+        def heartbeat(visit):
+            return self.http('POST', '/v1/users/heartbeat', 200, body=json.dumps({'visit': visit}), token='http-fixture-member')
+        before = heartbeat(True)
+        self.assertIn('windowSeconds', before)
+        self.cli('migrate', migration)
+        self.assertIsNone(json.loads(self.cli('pilot-since')))
+        self.cli('history', 'm260927_100000_world_foundation')
+        self.assertIsNone(json.loads(self.cli('pilot-since')))
+        self.cli('mark-applied', migration)
+        self.assertEqual(json.loads(self.cli('pilot-since')), 1)
+        self.assertEqual(heartbeat(False), before)
+        self.assertEqual(json.loads(self.cli('pilot-days')), [])
+        heartbeat(True)
+        rows = json.loads(self.cli('pilot-days'))
+        self.assertEqual([row['kind'] for row in rows], ['visit'])
+        self.cli('migrate', migration)
+        self.assertEqual(heartbeat(True), before)
+        self.assertEqual(json.loads(self.cli('pilot-days')), rows)
+        self.cli('pilot-peer')
+
+        # Use the same endpoint from two clients. Measure loopback latency, never gate CI on wall time.
+        def visit(token):
+            started = time.monotonic()
+            result = request(self.port, 'POST', '/v1/users/heartbeat', 200, body='{"visit":true}', token=token)
+            self.assertEqual(result, before)
+            return (time.monotonic() - started) * 1000
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            durations = sorted(pool.map(visit, ['http-fixture-member', 'pilot-peer'] * 20))
+        print(f'PILOT heartbeat clients=2 requests=40 p95_ms={durations[37]:.1f}', flush=True)
+        self.assertEqual(json.loads(self.cli('pilot-days')), rows)
+        self.assertEqual([row['kind'] for row in json.loads(self.cli('pilot-days', '2'))], ['visit'])
+
+    def test_worker_recovers_an_expired_delivery_without_duplicating_the_event(self):
+        self.cli('migrate', 'm260927_100000_world_foundation', 'm260927_101000_game_commands',
+                 'm261130_120000_world_activity', 'm261202_020000_activity_display_mode')
+        self.cli('world')
+        self.cli('event', 'force')
+        job = self.cli('claim-and-exit').strip()
+        self.assertEqual(json.loads(self.cli('worker'))['completed'], 0)
+        self.assertEqual(validate_chronicle(self.http('GET', chronicle, 200))['items'], [])
+        self.cli('expire-lease', job)
+        self.assertEqual(json.loads(self.cli('worker')), {'dispatched': 0, 'completed': 1, 'failed': 0})
+        event, = validate_chronicle(self.http('GET', chronicle, 200))['items']
+        state = json.loads(self.cli('delivery-status', job))
+        self.assertEqual((state['status'], int(state['attempts']), int(state['fencing_token'])), ('done', 2, 2))
+        self.assertEqual(json.loads(self.cli('worker')), {'dispatched': 0, 'completed': 0, 'failed': 0})
+        self.assertEqual(validate_chronicle(self.http('GET', chronicle, 200))['items'], [event])
+
     def test_m261202_020000_activity_display_mode(self):
         self.http('GET', chronicle, 503, error_code='SCHEMA_NOT_READY')
         self.cli('migrate', 'm260927_100000_world_foundation', 'm260927_101000_game_commands',
@@ -209,6 +273,48 @@ class ReleaseApi(unittest.TestCase):
 
 
 class DeployedRelease(unittest.TestCase):
+    def test_postgres_switch_is_specific_to_test(self):
+        with TemporaryDirectory() as work:
+            marker = Path(work) / 'active'
+            old, new = {'postgresql_major': 11}, {'postgresql_major': 16}
+            self.assertEqual(database_version('test', old, marker), 11)
+            with self.assertRaises(RuntimeError):
+                database_version('test', new, marker)
+            self.assertEqual(database_version('production', new, marker), 16)
+            marker.touch()
+            self.assertEqual(database_version('test', new, marker), 16)
+            self.assertEqual(database_version('production', new, marker), 16)
+            for target, wrong in [('test', old), ('test', {}), ('production', old)]:
+                with self.assertRaises(RuntimeError):
+                    database_version(target, wrong, marker)
+
+    def test_test_volume_must_match_marker_and_cannot_reinitialize(self):
+        token = 'a' * 32
+        config = test_cluster.override(token)
+        self.assertIn('external:', config)
+        self.assertIn('ablaki_test16_' + token, config)
+        self.assertIn('PG_VERSION', config)
+        self.assertNotIn('postgresdata:', config)
+        with self.assertRaises(RuntimeError):
+            test_cluster.override('invalid')
+        db = {'Config': {'Labels': {'com.docker.compose.project': 'ablaki', 'com.docker.compose.service': 'postgres'},
+                         'Env': []}, 'State': {'Running': True},
+              'NetworkSettings': {'Networks': {'ablaki_default': {}}},
+              'Mounts': [{'Destination': '/data/postgres', 'Name': 'ablaki_postgresdata'}]}
+        with patch.object(test_cluster, 'inspect', return_value=db), self.assertRaisesRegex(RuntimeError, 'volume'):
+            test_cluster.verify_cluster(token)
+
+    def test_pilot_needs_both_starts_and_rewards_in_the_same_city(self):
+        cities = [{'two_starts_funded': True, 'two_reward_sets_funded': False},
+                  {'two_starts_funded': False, 'two_reward_sets_funded': True}]
+        npc = {'wallet_cr': '0.0000', 'workplaces': [{'free_cr': None}, {'free_cr': '0.0010'}]}
+        report = {'cities': cities, 'npc': npc}
+        self.assertEqual(pilot_funding(report),
+                         'two starts=yes, rewards in same city=no, NPC wallet positive=no, positive budgets=1/2')
+        cities[0]['two_reward_sets_funded'] = True
+        self.assertIn('rewards in same city=yes', pilot_funding(report))
+        self.assertIn('two starts=no', pilot_funding({'cities': [], 'npc': None}))
+
     def test_wrong_checkout_stops_readiness_check(self):
         with patch.object(sys, 'argv', ['probe', 'test', 'a' * 40]), \
                 patch('subprocess.check_output', return_value=b'b' * 40), self.assertRaisesRegex(RuntimeError, 'checkout'):

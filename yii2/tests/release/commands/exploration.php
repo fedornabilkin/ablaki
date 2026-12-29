@@ -7,6 +7,7 @@ return static function (WorldCommandCases $api): void {
     $db = $api->db;
     $site = $api->site;
     $token = 'fresh-member';
+    require __DIR__.'/../territory-pilot.php';
     $point = ['x' => 1, 'y' => 0];
     $api->quoted("nodes/$site/map-explore", $point + ['top_up' => false], $token);
     // Navigation HTTP wraps a separate financial snapshot. Read the same projection in this fixture transaction.

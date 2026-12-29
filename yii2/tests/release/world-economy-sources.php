@@ -15,6 +15,19 @@ $db->transaction(function () use ($db, $freshUser, $siteId, $freshStock, &$sourc
         $freshStock->move($freshUser, $item, 1);
     }
 });
+$mapReader = new \common\modules\world\models\domain\WorldQuery($db, new \common\modules\world\models\domain\WorldAccessPolicy($freshUser));
+$sites = array_column($mapReader->children($siteId, ['per-page' => 100])['items'], null, 'id');
+foreach ($sourceNodes as $template => $sourceId) {
+    $terrain = in_array($template, ['mine', 'trap'], true) ? null : $template;
+    economyCheck(isset($sites[$sourceId]) && ($sites[$sourceId]['details']->resource_kind ?? null) === $terrain,
+        'resource terrain follows the plot template, independent of its display name: ' . $template);
+}
+economyCheck(($mapReader->node($forestId)['details']->resource_kind ?? null) === 'forest-plot'
+    && !isset($mapReader->node($siteId)['details']->resource_kind), 'same forest on the card, no terrain on the campsite');
+$visitor = new \common\modules\world\models\domain\WorldQuery($db, new \common\modules\world\models\domain\WorldAccessPolicy(9001));
+$publicForest = $visitor->node($forestId)['details'];
+economyCheck(($publicForest->resource_kind ?? null) === 'forest-plot' && !isset($publicForest->settings_json),
+    'visitors see the terrain of a public plot without its private settings');
 $definitions = \common\modules\world\models\domain\EconomyRuntime::current($db)['profile']['actions'];
 $goalsForChecklist = new \common\modules\world\models\domain\WorldGoals($db);
 $initialChecklist = array_column($goalsForChecklist->state($freshUser)['checklist_steps'], null, 'code');

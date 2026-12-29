@@ -11,7 +11,6 @@ final class EconomyReport
 {
     private $db;
     public function __construct(Connection $db) { $this->db = $db; }
-    private static function day(int $at): int { return (int)(new \DateTimeImmutable('@' . $at))->setTimezone(new \DateTimeZone('Europe/Moscow'))->format('Ymd'); }
     private function total(string $table, string $field, array $where = []): string {
         $total = Money::parse('0');
         foreach ((new Query())->select($field)->from($table)->where($where)->column($this->db) as $value) $total = $total->add(Money::parse((string)$value));
@@ -37,6 +36,28 @@ final class EconomyReport
         $result = []; foreach ($totals as $key => $value) $result[$key . '_cr'] = $value->decimal();
         return $result + ['scope' => 'current_owned_world_accounts', 'period' => 'lifetime'];
     }
+    /** Use the same objectives as GET /world/economy. UI-only checks stay with the two participants. */
+    public function pilotProgress(int $first, int $second): array
+    {
+        if (min($first, $second) < 1 || $first === $second) throw new \InvalidArgumentException('Choose two different players.');
+        return (new FinanceReadSnapshot($this->db))->run(function () use ($first, $second) {
+            $world = EconomyRuntime::world($this->db);
+            $goals = new WorldGoals($this->db);
+            $starter = new StarterFunding($this->db);
+            $players = [];
+            foreach ([$first, $second] as $user) {
+                $site = (new Query())->select('starter_site_id')->from('world_membership')
+                    ->where(['world_id'=>$world, 'user_id'=>$user])->scalar($this->db);
+                if (!$site) throw new \InvalidArgumentException("Player $user has not joined the active world.");
+                $state = $goals->state($user);
+                $players[] = ['user_id'=>$user, 'starter_site_id'=>(int)$site, 'starter_funding'=>$starter->forUser($user),
+                    'checklist'=>array_column($state['checklist_steps'], 'completed', 'code'),
+                    'rewards'=>array_column($state['goals'], 'claimed', 'code')];
+            }
+            return ['world_id'=>$world, 'measured_at'=>time(), 'players'=>$players];
+        });
+    }
+
     public function report(string $cohort = '', int $afterUser = 0, int $limit = 100): array
     {
         if (mb_strlen($cohort) > 80 || $afterUser < 0 || $limit < 1 || $limit > 1000) throw new \InvalidArgumentException('Invalid report filters.');
@@ -46,17 +67,14 @@ final class EconomyReport
                 ->leftJoin(['p' => 'world_test_participant'], 'p.user_id=m.user_id')->where(['m.world_id' => $world])->andWhere(['>', 'm.user_id', $afterUser]);
             if ($cohort !== '') $query->andWhere(['p.cohort' => $cohort]);
             $total = (int)(clone $query)->count('*', $this->db); $members = $query->orderBy('m.user_id')->limit($limit)->all($this->db); $users = [];
+            $since = PlayerDays::coverage($this->db);
             foreach ($members as $member) {
                 $user = (int)$member['user_id']; $joined = (int)$member['joined_at']; $first = []; $days = [];
                 foreach ((new Query())->from('world_economy_fact_event')->where(['world_id' => $world, 'user_id' => $user])->orderBy(['created_at' => SORT_ASC, 'id' => SORT_ASC])->each(500, $this->db) as $event) {
                     $code = $event['code']; if (!isset($first[$code])) $first[$code] = ['at' => (int)$event['created_at'], 'seconds_since_join' => max(0, (int)$event['created_at'] - $joined), 'operation_id' => $event['operation_id'], 'profile_id' => (int)$event['profile_id']];
-                    $days[self::day((int)$event['created_at'])] = true;
+                    $days[PlayerDays::day((int)$event['created_at'])] = true;
                 }
-                $retention = [];
-                foreach ([1, 7, 30] as $offset) {
-                    $target = (new \DateTimeImmutable('@' . $joined))->setTimezone(new \DateTimeZone('Europe/Moscow'))->setTime(0, 0)->modify('+' . $offset . ' days');
-                    $retention['D' . $offset] = ['eligible' => $target->modify('+1 day')->getTimestamp() <= $now, 'returned' => isset($days[(int)$target->format('Ymd')])];
-                }
+                $retention = PlayerDays::retention($this->db, $world, $user, $joined, $now, $since, $days);
                 $personal = (new Query())->select('credit')->from('persone')->where(['user_id' => $user])->scalar($this->db);
                 $users[] = ['user_id' => $user, 'cohort' => $member['cohort'], 'joined_at' => $joined, 'admitted_now' => EconomyRuntime::admission($this->db, $user)['allowed'],
                     'first_facts' => $first, 'active_days' => count($days), 'retention' => $retention, 'personal_credit_cr' => $personal === false ? null : Money::parse((string)$personal)->decimal(),
@@ -73,8 +91,8 @@ final class EconomyReport
             }
             foreach ($totals as $role => $amount) $totals[$role] = $amount->decimal();
             return ['read_only' => true, 'generated_at' => $now, 'world_id' => $world, 'profile_version' => $profile ? $profile['version'] : null,
-                'cohort' => $cohort, 'users' => $users, 'remaining_users' => max(0, $total - count($users)), 'next_after_user' => $users ? end($users)['user_id'] : null,
-                'account_totals_cr' => $totals, 'issues' => $issues, 'notes' => ['retention_uses_moscow_calendar_days_and_server_facts', 'unfinished_observation_windows_are_not_failures',
+                'tracking_since' => $since, 'cohort' => $cohort, 'users' => $users, 'remaining_users' => max(0, $total - count($users)), 'next_after_user' => $users ? end($users)['user_id'] : null,
+                'account_totals_cr' => $totals, 'issues' => $issues, 'notes' => ['retention_uses_moscow_calendar_days_and_foreground_visits_or_commands', 'active_days_counts_economic_facts_only_and_unobserved_returns_are_unknown',
                     'transfers_are_not_earned_income', 'reserves_are_part_of_account_amount_not_additional_money', 'loss_accounts_retain_explicit_treasury_losses', 'page_is_not_a_global_conservation_certificate']];
         });
     }
