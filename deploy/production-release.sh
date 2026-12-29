@@ -69,6 +69,18 @@ if [[ -n "$changes" ]]; then
   # Never stash away the operator's production configuration.
   git diff --quiet "$actual" "$expected_sha" -- docker-compose.yaml
 fi
+# A single maintenance window for the 18 occupied L6 centres. Do not initialize the world.
+yard_base=13cb7d3d296b602ba2b8d26a9ab79524d148cca4
+yard_game=9568e59d1286719365ef10728bdd6f0b49f872e8
+if [[ "$base" == "$yard_base" || "$actual" == "$yard_base" ]] && git cat-file -e "$expected_sha:deploy/yard/window.sh" 2>/dev/null; then
+  [[ "$base" == "$yard_base" && "$actual" == "$yard_base" ]]
+  git merge-base --is-ancestor "$yard_game" "$expected_sha"
+  git diff --quiet "$yard_game" "$expected_sha" -- . ':!deploy/production-release.sh' ':!deploy/yard' ':!deploy/tests'
+  stage=$(mktemp -d)
+  git archive "$expected_sha" deploy/yard yii2/common/modules/world/models/domain/TerritoryCentre.php | tar -xf - -C "$stage"
+  source "$stage/deploy/yard/window.sh"
+  exit 0
+fi
 # This exact transition adds two nullable fields. Never fall through to a
 # maintenance pause on a stale base, interrupted checkout or unverified backup.
 atlas_base=c4d3c1ea0d43e4a4c0a04cdf67d7b00217a253a5
