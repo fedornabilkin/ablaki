@@ -78,7 +78,7 @@ final class CentreBatch
                 (SELECT md5(row_to_json(t)::text) h FROM {$table} t) q")->queryScalar();
         }
         $result['balances']=$this->db->createCommand("SELECT md5(string_agg(h,'' ORDER BY h)) FROM
-            (SELECT md5(balance::text) h FROM persone) q")->queryScalar();
+            (SELECT md5(json_build_array(id,user_id,balance,credit)::text) h FROM persone) q")->queryScalar();
         return $result;
     }
 

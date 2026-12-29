@@ -25,7 +25,7 @@ try {
     if ($mode==='verify') {
         $result=$batch->preview()['counts'];
         $result['bound']=$result['renderable']=$result['checked_moves']=$result['checked_gifts']=0;
-        $maps=(new yii\db\Query())->select(['n.id','n.owner_user_id'])->from(['n'=>'world_node'])->innerJoin(['c'=>'world_node'],'c.id=n.parent_id')
+        $maps=(new yii\db\Query())->select('n.*')->from(['n'=>'world_node'])->innerJoin(['c'=>'world_node'],'c.id=n.parent_id')
             ->where(['c.status'=>'active','c.node_type'=>'PLOT','c.plot_kind'=>'campsite','n.status'=>'active'])->indexBy('id')->all($db);
         $focus=static function($row,$id) use (&$focus) {
             $r=(array)$row;
@@ -33,12 +33,25 @@ try {
             foreach ($r['children'] as $child) if ($found=$focus($child,$id)) return $found;
             return null;
         };
-        $result['hidden']=0;
+        $result['hidden']=$result['entry_denied']=$result['physical_binding']=$result['restricted_bound']=0;
+        $domain=new TerritoryCentre($db);
+        $placements=new common\modules\world\models\domain\PlacementProvisioner($db);
         foreach ($maps as $id=>$row) {
             $reader=new common\modules\world\models\domain\WorldQuery($db,new common\modules\world\models\domain\WorldAccessPolicy((int)$row["owner_user_id"]));
             $id=(int)$id;
             if (!common\modules\world\models\Node::visibleTo((int)$row["owner_user_id"])->andWhere(["id"=>$id])->exists($db)) { ++$result["hidden"]; continue; }
-            $node=$focus($reader->snapshot($id),$id);
+            // Physical occupancy and entry permissions are different checks. No change of identity.
+            $camp=(new Query())->from('world_node')->where(['id'=>$row['parent_id']])->one($db);
+            $cells=(new Query())->from('world_map_cell')->where(['parent_id'=>$id])->all($db);
+            $bound=$domain->binding($row,$camp,$cells,$placements->equipmentCells($id))===$id;
+            if ($bound) ++$result['physical_binding'];
+            try { $node=$focus($reader->snapshot($id),$id); }
+            catch (common\modules\world\support\GameError $e) {
+                if ($e->reason!=='CASINO_ENTRY_DENIED' || $e->status!==403) throw $e;
+                ++$result['entry_denied'];
+                if ($bound) ++$result['restricted_bound'];
+                continue;
+            }
             if (($node['map']['centre_node_id']??null)===$id) {
                 ++$result['bound'];
                 if (count(array_filter($node['map']['cells'],static function($cell) {

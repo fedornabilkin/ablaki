@@ -67,7 +67,9 @@ try:
         c=batch['counts']
         require(physical['objects']==physical['active']==physical['centre_open']==visible['maps']==c['maps']==26
                 and physical['anchor_occupants']==visible['move']==c['move']==15 and visible['hidden']==0
-                and visible['bound']==visible['renderable']==c['clear'] and not physical['equipment']
+                and visible['entry_denied']<=1 and visible['bound']==visible['renderable']
+                and visible['renderable']+visible['restricted_bound']==visible['physical_binding']==c['clear']
+                and not physical['equipment'] and c['gift']==c['orthogonal']==15
                 and not physical['other_owner'] and not physical['not_linked'] and not physical['owner_review'])
         path=Path(tempfile.mkdtemp(prefix='.ablaki-test-centres-'+digest+'-',dir=str(Path.home())))
         save(path/'before.json',before)
@@ -84,7 +86,9 @@ try:
                 and not physical['not_linked'] and not physical['owner_review'] and not physical['equipment'])
         check=json.loads(command('verify',json.dumps(batch['plans'])))
         counts('VERIFIED',check)
-        require(check['bound']==check['renderable']==check['maps'] and check['checked_moves']==batch['counts']['move']
+        require(check['entry_denied']==check['restricted_bound'] and not check['hidden']
+                and check['bound']==check['renderable'] and check['bound']+check['entry_denied']==check['maps']==check['physical_binding']
+                and check['checked_moves']==batch['counts']['move']
                 and check['checked_gifts']==batch['counts']['gift'] and not check['move'] and not check['exceptions'])
         repeated=json.loads(command('preview'))['counts']
         counts('REPEAT',repeated)
