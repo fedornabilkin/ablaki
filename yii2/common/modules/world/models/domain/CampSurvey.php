@@ -107,7 +107,7 @@ final class CampSurvey
     }
 
     /** Called only for an owner with exploration rights. No operation IDs or financial data in the DTO. */
-    public function projection(array $cells): array
+    public function projection(array $cells, ?array $pricing = null): array
     {
         $maps = $blocked = [];
         if ($this->level < 7) foreach ($cells as $cell) {
@@ -117,7 +117,9 @@ final class CampSurvey
             if ($this->level === 5) foreach (str_split($data['grid']) as $index => $state) {
                 if ($state === '2') $below[] = ['index' => $index, 'grid' => SurveyLine::OWNED];
             }
-            $maps[] = ['x' => (int)$cell['x'], 'y' => (int)$cell['y'], 'grid' => $data['grid'], 'below' => $below];
+            $offer = $pricing && $this->level === 5 && max(abs($cell['x']),abs($cell['y'])) <= 2
+                ? ['offer' => TerritoryPrice::offer($cell,$pricing)] : [];
+            $maps[] = ['x' => (int)$cell['x'], 'y' => (int)$cell['y'], 'grid' => $data['grid'], 'below' => $below] + $offer;
         }
         if ($this->level === 5) {
             $sources = $this->sources($cells);
@@ -129,7 +131,45 @@ final class CampSurvey
                 if (isset($route['reason'])) $blocked[] = compact('x', 'y') + $route;
             }
         }
-        return ['level' => $this->level, 'maps' => $maps, 'blocked' => $blocked];
+        return ['level' => $this->level, 'maps' => $maps, 'blocked' => $blocked] +
+            ($this->includedYard() ? ['included'=>true] : []);
+    }
+
+    /** A physical yard must belong to the same player and have a purchased camp cell. */
+    public function includedYard(): bool
+    {
+        $n = $this->node;
+        return $this->level === 6 && !empty($n['owner_user_id']) && (new Query())->from(['c'=>'world_map_cell'])
+            ->innerJoin(['p'=>'world_node'],'c.parent_id=p.id')
+            ->where(['p.id'=>$n['parent_id'],'p.status'=>'active','p.owner_user_id'=>$n['owner_user_id'],
+                'c.x'=>$n['position_x'],'c.y'=>$n['position_y'],'c.state'=>'open'])->exists($this->db);
+    }
+
+    public function prices(array $input, array $pricing): array
+    {
+        $points = $input['cells'];
+        $parent = $input['path'][0] ?? null;
+        if ($this->level === 6) {
+            if (!$this->includedYard()) throw new GameError('MAP_PARENT_REQUIRED','Не подтверждено владение родительским участком.',422);
+            return TerritoryPrice::pricing($points,[],null,true);
+        }
+        $offers = [];
+        foreach ($parent ? [$parent] : $points as $p) {
+            if (max(abs($p['x']),abs($p['y'])) > 2) throw new GameError('OUTSIDE_MAP','Нужна стандартная карта стоянки.',422);
+            $cell = (new Query())->from('world_map_cell')->where(['parent_id'=>$this->node['id']]+$p)->one($this->db);
+            if (!$cell) throw new GameError('MAP_CELL_CHANGED','Карта изменилась.');
+            $offers[$p['x'].':'.$p['y']] = TerritoryPrice::offer($cell,$pricing);
+        }
+        return TerritoryPrice::pricing($points,$offers,$parent,false);
+    }
+
+    public function complete(array $point): array
+    {
+        $row = (new Query())->from('world_map_cell')->where(['parent_id'=>$this->node['id']]+$point)->one($this->db);
+        $data = CampSurveyGrants::read($row['survey_json'],SurveyLine::EMPTY);
+        if (str_contains($data['grid'],'0')) throw new GameError('MAP_CELL_CHANGED','Не все клетки участка исследованы.');
+        $data['grid'] = SurveyLine::OWNED;
+        return [['survey_json'=>json_encode($data,JSON_THROW_ON_ERROR)],['survey_json'=>$row['survey_json']]];
     }
 
     private function branch(array $path): array
@@ -180,13 +220,15 @@ final class CampSurvey
             $k = SurveyLine::index($point['x'], $point['y']);
             $buy = $terms['action'] === 'buy';
             $data['grid'][$k] = $buy ? '2' : '1';
+            if ($buy) $data['settled'][$k] = true;
             $data['transactions'][$k] = ['operation_id' => $operation, 'price' => $buy ? $terms['pricing']['unit_prices'][$i]['price'] : '0.0000'];
         }
         if ($index === null) $root = $data;
         else $root['below'][$index] = $data;
+        $promote = $this->level === 5 && $buy && $root['grid'] === SurveyLine::OWNED && $cell['state'] === 'discovered';
         $updated = $this->db->createCommand()->update('world_map_cell',
-            ['survey_json' => json_encode($root, JSON_THROW_ON_ERROR), 'updated_at' => time()],
-            ['id' => $cell['id'], 'survey_json' => $cell['survey_json']])->execute();
+            ($promote ? ['state'=>'open'] : []) + ['survey_json' => json_encode($root, JSON_THROW_ON_ERROR), 'updated_at' => time()],
+            ['id' => $cell['id'], 'state'=>$cell['state'], 'survey_json' => $cell['survey_json']])->execute();
         if ($updated !== 1) throw new GameError('MAP_CELL_CHANGED', 'Карта изменилась. Обновите её и повторите выбор.');
     }
 
