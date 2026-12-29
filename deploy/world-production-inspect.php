@@ -191,14 +191,14 @@ foreach ($nodes as $n) {
             continue;
         }
         ++$report['real_map_strips'];
-        $h=[$x<0 ? 1:-1,0]; $v=[0,$y<0 ? 1:-1];
-        $order=abs($x)>=abs($y) ? [$h,$v] : [$v,$h];
+        $h=[$x<0 ? 1:-1,0]; $vertical=[0,$y<0 ? 1:-1];
+        $order=abs($x)>=abs($y) ? [$h,$vertical] : [$vertical,$h];
         $known=[];
         foreach ([[1,0],[-1,0],[0,1],[0,-1]] as [$u,$v]) {
             if (($cells[$id][($x+$u).':'.($y+$v)]??null)==='open') $known[]=[$u,$v];
         }
         $best=-1; $line=[];
-        foreach ([...$order,[-$h[0],0],[0,-$v[1]]] as [$dx,$dy]) {
+        foreach ([...$order,[-$h[0],0],[0,-$vertical[1]]] as [$dx,$dy]) {
             $a = ['0:0',"$dx:$dy",(2*$dx).':'.(2*$dy)];
             $owned = count(array_filter($a, static fn($p)=>($cells[$child['id']][$p]??null)==='open'));
             $score = 4*(int)($fits($child,0,0) && $fits($child,2*$dx,2*$dy)) + (int)($owned===3);
@@ -211,6 +211,7 @@ foreach ($nodes as $n) {
         if (!(($fits($child,-2,0) && $fits($child,2,0)) || ($fits($child,0,-2) && $fits($child,0,2)))) ++$report['no_full_axis_l6'];
         if ($best<4) ++$report['no_fit_l6'];
         if ($best===5) ++$report['complete_strips'];
+        if (count(array_unique($line))!==3) throw new RuntimeException();
         foreach ($line as $p) {
             [$u,$v]=array_map('intval',explode(':',$p));
             if (!$fits($child,$u,$v)) continue;
