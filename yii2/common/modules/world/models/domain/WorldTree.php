@@ -108,6 +108,7 @@ class WorldTree
     public function nextPosition(int $parent): array
     {
         $bounds = $this->get($parent); $occupied = [];
+        if (TerritoryCentre::reserved($this->db,$bounds,0,0)) $occupied["0:0"] = true;
         foreach ((new PlacementProvisioner($this->db))->equipmentCells($parent) as $cell) $occupied[$cell['x'] . ':' . $cell['y']] = true;
         foreach ((new Query())->select(['position_x', 'position_y', 'footprint_json'])->from('world_node')->where(['parent_id' => $parent])->andWhere(['<>', 'status', 'archived'])->all($this->db) as $row)
             foreach (WorldMapGeometry::cells($row['footprint_json'], (int)$row['position_x'], (int)$row['position_y']) as $cell)
