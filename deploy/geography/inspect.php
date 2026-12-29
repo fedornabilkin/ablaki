@@ -27,7 +27,7 @@ $report = $db->createCommand("SELECT (current_setting('transaction_read_only')='
     (current_setting('server_version_num')::int/10000=16)::int AS pg16,
     (current_database()='ablaki_production')::int AS expected_db")->queryOne();
 if (array_sum($report)!==3) throw new LogicException('country.connection');
-$plan = (new CountryTransfer($db))->run();
+$plan = [];
 unset($plan['preview'],$plan['debited_cr'],$plan['issued_cr'],$plan['credited_cr']);
 $report += $db->createCommand("SELECT
     count(*) FILTER(WHERE node_type='REGION' AND map_width=5 AND map_height=5 AND map_origin_x=-2 AND map_origin_y=-2) standard_regions,
@@ -41,10 +41,19 @@ towns AS (SELECT n.id,n.code,n.plot_limit,a.id acct FROM w JOIN world_node n ON 
  JOIN economy_subject s ON s.node_id=n.id JOIN economy_account a ON a.subject_id=s.id AND a.role='budget' AND a.currency='Cr'
  WHERE n.status='active' AND n.node_type='SETTLEMENT'),
 contrib AS (SELECT t.code,sum(e.amount) paid FROM towns t JOIN economy_transfer e ON t.acct=e.destination_account_id WHERE e.kind='personal_investment' GROUP BY t.code)
-SELECT (SELECT count(*) FROM towns WHERE code IN ('north-city','north-village','south-city','south-village') AND plot_limit=64) matched,
+SELECT (SELECT count(*) FROM towns) accounts,
+ (SELECT count(*) FROM towns WHERE plot_limit=64) normal_size,
+ (SELECT count(*) FROM towns WHERE code IN ('north-city','north-village','south-city','south-village')) codes,
+ (SELECT count(*) FROM towns WHERE plot_limit IS NULL OR plot_limit<=0) no_limit,
+ (SELECT count(*) FROM towns WHERE code IN ('north-city','north-village','south-city','south-village') AND plot_limit=64) matched,
  (SELECT sum(plot_limit) FROM towns) capacity,
  (SELECT count(*) FROM contrib WHERE code='north-city' AND paid=560) reference_matches,
  (SELECT count(*) FROM contrib WHERE paid>0) funded_towns,
+ (SELECT count(*) FROM contrib WHERE paid=560) reference_amounts,
+ (SELECT count(*) FROM towns t JOIN contrib c ON c.code=t.code WHERE c.paid=560 AND t.plot_limit=64) comparable,
+ (SELECT count(*) FROM w JOIN world_node r ON r.parent_id=w.id JOIN world_node n ON n.parent_id=r.id WHERE n.status='active' AND r.node_type='REGION' AND n.node_type='SETTLEMENT') direct_towns,
+ (SELECT count(*) FROM w JOIN world_node n ON n.root_id=w.id WHERE n.status='active' AND n.node_type='SETTLEMENT' AND n.plot_limit=64) all_standard_size,
+ (SELECT sum(n.plot_limit) FROM w JOIN world_node n ON n.root_id=w.id WHERE n.status='active' AND n.node_type='SETTLEMENT') all_capacity,
  (SELECT count(*) FROM world_node WHERE code='ablakia') conflict,
  (SELECT count(*) FROM w JOIN world_node n ON n.parent_id=w.id WHERE abs(n.position_x)<=2 AND abs(n.position_y)<=2) central_regions,
  (SELECT count(*) FROM w JOIN world_map_cell m ON m.parent_id=w.id WHERE m.x=0 AND m.y=0 AND (state<>'open' OR price>0)) centre_blocked,
