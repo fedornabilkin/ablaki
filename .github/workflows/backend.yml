@@ -3,15 +3,15 @@ name: PG16 local recovery point
   workflow_dispatch:
     inputs:
       snapshot_base:
-        description: Create and restore a private host-local PG16 backup at this deployed revision
+        description: Read-only resources
         type: string
         required: true
 permissions:
   contents: read
 jobs:
   pg_snapshot:
-    name: Verify local recovery before yard
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.snapshot_base == '13cb7d3d296b602ba2b8d26a9ab79524d148cca4' && github.ref == 'refs/heads/ops/12-yard-snapshot' }}
+    name: Read PG16 capacity before yard
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.snapshot_base == '13cb7d3d296b602ba2b8d26a9ab79524d148cca4' && github.ref == 'refs/heads/ops/12-yard-space' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 18
     environment: production-backend
@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Verify a private local recovery point before yard relocation
+      - name: Check space and memory only
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -42,9 +42,9 @@ jobs:
           options=(-i "$HOME/.ssh/deploy_key" -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts")
 
           ssh "${options[@]}" -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" 'bash -s' \
-            < deploy/yard-snapshot.sh 2>/dev/null | python3 -c '
+            < deploy/yard-space.sh 2>/dev/null | python3 -c '
           import json,re,sys
           line=sys.stdin.read().strip()
           if re.fullmatch("SNAPSHOT_FAILED [a-z]+ [0-9]+",line): sys.exit(line)
-          assert line=="SNAPSHOT_OK pg16 wal verified restored isolated live"
+          assert re.fullmatch("CAPACITY( [0-9]+){7}",line)
           print(line)'
