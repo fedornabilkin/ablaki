@@ -111,7 +111,7 @@ function checkWorldBuildDetails(Connection $db, int $site, int $forest): void
         $path = "nodes/$forest";
         $visitor = worldRead($path, 'craft-test');
         economyCheck($visitor->details->condition === 1900 && $visitor->details->repair_active
-            && !property_exists($visitor->details, 'last_build_id'), 'a visitor sees repair progress without a project link');
+            && !isset($visitor->details->work_live_seconds) && !property_exists($visitor->details, 'last_build_id'), 'a visitor sees repair progress without a project link');
 
         checkBuildCommands($db, $id, $forest);
         BuildWork::start(Build::requireOne($id), 9001);
@@ -129,7 +129,7 @@ function checkWorldBuildDetails(Connection $db, int $site, int $forest): void
         economyCheck($helper->details->last_build_id === $id && $owner->details->last_build_id === $id
             && $helper->details->condition === 5500 && $owner->details->condition === 5500
             && $helper->details->max_condition === 10000 && $helper->details->repair_active === true
-            && json_encode($mapped->details) === json_encode($helper->details),
+            && !isset($helper->details->work_live_seconds) && json_encode($mapped->details) === json_encode($helper->details),
             'helper and owner retain the project link and capped live repair progress on the card and map');
         $private = array_flip(['settings_json', 'area', 'exposure_class', 'is_lodging', 'active_project_id', 'work', 'labor_budget']);
         foreach ([$visitor, $helper, $mapped] as $node) {
@@ -140,16 +140,32 @@ function checkWorldBuildDetails(Connection $db, int $site, int $forest): void
         economyCheck($owner->permissions->manage && is_string($owner->details->settings_json)
             && $owner->details->production_enabled && $helper->details->production_enabled,
             'only the owner gets the settings while public production flags agree');
-        $db->createCommand()->update('world_build_work', ['ended_at' => $past + 60],
+        $now = time();
+        $db->createCommand()->update('world_build_work', ['accounted_at' => $now, 'last_seen_at' => $now],
+            ['build_id' => $id, 'user_id' => 9001])->execute();
+        $live = worldRead($path, 'craft-test')->details;
+        $map = (object)FixtureNavigationVisitor::rows($reader->snapshot($site))[$forest]['details'];
+        foreach ([$live, $map] as $detail) {
+            economyCheck(($detail->work_live_seconds ?? 0) > 0 && $detail->work_live_seconds <= BuildWork::HEARTBEAT_SECONDS
+                && $detail->repair_active && !isset($detail->live_work) && !isset($detail->user_id),
+                'a fresh repair advertises a bounded lifetime without worker details');
+        }
+        $db->createCommand()->update('world_build_work', ['ended_at' => $now],
             ['build_id' => $id, 'user_id' => 9001])->execute();
         $former = worldRead($path, 'craft-test')->details;
-        economyCheck($former->last_build_id === $id && $former->condition === 1900 && !property_exists($former, 'settings_json'),
+        economyCheck($former->last_build_id === $id && !isset($former->work_live_seconds) && $former->condition === 1900 && !property_exists($former, 'settings_json'),
             'a former helper keeps the last project link without live work or settings');
         $db->createCommand()->update('world_build', ['job_kind' => 'construction', 'initial_condition' => 0],
             ['id' => $id])->execute();
         $construction = worldRead($path, 'craft-test')->details;
         economyCheck($construction->condition === 1000 && $construction->repair_active === false
             && $construction->last_build_id === $id, 'ordinary construction starts at zero strength');
+        $db->createCommand()->update('world_build_work', ['ended_at' => null],
+            ['build_id' => $id, 'user_id' => 9001])->execute();
+        $live = worldRead($path, 'craft-test')->details;
+        economyCheck(($live->work_live_seconds ?? 0) > 0 && !$live->repair_active, 'live construction has its own expiry');
+        $db->createCommand()->update('world_build', ['worked_seconds' => 150], ['id' => $id])->execute();
+        economyCheck(!isset(worldRead($path, 'craft-test')->details->work_live_seconds), 'finished work hides tools even with a recent heartbeat');
     } finally {
         $tx->rollBack();
     }
