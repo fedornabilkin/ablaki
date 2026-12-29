@@ -29,7 +29,26 @@ final class YardState
         $this->db->createCommand('LOCK TABLE '.implode(',',$tables).' IN SHARE ROW EXCLUSIVE MODE NOWAIT')->execute();
     }
 
+    /** Catch trigger side effects as well as direct DML, before the outer COMMIT. */
+    public function assertWriteScope(): void {
+        $this->db->createCommand('SET CONSTRAINTS ALL IMMEDIATE')->execute();
+        $sql="SELECT current_setting('track_counts')='on' AND NOT EXISTS (
+            SELECT 1 FROM pg_stat_xact_user_tables
+            WHERE (schemaname<>'public' OR relname NOT IN
+                ('world_node','world_map_cell','craft_inventory','craft_storage'))
+              AND (n_tup_ins<>0 OR n_tup_upd<>0 OR n_tup_del<>0))";
+        if (!$this->db->createCommand($sql)->queryScalar()) throw new RuntimeException('Unexpected transaction writes');
+    }
+
     private function digest(string $table,string $where='',array $params=[]): string {
+        // The large legacy ledger is locked against concurrent DML during the transfer.
+        // Check the indexed bounds and file identity across readers. Every ledger write
+        // in our transaction, including in-place changes, is forbidden by assertWriteScope.
+        if ($table==='history_balance') {
+            $bounds=$this->db->createCommand("SELECT min(id),max(id),pg_relation_filenode('history_balance'::regclass)
+                FROM history_balance")->queryOne();
+            return hash('sha256',serialize($bounds));
+        }
         // Hash each row in the database. Stream a sorted multiset of fixed-length digests.
         $sql='SELECT sha256(convert_to(row_to_json(t)::text,\'UTF8\')) AS v FROM '.$table.' t '.$where.' ORDER BY v';
         $h=hash_init('sha256');

@@ -116,6 +116,7 @@ final class YardBatch
             $this->state->lock();
             self::require($this->db->createCommand('SHOW transaction_isolation')->queryScalar()==='serializable','Unsafe isolation');
             $result=$fn();
+            $this->state->assertWriteScope();
             $gate->requireExclusive();
             return $result;
         });
