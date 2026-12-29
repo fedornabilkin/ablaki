@@ -19,79 +19,49 @@ $db = Yii::createObject($config['components']['db']);
 if (!$db instanceof yii\db\Connection || $db->driverName !== 'pgsql') throw new RuntimeException('Unexpected database driver.');
 $db->open();
 $db->createCommand('SET default_transaction_read_only=on')->execute();
-if (getenv('WORLD_INSPECT_PROGRESS') === 'true') {
-    $report = ['read_only' => true, 'progress_only' => true,
-        'financial_pause' => is_file($root . '/common/runtime/financial-maintenance/paused'),
-        'preparation_completed' => is_file($root . '/common/runtime/financial-maintenance/completed')];
-    foreach (glob($root . '/common/runtime/financial-maintenance/engine-*.json') as $file) {
-        $checkpoint = json_decode(file_get_contents($file), true, 512, JSON_THROW_ON_ERROR);
-        $report['engines'][basename($file, '.json')] = (bool)$checkpoint['verified'];
-    }
-    if ($db->schema->getTableSchema('economy_wallet_rollout', true)) {
-        $report['wallet'] = (new yii\db\Query())->select(['phase', 'updated_at'])->from('economy_wallet_rollout')->where(['id' => 1])->one($db);
-        $report['columns'] = (new yii\db\Query())->select(['column_key', 'phase', 'row_count', 'last_source_id'])->from('economy_wallet_column')->all($db);
-    }
-    if ($db->schema->getTableSchema('world_storage_rollout')) {
-        $report['storage'] = (new yii\db\Query())->select(['phase','activated_at'])->from('world_storage_rollout')->where(['id' => 1])->one($db);
-        $report['storage']['migrated_users'] = (int)(new yii\db\Query())->from('world_storage_baseline')->count('*', $db);
-        $report['storage']['verified_users'] = (int)(new yii\db\Query())->from('world_storage_baseline')->where(['not', ['verified_at' => null]])->count('*', $db);
-    }
-    echo json_encode($report, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR), "\n";
-    exit(0);
-}
-$report = ['read_only' => true, 'php' => PHP_VERSION,
-    'server' => $db->createCommand("SELECT VERSION() AS version,current_database() AS database_name")->queryOne(),
-    'settings' => $db->createCommand("SELECT name,setting FROM pg_settings WHERE name IN ('server_version','TimeZone','default_transaction_read_only')")->queryAll(),
-    'tables' => $db->createCommand("SELECT TABLE_NAME,TABLE_TYPE,NULL AS engine FROM information_schema.TABLES WHERE TABLE_SCHEMA='public' ORDER BY TABLE_NAME")->queryAll(),
-    'columns' => $db->createCommand("SELECT TABLE_NAME,COLUMN_NAME,data_type AS column_type,IS_NULLABLE,COLUMN_DEFAULT FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='public' AND ((TABLE_NAME='persone' AND COLUMN_NAME IN ('credit','rating')) OR (TABLE_NAME='history_balance' AND COLUMN_NAME IN ('credit','credit_up')) OR (TABLE_NAME='history_rating' AND COLUMN_NAME IN ('rating','rating_up'))) ORDER BY TABLE_NAME,COLUMN_NAME")->queryAll(),
-    'triggers' => $db->createCommand("SELECT EVENT_OBJECT_TABLE,ACTION_TIMING,EVENT_MANIPULATION FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA='public'")->queryAll(),
-    'wallet_guard_available' => is_file($root . '/common/modules/world/modules/economy/models/domain/WalletMaintenanceBootstrap.php'),
-    'financial_guard_available' => is_file($root . '/common/services/user/FinancialMaintenanceBootstrap.php'),
-    'financial_pause' => is_file($root . '/common/runtime/financial-maintenance/paused'),
-    'preparation_completed' => is_file($root . '/common/runtime/financial-maintenance/completed'),
-    'container_pid1' => trim((string)@file_get_contents('/proc/1/comm')),
-];
-if (is_file($root . '/common/runtime/financial-maintenance/verified.json')) {
-    $report['preparation'] = json_decode(file_get_contents($root . '/common/runtime/financial-maintenance/verified.json'), true, 512, JSON_THROW_ON_ERROR);
-}
-if (is_file($root . '/common/runtime/financial-maintenance/rating-precision-verified.json')) {
-    $report['rating_precision'] = json_decode(file_get_contents($root . '/common/runtime/financial-maintenance/rating-precision-verified.json'), true, 512, JSON_THROW_ON_ERROR);
-}
-foreach (['user','persone','history_balance','history_rating','craft_inventory'] as $table) $report['row_counts'][$table] = (int)$db->createCommand('SELECT COUNT(*) FROM ' . $db->quoteTableName($table))->queryScalar();
-foreach (['economy_wallet_rollout','world_registry','economy_registry'] as $table) {
-    if (!$db->schema->getTableSchema($table, true)) continue;
-    $columns = $table === 'economy_wallet_rollout' ? ['phase'] : ($table === 'world_registry' ? ['schema_version','world_read','world_write','storage_v2','economy_tick'] : ['wallet_ready']);
-    $report[$table] = (new yii\db\Query())->select($columns)->from($table)->where(['id'=>1])->one($db);
-}
-$report['world_activation'] = [
-    'environment_flags' => array_combine(['WORLD_READ','WORLD_WRITE','STORAGE_V2','ECONOMY_TICK','WORLD_TEST_MODE'], array_map(static fn($key) => getenv($key) === '1', ['WORLD_READ','WORLD_WRITE','STORAGE_V2','ECONOMY_TICK','WORLD_TEST_MODE'])),
-    'configured_flags' => $config['modules']['world']['flags'] ?? [],
-    'registry' => (new yii\db\Query())->from('world_registry')->where(['id' => 1])->one($db),
-    'storage' => (new yii\db\Query())->from('world_storage_rollout')->where(['id' => 1])->one($db),
-    'nodes' => (new yii\db\Query())->select(['id','parent_id','node_type','name','owner_user_id','status'])->from('world_node')->orderBy('id')->limit(100)->all($db),
-    'economy_profile' => (new yii\db\Query())->select(['id','version','digest'])->from('world_economy_profile')->orderBy(['id' => SORT_DESC])->limit(1)->one($db),
-    'npc' => (new yii\db\Query())->from('world_npc_policy')->all($db),
-    'bot' => (new yii\db\Query())->select(['u.id','u.username','p.credit'])->from(['u'=>'user'])->leftJoin(['p'=>'persone'], 'p.user_id=u.id')->where(['u.username'=>'bot'])->one($db),
-    'account_total' => (new yii\db\Query())->from('economy_account')->count('*', $db),
-    'starter_reserves' => (new yii\db\Query())->from('world_starter_reserve')->all($db),
-];
-$moduleConfig = $config['modules']['world'];
-unset($moduleConfig['class']);
-$module = new common\modules\world\Module('world', null, $moduleConfig);
-$report['world_activation']['capabilities'] = (new common\modules\world\models\domain\WorldFlags($db, $module))->capabilities();
-$profile = (new yii\db\Query())->select('p.config_json')->from(['p' => 'world_economy_profile'])->innerJoin(['c' => 'world_economy_current'], 'c.profile_id=p.id')->where(['c.id' => 1])->scalar($db);
-$report['world_activation']['public_access'] = $profile && (json_decode($profile, true, 64, JSON_THROW_ON_ERROR)['closed_test']['restricted'] ?? true) === false;
-if ($report['world_activation']['public_access'] && $report['world_activation']['capabilities']['world_write']) {
-    // Exercise the production read model without credentials, HTTP login, presence writes or gameplay commands.
-    $config['components']['db'] = $db;
-    $app = new yii\console\Application($config);
-    $world = (int)$report['world_activation']['registry']['active_world_id'];
-    $reader = new common\modules\world\models\domain\WorldQuery($db, new common\modules\world\models\domain\WorldAccessPolicy(0));
-    $rootNode = $reader->node($world);
-    $report['world_activation']['public_root'] = ['id' => $rootNode['id'], 'name' => $rootNode['name'], 'type' => $rootNode['type']];
-    $report['world_activation']['npc_ready'] = (new common\modules\world\models\domain\NpcInfrastructure($db))->ready();
-    foreach ($report['world_activation']['starter_reserves'] as $reserve) {
-        $report['world_activation']['starter_availability'][] = (new common\modules\world\models\domain\StarterReserve($db))->state((int)$reserve['node_id']);
-    }
-}
-echo json_encode($report, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), "\n";
+$db->createCommand('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')->execute();
+try {
+    $db->createCommand("SET LOCAL lock_timeout='500ms'")->execute();
+    $db->createCommand("SET LOCAL statement_timeout='5s'")->execute();
+    $db->createCommand("SET LOCAL idle_in_transaction_session_timeout='15s'")->execute();
+    $report = $db->createCommand("SELECT (current_setting('transaction_read_only')='on')::int AS read_only,
+        (current_setting('server_version_num')::int/10000=16)::int AS pg16,
+        (current_database()='ablaki_production')::int AS expected_db")->queryOne();
+    if (array_sum($report) !== 3) throw new RuntimeException();
+    $history = $db->createCommand('SELECT version FROM {{%migration}}')->queryColumn();
+    $old = array_map(static fn($f) => basename($f, '.php'), glob($root.'/console/world-migrations/m*.php'));
+    if (!$old) throw new RuntimeException();
+    $report['missing_prior_migrations'] = count(array_diff($old, $history));
+    $report['already_applied'] = count(array_intersect($history, ['m261222_060000_world_player_days',
+        'm261228_200000_world_terrain', 'm261229_080000_camp_survey']));
+    $report += $db->createCommand(<<<'SQL'
+WITH w AS (SELECT n.* FROM world_registry z JOIN world_node n ON n.id=z.active_world_id WHERE z.id=1 AND n.code='ablaki'),
+p AS (SELECT p.bot_user_id FROM world_npc_policy p JOIN w ON w.id=p.world_id JOIN "user" u ON u.id=p.bot_user_id WHERE enabled=1 AND u.username='bot'),
+n AS (SELECT a.* FROM world_node a JOIN w ON a.root_id=w.id),
+r AS (SELECT n.*,floor((position_x+2)/5.0)::int AS cx,floor((position_y+2)/5.0)::int AS cy FROM n WHERE node_type='REGION' AND status='active'),
+d AS (SELECT n.* FROM n JOIN world_node_closure c ON c.descendant_id=n.id JOIN r ON r.id=c.ancestor_id)
+SELECT (SELECT count(*) FROM p) AS bot,
+ (SELECT count(*) FROM w WHERE owner_user_id=(SELECT bot_user_id FROM p)) AS bot_world,
+ (SELECT count(*) FROM n) AS nodes,
+ (SELECT count(*) FROM n WHERE parent_id=(SELECT id FROM w) AND status<>'archived') AS branches,
+ (SELECT count(*) FROM n WHERE node_type='COUNTRY') AS countries,
+ (SELECT count(*) FROM r) AS regions,
+ (SELECT count(*) FROM r JOIN w ON r.parent_id=w.id WHERE r.code IN ('north','south') AND r.footprint_json IS NULL
+ AND r.owner_user_id=(SELECT bot_user_id FROM p) AND r.visibility='public' AND r.depth=1 AND r.hierarchy_level=2) AS standard_regions,
+ (SELECT count(*) FROM d) AS descendants,
+ (SELECT max(depth) FROM d) AS max_depth,
+ (SELECT count(*) FROM d WHERE plot_kind='campsite' AND status='active') AS camps,
+ (SELECT count(*) FROM r WHERE cx=0 AND cy=0) AS central_regions,
+ (SELECT count(DISTINCT (cx,cy)) FROM r) AS distinct_country_slots,
+ (SELECT count(*) FROM r,w WHERE cx NOT BETWEEN w.map_origin_x AND w.map_origin_x+w.map_width-1 OR cy NOT BETWEEN w.map_origin_y AND w.map_origin_y+w.map_height-1) AS outside_world,
+ (SELECT count(*) FROM r JOIN world_map_cell m ON m.parent_id=r.parent_id AND m.x=r.position_x AND m.y=r.position_y WHERE m.state='open') AS open_original,
+ (SELECT count(*) FROM r JOIN world_map_cell m ON m.parent_id=r.parent_id AND m.x=r.cx AND m.y=r.cy AND m.state<>'open') AS protected_target,
+ (SELECT count(*) FROM r JOIN economy_subject s ON s.node_id=r.id JOIN economy_parent_rule e ON e.subject_id=s.id JOIN economy_parent_history h ON h.id=e.history_id JOIN economy_subject f ON f.id=h.parent_subject_id WHERE f.node_id=(SELECT id FROM w)) AS financial_world,
+ (SELECT count(*) FROM world_template WHERE code='country') AS templates,
+ (SELECT count(*) FROM world_node WHERE code IN ('severia','yuzhnorechye')) AS code_conflicts,
+ (SELECT count(*) FROM world_map_cell WHERE price>0 AND state='open') AS paid_cells,
+ (SELECT count(*) FROM world_presence WHERE walk_arrives_at>extract(epoch FROM now())) AS pending_walks,
+ (SELECT count(*) FROM world_map_cell m JOIN d ON m.parent_id=d.id) AS cells
+SQL)->queryOne();
+} finally { $db->createCommand('ROLLBACK')->execute(); }
+echo json_encode(array_map('intval',$report), JSON_THROW_ON_ERROR),"\n";
