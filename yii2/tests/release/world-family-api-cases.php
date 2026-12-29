@@ -144,7 +144,7 @@ function checkWorldBuildDetails(Connection $db, int $site, int $forest): void
         $db->createCommand()->update('world_build_work', ['accounted_at' => $now, 'last_seen_at' => $now],
             ['build_id' => $id, 'user_id' => 9001])->execute();
         $live = worldRead($path, 'craft-test')->details;
-        $map = (object)FixtureNavigationVisitor::rows($reader->snapshot($site))[$forest]['details'];
+        $map = ((object)FixtureNavigationVisitor::rows($reader->snapshot($site))[$forest])->details;
         foreach ([$live, $map] as $detail) {
             economyCheck(($detail->work_live_seconds ?? 0) > 0 && $detail->work_live_seconds <= BuildWork::HEARTBEAT_SECONDS
                 && $detail->repair_active && !isset($detail->live_work) && !isset($detail->user_id),
