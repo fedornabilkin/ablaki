@@ -104,6 +104,12 @@ if [[ -n "${TEST_PREVIOUS_LOCK:-}" ]]; then
     exit 1
   }
 fi
+# Add missing camp rights once, only on the already migrated test world. Never reinstall on failure.
+if [[ "${3:-}" = 77b52ce99250788378fa0e6d3d866a777ebf740f ]]; then
+  [[ "$setup" = false && "$world" = true && -f "$deploy_root/postgresql16/active" && ! -e "$pending" && -z "${TEST_PREVIOUS_LOCK:-}" ]]
+  grep -Fxq 'WORLD_SOCKET_WAKE_HOST=world-socket' .env
+  cli release/test-survey-grants apply
+fi
 # A terrain-only release must never take test offline or run a fresh installer.
 refresh_terrain=false
 if [[ "${3:-}" = a2df5940e49fa96c23c44a438613c0fbff7d59be ]]; then

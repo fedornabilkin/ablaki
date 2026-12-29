@@ -321,9 +321,10 @@ set -eu
 printf 'compose %s\n' "$*" >> "$TEST_LOG"
 case "$*" in
   *'release/migration-status') [[ "$TEST_WORLD_FAIL" != terrain_pending ]] ;;
+  *'release/test-survey-grants apply') [[ "$TEST_WORLD_FAIL" != grants_failed ]] ;;
   *'release/test-camp-survey') [[ "$TEST_WORLD_FAIL" != survey_error ]] ;;
   *'release/test-state')
-    [[ "$TEST_WORLD_FAIL" != state && "$TEST_WORLD_FAIL" != survey_unready && "$TEST_WORLD_FAIL" != terrain_unready ]] || exit 2
+    [[ "$TEST_WORLD_FAIL" != state && "$TEST_WORLD_FAIL" != survey_unready && "$TEST_WORLD_FAIL" != grants_unready && "$TEST_WORLD_FAIL" != terrain_unready ]] || exit 2
     echo '{"ready":true,"schema":44,"profile":5}' ;;
   *'release/test-install')
     [[ -e "$TEST_DEPLOY_ROOT/world-activation.pending" ]]
@@ -365,7 +366,7 @@ done
 MOCK
 chmod +x "$test_root/world-bin/"*
 export PATH="$test_root/world-bin:$PATH"
-for scenario in cold warm survey_ok survey_changed survey_error survey_unready relief relief_cold resume terrain_verified terrain_unready terrain_pending terrain_changed changed profile_changed setup handlers worker label lock state profile npc http vendor_patch vendor_changed; do
+for scenario in cold warm grants_ok grants_unready grants_changed grants_failed survey_ok survey_changed survey_error survey_unready relief relief_cold resume terrain_verified terrain_unready terrain_pending terrain_changed changed profile_changed setup handlers worker label lock state profile npc http vendor_patch vendor_changed; do
   TEST_WORLD_FAIL=$scenario
   TEST_REPO="$test_root/world-$scenario/repo"
   TEST_DEPLOY_ROOT="$test_root/world-$scenario/deploy"
@@ -398,9 +399,9 @@ for scenario in cold warm survey_ok survey_changed survey_error survey_unready r
       mkdir -p "$TEST_DEPLOY_ROOT/postgresql16" "$TEST_REPO/yii2/console/world-migrations"
       touch "$TEST_DEPLOY_ROOT/postgresql16/active" "$TEST_REPO/yii2/console/world-migrations/m261229_080000_camp_survey.php"
       if [[ "$scenario" = survey_changed ]]; then echo changed >> "$TEST_REPO/.installer"; fi ;;
-    relief|relief_cold)
+    grants_*|relief|relief_cold)
       mkdir -p "$TEST_DEPLOY_ROOT/postgresql16"; touch "$TEST_DEPLOY_ROOT/postgresql16/active"
-      if [[ "$scenario" = relief_cold ]]; then echo changed >> "$TEST_REPO/.installer"; fi ;;
+      if [[ "$scenario" = relief_cold || "$scenario" = grants_changed ]]; then echo changed >> "$TEST_REPO/.installer"; fi ;;
     terrain_*)
       mkdir -p "$TEST_DEPLOY_ROOT/postgresql16"
       touch "$TEST_DEPLOY_ROOT/postgresql16/active" "$TEST_DEPLOY_ROOT/world-activation.pending"
@@ -413,12 +414,26 @@ for scenario in cold warm survey_ok survey_changed survey_error survey_unready r
     "$source_root/deploy/world-open-test.sh" > "$TEST_REPO/activate.sh"
   status=0
   base=''
+  if [[ "$scenario" = grants_* ]]; then base=77b52ce99250788378fa0e6d3d866a777ebf740f; fi
   if [[ "$scenario" = survey_* ]]; then base=249897ff20f1f0cbff928d3edce3347629126ee8; fi
   if [[ "$scenario" = relief* ]]; then base=a2df5940e49fa96c23c44a438613c0fbff7d59be; fi
   if [[ "$scenario" = warm || "$scenario" = cold ]]; then base=fa12accdf9504c4a7c6bf6d94a09a8114e40f961; fi
   bash "$TEST_REPO/activate.sh" changed fedornabilkin "$base" > "$TEST_REPO/output.log" 2>&1 || status=$?
   unset TEST_PREVIOUS_LOCK
+  if [[ "$scenario" != grants_* ]] && grep -q 'release/test-survey-grants' "$TEST_LOG"; then exit 1; fi
   case "$scenario" in
+    grants_*)
+      if [[ "$scenario" = grants_ok ]]; then
+        [[ "$status" = 0 ]]
+        grep -q 'READY ' "$TEST_REPO/output.log"
+      else
+        [[ "$status" != 0 && ! -e "$TEST_DEPLOY_ROOT/world-activation.pending" ]]
+      fi
+      if [[ "$scenario" = grants_ok || "$scenario" = grants_failed ]]; then
+        [[ "$(grep -c 'release/test-survey-grants apply' "$TEST_LOG")" = 1 ]]
+      elif grep -q 'release/test-survey-grants' "$TEST_LOG"; then exit 1; fi
+      cmp "$TEST_REPO/.env" "$TEST_REPO/env-before"
+      if grep -Eq 'release/test-install|compose stop|docker stop|release/test-terrain|release/test-camp-survey' "$TEST_LOG"; then exit 1; fi ;;
     survey_*)
       if [[ "$scenario" = survey_ok ]]; then
         [[ "$status" = 0 ]]
