@@ -52,7 +52,10 @@ return static function (WorldCommandCases $api): void {
         $template = \common\modules\world\models\NodeTemplate::requireOne(['code' => 'forest-plot']);
         $make = static function ($parent, $code, $p) use ($db, $template) {
             $kind = $code === 'survey-one' ? $template : \common\modules\world\models\NodeTemplate::requireOne(['code' => 'mini-storage-level-' . (1 + (int)$parent->hierarchy_level)]);
-            $node = \common\modules\world\models\NodeFactory::create($kind, $parent, 9004, '', $code, $p, 'constructing');
+            $node = \common\modules\world\models\NodeFactory::create($kind, $parent, 9004, '', $code,
+                $code === 'survey-two' ? ['x'=>-2,'y'=>0] : $p, 'constructing');
+            // Recreate a pre-reservation collision without bypassing the normal factory in gameplay.
+            if ($code === 'survey-two') $node->updateAttributes(['position_x'=>0]);
             $node->status = 'active';
             $node->updateAttributes(['status' => 'active']);
             (new \common\modules\world\models\domain\PlacementProvisioner($db))->openObjectMap($node);
