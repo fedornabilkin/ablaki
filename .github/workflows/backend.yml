@@ -11,7 +11,7 @@ permissions:
 jobs:
   pg_snapshot:
     name: Verify local recovery before yard
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.snapshot_base == '13cb7d3d296b602ba2b8d26a9ab79524d148cca4' && github.ref == 'refs/heads/ops/12-yard-snapshot' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.snapshot_base == '13cb7d3d296b602ba2b8d26a9ab79524d148cca4' && github.ref == 'refs/heads/ops/12-yard-archive' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 18
     environment: production-backend
