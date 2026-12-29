@@ -110,6 +110,12 @@ if [[ "${3:-}" = 77b52ce99250788378fa0e6d3d866a777ebf740f ]]; then
   grep -Fxq 'WORLD_SOCKET_WAKE_HOST=world-socket' .env
   cli release/test-survey-grants apply
 fi
+# Only the pre-existing, migrated test world. Retrying adds only missing cells.
+if [[ "${3:-}" = f1422d3928c968ad36e9bca19d9778d001150f68 ]]; then
+  [[ "$setup" = false && "$world" = true && -f "$deploy_root/postgresql16/active" && ! -e "$pending" && -z "${TEST_PREVIOUS_LOCK:-}" ]]
+  grep -Fxq 'WORLD_SOCKET_WAKE_HOST=world-socket' .env
+  cli release/test-interiors apply
+fi
 # A terrain-only release must never take test offline or run a fresh installer.
 refresh_terrain=false
 if [[ "${3:-}" = a2df5940e49fa96c23c44a438613c0fbff7d59be ]]; then

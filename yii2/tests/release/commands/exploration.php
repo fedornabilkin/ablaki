@@ -1,7 +1,7 @@
 <?php
 
 use common\modules\world\models\Node;
-use common\modules\world\models\domain\{AutomationElixir, NpcCanteen, NpcInfrastructure, WorldFood};
+use common\modules\world\models\domain\{SurveyLine, CampInteriorGrants, AutomationElixir, NpcCanteen, NpcInfrastructure, WorldFood};
 
 return static function (WorldCommandCases $api): void {
     $db = $api->db;
@@ -43,9 +43,8 @@ return static function (WorldCommandCases $api): void {
     $deep = ['path' => [$point, ['x' => 0, 'y' => 0]], 'top_up' => true, 'x' => 0, 'y' => 1];
     economyCheck($api->request("$path-preview", $deep, $token, 422)->code === 'MAP_CELL_EXPLORED', 'the seventh level is already explored');
     $api->request("nodes/$site/map-buy-preview", ['path' => [$point, $point]] + $deep, $token, 422);
-    $api->quoted("nodes/$site/map-buy", $deep, $token);
-    $below = $strip($read(9004))['below'][0];
-    economyCheck($below['index'] === 12 && substr_count($below['grid'], '1') === 24 && $below['grid'][17] === '2', 'one explicit purchase keeps 24 discoveries');
+    $below = array_column($strip($read(9004))['below'], 'grid', 'index');
+    economyCheck($below === array_fill(10, 3, SurveyLine::OWNED), 'three acquired cells grant exactly 75 owned positions');
     $api->request("nodes/$site/map-buy-preview", $deep, $token, 422);
     $provision = $db->beginTransaction();
     try {
@@ -84,6 +83,10 @@ return static function (WorldCommandCases $api): void {
                 }
             } finally { $side->rollBack(); }
         }
+        $parentCell = ['parent_id'=>$site] + $point;
+        $receipt = json_decode((new \yii\db\Query())->select('survey_json')->from('world_map_cell')->where($parentCell)->scalar($db), true);
+        $receipt['below'][12] = ['grid'=>substr_replace(SurveyLine::KNOWN, '2', 17, 1), 'transactions'=>[17=>['price'=>'1.0000']]];
+        $db->createCommand()->update('world_map_cell', ['survey_json'=>json_encode($receipt)], $parentCell)->execute();
         $child = $make(Node::requireOne($site), 'survey-one', $point);
         $states = static fn ($id) => array_count_values((new \yii\db\Query())->select('state')->from('world_map_cell')
             ->where(['parent_id' => $id])->column($db));
@@ -91,17 +94,25 @@ return static function (WorldCommandCases $api): void {
         economyCheck(($counts['open'] ?? 0) === 3 && ($counts['discovered'] ?? 0) === 2, 'real child inherits explored strip');
         $room = $make($child, 'survey-two', ['x' => 0, 'y' => 0]);
         $counts = $states($room->id);
-        economyCheck(($counts['open'] ?? 0) === 1 && ($counts['discovered'] ?? 0) === 24, 'real interior retains explicit purchase and discoveries');
+        economyCheck($counts === ['open'=>25], 'legacy paid interior and free positions are all owned');
         $other = $make($child, 'survey-three', ['x' => -1, 'y' => 0]);
-        economyCheck($states($other->id) === ['discovered' => 25], 'new interior has 25 discoveries without ownership');
-        // Simulate an existing map from before the survey rule. Keep its explicit purchase.
-        $db->createCommand()->delete('world_map_cell', ['parent_id' => $room->id, 'state' => 'discovered'])->execute();
+        economyCheck($states($other->id) === ['open'=>25], 'new interior has 25 owned positions');
+        $inside = ['parent_id'=>$room->id];
+        $paid = static fn() => (new \yii\db\Query())->from('world_map_cell')->where($inside+['x'=>0,'y'=>1])->one($db);
+        $before = $paid();
+        economyCheck((float)$before['price'] === 1.0, 'old virtual payment survives provisioning');
+        $db->createCommand()->delete('world_map_cell', $inside+['price'=>0])->execute();
+        $db->createCommand()->insert('world_map_cell', $inside+['x'=>1,'y'=>0,'state'=>'discovered','created_at'=>time(),'updated_at'=>time()])->execute();
         $legacy = \common\modules\world\models\domain\CampSurvey::forNode($db, $room->getAttributes());
-        $projected = $legacy->withInheritedCells([['x' => 0, 'y' => 1, 'state' => 'open']]);
-        economyCheck(array_count_values(array_column($projected, 'state')) === ['open' => 1, 'discovered' => 24]
-            && $states($room->id) === ['open' => 1], 'legacy interior reads all cells without overwriting purchases or writing rows');
-        $api->quoted("nodes/{$room->id}/map-buy", ['x' => 1, 'y' => 0, 'top_up' => true], $token);
-        economyCheck($states($room->id) === ['open' => 2], 'legacy interior inserts only the explicitly confirmed purchase');
+        $projected = $legacy->withInheritedCells([$before,['x'=>1,'y'=>0,'state'=>'discovered']]);
+        economyCheck(array_count_values(array_column($projected, 'state')) === ['open'=>25]
+            && count($states($room->id)) === 2, 'read-only projection of missing and discovered positions');
+        $api->request("nodes/{$room->id}/map-buy-preview", ['x'=>1,'y'=>0,'top_up'=>true], $token, 422);
+        $grant = new CampInteriorGrants($db);
+        $preview = $grant->run();
+        economyCheck($preview['added'] >= 23 && $preview['opened'] >= 1 && count($states($room->id)) === 2, 'preview does not write');
+        economyCheck($grant->run(true) === $preview && $states($room->id) === ['open'=>25]
+            && $grant->run(true)['changed'] === 0 && $paid() === $before, 'replay preserves purchases and adds nothing');
         require __DIR__.'/../camp-survey-grants.php';
     } finally { $provision->rollBack(); }
     $rename = ['expected_name' => Node::requireOne($site)->name, 'name' => 'Западная стоянка'];

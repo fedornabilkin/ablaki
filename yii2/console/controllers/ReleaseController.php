@@ -70,6 +70,23 @@ class ReleaseController extends \yii\console\Controller
         return 0;
     }
 
+    public function actionTestInteriors(string $mode = 'preview'): int
+    {
+        $this->testGeographyContext();
+        if (!in_array($mode, ['preview','apply'], true) || $this->pending()) {
+            throw new \RuntimeException('Check the installed schema and interior mode.');
+        }
+        $grant = new \common\modules\world\models\domain\CampInteriorGrants(Yii::$app->db);
+        $this->output(['interiors_preview'=>$grant->run()]);
+        if ($mode === 'apply') {
+            $this->output(['interiors_applied'=>$grant->run(true)]);
+            $check = $grant->run();
+            $this->output(['interiors_verified'=>$check]);
+            if ($check['changed']) throw new \RuntimeException('Unfinished interior grants.');
+        }
+        return 0;
+    }
+
     public function actionTestGeography(): int
     {
         $this->testGeographyContext();

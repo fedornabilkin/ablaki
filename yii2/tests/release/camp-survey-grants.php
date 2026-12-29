@@ -38,7 +38,7 @@ use yii\db\Query;
     $corner = current(array_filter($map['maps'], static fn($m) => $m['x'] === 2 && $m['y'] === 2));
     economyCheck($corner['grid'] === SurveyLine::entry(1,0), 'two legacy neighbours grant exactly one horizontal corner strip');
     $purchases = $strip($map)['below'];
-    economyCheck($old['grid'] === SurveyLine::entry(1,0) && $purchases[0]['grid'][17] === '2'
+    economyCheck($old['grid'] === SurveyLine::entry(1,0) && array_column($purchases, 'grid', 'index')[12][17] === '2'
         && $read(9001) === null, 'old discovery gains a strip, paid interior and privacy survive');
     $states = (new Query())->select('state')->from('world_map_cell')->where(['parent_id'=>$child, 'y'=>0])->orderBy('x')->column($db);
     economyCheck($states === ['open','open','open','discovered','discovered']

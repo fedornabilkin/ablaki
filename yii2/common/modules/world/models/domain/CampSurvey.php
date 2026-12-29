@@ -41,13 +41,17 @@ final class CampSurvey
 
     public function withInheritedCells(array $cells): array
     {
+        if ($this->level !== 7 || $this->node['node_type'] === 'BED') return $cells;
+        foreach ($cells as $i => $cell) {
+            if ($cell['state'] === 'discovered') $cells[$i]['state'] = 'open';
+        }
         if (!$this->inheritedInterior()) return $cells;
         $present = [];
         foreach ($cells as $cell) $present[$cell['y']][$cell['x']] = true;
         for ($y = -2; $y <= 2; ++$y) {
             for ($x = -2; $x <= 2; ++$x) {
                 if (!isset($present[$y][$x]) && WorldLayout::contains($this->node, $x, $y)) {
-                    $cells[] = ['x' => $x, 'y' => $y, 'state' => 'discovered'];
+                    $cells[] = ['x' => $x, 'y' => $y, 'state' => 'open'];
                 }
             }
         }
@@ -57,8 +61,14 @@ final class CampSurvey
     private static function data(array $cell, int $level): array
     {
         $json = $cell['survey_json'] ?? null;
-        return ($json ? json_decode($json, true, 16, JSON_THROW_ON_ERROR) : [])
-            + ['grid' => $level === 6 && $cell['state'] === 'open' ? SurveyLine::KNOWN : SurveyLine::EMPTY];
+        $data = $json ? json_decode($json, true, 16, JSON_THROW_ON_ERROR) : [];
+        // L7 is included in ownership of its L6 parent. Preserve all historic receipts.
+        $data += ['grid' => SurveyLine::EMPTY];
+        if ($level === 6 && $cell['state'] === 'open') $data['grid'] = SurveyLine::OWNED;
+        if ($level === 5) foreach ($data['below'] ?? [] as $index => $child) {
+            if ($data['grid'][$index] === '2') $data['below'][$index]['grid'] = SurveyLine::OWNED;
+        }
+        return $data;
     }
 
     /** A completed building's real map supersedes its original entry strip. */
@@ -104,8 +114,8 @@ final class CampSurvey
             if ($this->level === 6 && $cell['state'] !== 'open') continue;
             $data = self::data($cell, $this->level);
             $below = [];
-            foreach ($data['below'] ?? [] as $index => $child) {
-                $below[] = ['index' => (int)$index, 'grid' => $child['grid']];
+            if ($this->level === 5) foreach (str_split($data['grid']) as $index => $state) {
+                if ($state === '2') $below[] = ['index' => $index, 'grid' => SurveyLine::OWNED];
             }
             $maps[] = ['x' => (int)$cell['x'], 'y' => (int)$cell['y'], 'grid' => $data['grid'], 'below' => $below];
         }
@@ -138,7 +148,7 @@ final class CampSurvey
             $index = SurveyLine::index($path[1]['x'], $path[1]['y']);
             if ($root['grid'][$index] !== '2') throw new GameError('MAP_PARENT_REQUIRED', 'Сначала приобретите клетку шестого уровня.', 422);
         }
-        $child = $index === null ? $root : ($root['below'][$index] ?? ['grid' => SurveyLine::KNOWN]);
+        $child = $index === null ? $root : ($root['below'][$index] ?? ['grid' => SurveyLine::OWNED]);
         return [$cell, $root, $index, $child];
     }
 

@@ -97,7 +97,9 @@ class WorldMapCells
         if (!$exploration['allowed']) throw new GameError('MAP_NOT_EXPANDABLE', $exploration['reason'], 422);
         $revisions = ['node:' . $node['id'] => (int)$node['revision']];
         $survey = CampSurvey::forNode($this->db, $node);
-        $entries = $inherited = [];
+        $entries = [];
+        $free = $survey?->level === 7;
+        if ($free && $action === 'buy') throw new GameError('MAP_CELL_INCLUDED', 'На седьмом уровне ячейки приобретаются при исследовании бесплатно.', 422);
         $interior = $survey?->inheritedInterior();
         if (!empty($input['path'])) {
             if (!$survey) throw new GameError('INVALID_MAP_CELL', 'Вложенная карта здесь недоступна.', 422);
@@ -106,8 +108,7 @@ class WorldMapCells
             $tree->assertFreePosition((int)$node['id'], $point['x'], $point['y']);
             $cell = (new Query())->from('world_map_cell')->where(['parent_id' => $node['id']] + $point)->one($this->db);
             if (!$cell && $interior && max(abs($point['x']), abs($point['y'])) <= 2) {
-                $cell = ['state' => 'discovered'];
-                $inherited[] = $index;
+                $cell = ['state' => 'open'];
             }
             if ($action === 'explore' && $cell) throw new GameError('MAP_CELL_EXPLORED', 'Ячейка уже исследована.', 422);
             if ($action === 'explore') {
@@ -119,7 +120,7 @@ class WorldMapCells
             if ($action === 'buy' && (!$cell || $cell['state'] !== 'discovered')) throw new GameError('MAP_CELL_NOT_DISCOVERED', 'Сначала исследуйте все выбранные ячейки.', 422);
         }
         $terms = ['node_id' => (int)$node['id'], 'cells' => $input['cells'], 'action' => $action, 'currency' => 'Cr'];
-        if ($inherited) $terms['inherited'] = $inherited;
+        if ($free) $terms['auto_open'] = true;
         if ($entries) $terms['entries'] = $entries;
         if (!empty($input['path'])) $terms['path'] = $input['path'];
         if ($action === 'explore') {
@@ -195,9 +196,7 @@ class WorldMapCells
                         $values = ['state' => 'open', 'price' => $terms['pricing']['unit_prices'][$i]['price'],
                             'operation_id' => $operation, 'updated_at' => time()];
                         $location = ['parent_id' => $payload['node_id']] + $point;
-                        $updated = in_array($i, $terms['inherited'] ?? [], true)
-                            ? $this->db->createCommand()->insert('world_map_cell', $location + $values + ['created_at' => time()])->execute()
-                            : $this->db->createCommand()->update('world_map_cell', $values, $location + ['state' => 'discovered'])->execute();
+                        $updated = $this->db->createCommand()->update('world_map_cell', $values, $location + ['state' => 'discovered'])->execute();
                         if ($updated !== 1) throw new GameError('MAP_CELL_CHANGED', 'Ячейка изменилась. Обновите карту.');
                     }
                 } else {
@@ -209,7 +208,7 @@ class WorldMapCells
                     if (empty($payload['path'])) foreach ($payload['cells'] as $i => $point) {
                         $extra = isset($terms['entries'][$i]) ? ['survey_json' => json_encode(['grid' => $terms['entries'][$i], 'entry' => $terms['entries'][$i]], JSON_THROW_ON_ERROR)] : [];
                         $this->db->createCommand()->insert('world_map_cell', ['parent_id' => $payload['node_id']] + $point + $extra + [
-                            'state' => 'discovered', 'price' => '0.0000', 'operation_id' => $operation, 'created_at' => time(), 'updated_at' => time(),
+                            'state' => !empty($terms['auto_open']) ? 'open' : 'discovered', 'price' => '0.0000', 'operation_id' => $operation, 'created_at' => time(), 'updated_at' => time(),
                         ])->execute();
                     }
                     EconomyRuntime::fact($this->db, $user, 'map_cell_explored', count($payload['cells']), $operation);
@@ -229,9 +228,10 @@ class WorldMapCells
                         'map:' . $action . ':' . $payload['node_id'] . $scope . ':' . $point['x'] . ':' . $point['y'], $operation, [$weight],
                         ($action === 'buy' ? 'Покупка' : 'Исследование') . ' ячейки ' . $point['x'] . ', ' . $point['y'] . ' объекта №' . $payload['node_id']);
                 }
-                $cells = array_map(static function ($point) use ($action) { return $point + ['state' => $action === 'buy' ? 'open' : 'discovered']; }, $payload['cells']);
+                $cells = array_map(static function ($point) use ($action, $terms) { return $point + ['state' => $action === 'buy' || !empty($terms['auto_open']) ? 'open' : 'discovered']; }, $payload['cells']);
                 $result = WorldChanges::affected([$payload['node_id'], $terms['payer_node_id'] ?? $payload['node_id']])
                     + ['cells' => $cells, 'cell' => $cells[0], 'amount' => $terms['price'], 'currency' => 'Cr'];
+                if (!empty($terms['auto_open'])) $result['auto_open'] = true;
                 if (!empty($payload['path'])) $result['path'] = $payload['path'];
                 $bus->emit($operation, $user, 'world.map.' . $action, $result + ['transfer_id' => $transfer]);
                 return $result;
