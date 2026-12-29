@@ -78,9 +78,24 @@ if [[ "$(git rev-parse HEAD^1)" = "$paused" ]]; then
     [[ ! -e "$pending" && -f "$marker" && "$(cat "$marker")" = "$fingerprint" ]]
   fi
 fi
+# This test transition adds exactly one nullable field to an already installed world.
+# Reject other installer changes and never fall through to a full installation on failure.
+camp_upgrade=false
+if [[ "${3:-}" = 249897ff20f1f0cbff928d3edce3347629126ee8 ]]; then
+  [[ "$world" = true && -f "$deploy_root/postgresql16/active" && ! -e "$pending" && -f "$marker" && -z "${TEST_PREVIOUS_LOCK:-}" ]]
+  grep -Fxq 'WORLD_SOCKET_WAKE_HOST=world-socket' .env
+  previous=$(printf '%s\n' "$inputs" | grep -vF '  yii2/console/world-migrations/m261229_080000_camp_survey.php' | sha256sum | cut -d' ' -f1)
+  [[ "$(cat "$marker")" = "$previous" || "$(cat "$marker")" = "$fingerprint" ]]
+  camp_upgrade=true
+  cli release/test-camp-survey
+fi
 if [[ ! -e "$pending" && -f "$marker" && ( "$(cat "$marker")" = "$fingerprint" || "$(cat "$marker")" = "$previous" ) ]] && readiness_probe=true cli release/test-state; then
   setup=false
   printf '[test-release] Installation already current; no seed, backfill or application stop\n'
+fi
+if [[ "$camp_upgrade" = true && "$setup" != false ]]; then
+  echo '::error::Updated camp maps require a healthy installation' >&2
+  exit 1
 fi
 if [[ -n "${TEST_PREVIOUS_LOCK:-}" ]]; then
   # A dependency patch cannot trigger reinstallation, stop writers or change the environment.

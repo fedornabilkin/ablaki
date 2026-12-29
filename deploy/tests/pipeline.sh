@@ -284,6 +284,7 @@ case "$1" in
   symbolic-ref) echo test ;;
   ls-files)
     printf '.installer\0'
+    if [[ -f yii2/console/world-migrations/m261229_080000_camp_survey.php ]]; then printf 'yii2/console/world-migrations/m261229_080000_camp_survey.php\0'; fi
     if [[ -f yii2/composer.lock ]]; then printf 'yii2/composer.lock\0'; fi ;;
   rev-parse)
     if [[ "$TEST_WORLD_FAIL" = terrain_* && "$2" = HEAD^1 ]]; then echo 17826cd662a9a1bfa8bb76b94ca2af9af706bdd7; else printf '%040d\n' 1; fi ;;
@@ -320,8 +321,9 @@ set -eu
 printf 'compose %s\n' "$*" >> "$TEST_LOG"
 case "$*" in
   *'release/migration-status') [[ "$TEST_WORLD_FAIL" != terrain_pending ]] ;;
+  *'release/test-camp-survey') [[ "$TEST_WORLD_FAIL" != survey_error ]] ;;
   *'release/test-state')
-    [[ "$TEST_WORLD_FAIL" != state && "$TEST_WORLD_FAIL" != terrain_unready ]] || exit 2
+    [[ "$TEST_WORLD_FAIL" != state && "$TEST_WORLD_FAIL" != survey_unready && "$TEST_WORLD_FAIL" != terrain_unready ]] || exit 2
     echo '{"ready":true,"schema":44,"profile":5}' ;;
   *'release/test-install')
     [[ -e "$TEST_DEPLOY_ROOT/world-activation.pending" ]]
@@ -363,7 +365,7 @@ done
 MOCK
 chmod +x "$test_root/world-bin/"*
 export PATH="$test_root/world-bin:$PATH"
-for scenario in cold warm relief relief_cold resume terrain_verified terrain_unready terrain_pending terrain_changed changed profile_changed setup handlers worker label lock state profile npc http vendor_patch vendor_changed; do
+for scenario in cold warm survey_ok survey_changed survey_error survey_unready relief relief_cold resume terrain_verified terrain_unready terrain_pending terrain_changed changed profile_changed setup handlers worker label lock state profile npc http vendor_patch vendor_changed; do
   TEST_WORLD_FAIL=$scenario
   TEST_REPO="$test_root/world-$scenario/repo"
   TEST_DEPLOY_ROOT="$test_root/world-$scenario/deploy"
@@ -392,6 +394,10 @@ for scenario in cold warm relief relief_cold resume terrain_verified terrain_unr
   sha256sum "$TEST_REPO/yii2/common/modules/world/data/economy/closed-test-v1.json" | cut -d' ' -f1 > "$TEST_DEPLOY_ROOT/world-profile.sha256"
   case "$scenario" in
     cold|setup|handlers|worker|profile) rm "$TEST_DEPLOY_ROOT/world-installation.sha256" ;;
+    survey_*)
+      mkdir -p "$TEST_DEPLOY_ROOT/postgresql16" "$TEST_REPO/yii2/console/world-migrations"
+      touch "$TEST_DEPLOY_ROOT/postgresql16/active" "$TEST_REPO/yii2/console/world-migrations/m261229_080000_camp_survey.php"
+      if [[ "$scenario" = survey_changed ]]; then echo changed >> "$TEST_REPO/.installer"; fi ;;
     relief|relief_cold)
       mkdir -p "$TEST_DEPLOY_ROOT/postgresql16"; touch "$TEST_DEPLOY_ROOT/postgresql16/active"
       if [[ "$scenario" = relief_cold ]]; then echo changed >> "$TEST_REPO/.installer"; fi ;;
@@ -407,11 +413,26 @@ for scenario in cold warm relief relief_cold resume terrain_verified terrain_unr
     "$source_root/deploy/world-open-test.sh" > "$TEST_REPO/activate.sh"
   status=0
   base=''
+  if [[ "$scenario" = survey_* ]]; then base=249897ff20f1f0cbff928d3edce3347629126ee8; fi
   if [[ "$scenario" = relief* ]]; then base=a2df5940e49fa96c23c44a438613c0fbff7d59be; fi
   if [[ "$scenario" = warm || "$scenario" = cold ]]; then base=fa12accdf9504c4a7c6bf6d94a09a8114e40f961; fi
   bash "$TEST_REPO/activate.sh" changed fedornabilkin "$base" > "$TEST_REPO/output.log" 2>&1 || status=$?
   unset TEST_PREVIOUS_LOCK
   case "$scenario" in
+    survey_*)
+      if [[ "$scenario" = survey_ok ]]; then
+        [[ "$status" = 0 ]]
+        grep -q 'READY ' "$TEST_REPO/output.log"
+      else
+        [[ "$status" != 0 && ! -e "$TEST_DEPLOY_ROOT/world-activation.pending" ]]
+      fi
+      if [[ "$scenario" = survey_changed ]]; then
+        ! grep -q 'release/test-camp-survey' "$TEST_LOG"
+      else
+        [[ "$(grep -c 'release/test-camp-survey' "$TEST_LOG")" = 1 ]]
+      fi
+      cmp "$TEST_REPO/.env" "$TEST_REPO/env-before"
+      ! grep -Eq 'release/test-install|compose stop|docker stop|release/test-terrain|release/test-worker' "$TEST_LOG" ;;
     vendor_changed)
       [[ "$status" != 0 ]]
       ! grep -Eq 'release/test-install|compose stop|docker stop' "$TEST_LOG"

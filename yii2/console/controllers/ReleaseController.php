@@ -36,6 +36,14 @@ class ReleaseController extends \yii\console\Controller
         return 0;
     }
 
+    public function actionTestCampSurvey(): int
+    {
+        $this->testGeographyContext();
+        $update = new \common\modules\world\models\domain\TestCampSurveyUpdate(Yii::$app->db);
+        $this->output(['camp_survey' => $update->run($this->pending())]);
+        return 0;
+    }
+
     public function actionTestTerrain(): int
     {
         $this->testGeographyContext();

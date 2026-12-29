@@ -13,6 +13,7 @@ $beforeWorldConversion = static function ($db, $app, $yiiRoot) use ($apiConfig):
         Yii::$app = $app;
     }
 };
+$deferCampSurveyMigration = true;
 require __DIR__ . '/world-economy-runtime.php';
 unset($beforeWorldConversion);
 $fixture = get_defined_vars();
