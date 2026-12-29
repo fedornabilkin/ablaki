@@ -58,11 +58,12 @@ jobs:
           options=(-i "$HOME/.ssh/deploy_key" -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts")
 
           # No deploy step, no server file, no inventory, log excerpt or artifact.
-          ssh "${options[@]}" -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" \
+          bash deploy/geography/bundle.sh | ssh "${options[@]}" -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" \
             'cd /var/www/api.ablakin.ru && test "$(pwd -P)" = /var/www/api.ablakin.ru && test "$(git -c safe.directory=/var/www/api.ablakin.ru rev-parse HEAD)" = 13cb7d3d296b602ba2b8d26a9ab79524d148cca4 && docker-compose exec -T -e PGOPTIONS=-cdefault_transaction_read_only=on php php -d display_errors=0' \
-            < deploy/world-production-inspect.php 2>/dev/null | python3 -c '
+            2>/dev/null | python3 -c '
           import json, re, sys
           counts = json.load(sys.stdin)
+          if re.fullmatch("country[.][a-z_]+|unavailable", str(counts.get("guard"))): print(counts["guard"])
           assert counts["read_only"] == 1 and counts["pg16"] == 1
           assert all(re.fullmatch("[a-z][a-z0-9_]+", k) and type(v) is int and v >= 0 for k, v in counts.items())
           print("COUNTRY_CHECK " + json.dumps(counts, separators=(",",":")))'
