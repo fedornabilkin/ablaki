@@ -72,6 +72,9 @@ $pickaxe = array_column($workspaceCatalog, null, 'id')[$pickaxeId];
 $ingotId = (int)(new \yii\db\Query())->select('id')->from('craft_item')->where(['code' => 'classic-ingot'])->scalar($db);
 $ingot = array_column($pickaxe['materials'], null, 'item_id')[$ingotId];
 $requiredIngots = (int)(new \yii\db\Query())->select('item_quantity')->from('craft_recipe_item')->where(['recipe_id' => $pickaxeId, 'item_id' => $ingotId])->scalar($db);
+$stationCodes = array_column($workspace->state($freshUser, $siteId, $pickaxeId)['equipment'], 'item_code');
+economyCheck($pickaxe['item_code'] === 'classic-pickaxe' && $ingot['item_code'] === 'classic-ingot'
+    && in_array('classic-anvil', $stationCodes, true), 'the workspace identifies the output, material and station by definition code');
 economyCheck($ingot['quantity'] === $requiredIngots && $ingot['recipe_id'] > 0, 'locked pickaxe still exposes exact ingot requirements and a crafting recipe link');
 economyCheck(count($pickaxe['locked_reasons']) > 0 && !$pickaxe['available'], 'missing equipment is a lock, not merely a material shortage');
 $placement = (new \common\modules\world\modules\craft\models\domain\WorldStorage($db, $flags))->placementOptions($freshUser, $siteId)['items'];

@@ -62,13 +62,13 @@ class CraftWorkspace
         foreach ($catalog as $recipe) {
             $output = $outputs[$recipe['item_id']] ?? null; if (!$output) continue;
             if (($recipeId === null && $selected === null) || (int)$recipe['id'] === $recipeId) $selected = $recipe;
-            $recipes[] = ['id' => (int)$recipe['id'], 'name' => trim($output['name']), 'category' => trim($categories[$recipe['category_id']]['name'] ?? 'Прочее'), 'icon' => trim((string)$output['icon']), 'quantity' => (int)$recipe['output_quantity'], 'locked_reasons' => $requirements[(int)$recipe['id']]];
+            $recipes[] = ['id' => (int)$recipe['id'], 'item_code' => $output['code'], 'name' => trim($output['name']), 'category' => trim($categories[$recipe['category_id']]['name'] ?? 'Прочее'), 'icon' => trim((string)$output['icon']), 'quantity' => (int)$recipe['output_quantity'], 'locked_reasons' => $requirements[(int)$recipe['id']]];
         }
         if ($recipeId !== null && (!$selected || (int)$selected['id'] !== $recipeId)) throw new GameError('RECIPE_UNAVAILABLE', 'Рецепт недоступен.');
         $equipment = [];
         foreach ($selected ? $this->roles($selected) : [] as $item => $station) {
             $definition = (new Query())->from('craft_item')->where(['id' => $item])->one($this->db);
-            $equipment[] = ['item_id' => $item, 'name' => trim($definition['name']), 'is_station' => $station, 'candidates' => (new StationResolver($store))->candidates($user, $item, $station)];
+            $equipment[] = ['item_id' => $item, 'item_code' => $definition['code'], 'name' => trim($definition['name']), 'is_station' => $station, 'candidates' => (new StationResolver($store))->candidates($user, $item, $station)];
         }
         $storages = (new WorldStorage($this->db, $this->flags))->workspaceHeaders($user, $place);
         $recipes = (new WorkspaceAvailability($this->db))->recipes($user, $store, $catalog, $recipes, $storages);
