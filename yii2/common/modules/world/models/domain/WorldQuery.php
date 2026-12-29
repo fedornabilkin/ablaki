@@ -68,11 +68,11 @@ class WorldQuery
             }
             $land = ['terrain' => ['version' => 1, 'tiles' => $terrain, 'survey' => $edges]];
         }
+        $pricing = WorldMapCells::pricing($this->db, $id);
         if ($survey && $exploration['allowed']) {
             $cells = $survey->withInheritedCells($cells);
-            $exploration['survey'] = $survey->projection($cells);
+            $exploration['survey'] = $survey->projection($cells, $pricing);
         }
-        $pricing = WorldMapCells::pricing($this->db, $id);
         if ($exploration['allowed'] && $node['owned_by_me'] && $user) {
             // Reuse the single-cell quote rules. No quote, price calculation or wallet query per tile.
             $rings = [1 => true, 2 => true];
