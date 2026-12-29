@@ -29,4 +29,10 @@ $report = $db->createCommand("SELECT (current_setting('transaction_read_only')='
 if (array_sum($report)!==3) throw new LogicException('country.connection');
 $plan = (new CountryTransfer($db))->run(2);
 unset($plan['preview']);
+$report += $db->createCommand("SELECT
+    count(*) FILTER(WHERE node_type='REGION' AND map_width=5 AND map_height=5 AND map_origin_x=-2 AND map_origin_y=-2) standard_regions,
+    count(*) FILTER(WHERE node_type='SETTLEMENT') towns,
+    count(*) FILTER(WHERE node_type='SETTLEMENT' AND map_width=5 AND map_height=5 AND map_origin_x=-2 AND map_origin_y=-2) standard_towns,
+    count(*) FILTER(WHERE plot_kind='campsite' AND map_width=5 AND map_height=5 AND map_origin_x=-2 AND map_origin_y=-2) standard_camps
+    FROM world_node WHERE root_id=(SELECT active_world_id FROM world_registry WHERE id=1) AND status='active'")->queryOne();
 echo json_encode(array_map('intval',$report+$plan),JSON_THROW_ON_ERROR),"\n";
