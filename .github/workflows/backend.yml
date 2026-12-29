@@ -11,7 +11,7 @@ permissions:
 jobs:
   pg_snapshot:
     name: Verify local recovery before atlas
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.snapshot_base == 'c4d3c1ea0d43e4a4c0a04cdf67d7b00217a253a5' && github.ref == 'refs/heads/audit/12-atlas-snapshot' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.snapshot_base == 'c4d3c1ea0d43e4a4c0a04cdf67d7b00217a253a5' && github.ref == 'refs/heads/ops/12-atlas-snapshot' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 18
     environment: production-backend
