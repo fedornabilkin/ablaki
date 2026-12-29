@@ -14,8 +14,9 @@ final class BudgetAccess
         return $node['has_finances'] && $node['status'] === 'active';
     }
 
-    public static function canInvest(array $node, bool $walletReady, bool $worldWrite): bool
+    /** @param callable(): bool $worldWrite Read global flags only for an eligible account. */
+    public static function canInvest(array $node, bool $walletReady, callable $worldWrite): bool
     {
-        return self::acceptsInvestment($node) && $walletReady && $worldWrite;
+        return self::acceptsInvestment($node) && $walletReady && $worldWrite();
     }
 }
