@@ -31,6 +31,9 @@ class PlacementProvisioner
             $cell = ['x' => (int)$location['map_origin_x'] + $index % $width, 'y' => (int)$location['map_origin_y'] + intdiv($index, $width)];
             if (isset($definitions[$row['item_id']])) {
                 $item = $definitions[$row['item_id']];
+                if (in_array($item['code'] ?? null, ['classic-bed', 'classic-anvil', 'classic-furnace', 'classic-bench'], true)) {
+                    $cell['map_art'] = $item['code'];
+                }
                 $traits = $properties[$item['id']];
                 if (isset($durability[$row['id']])) $traits[] = ['label' => 'Прочность', 'value' => $durability[$row['id']]['durability'] . ' / ' . $durability[$row['id']]['max_durability']];
                 if (isset($containers[$row['id']])) $traits[] = ['label' => 'Прочность', 'value' => $containers[$row['id']]['durability'] . ' / ' . $containers[$row['id']]['max_durability']];

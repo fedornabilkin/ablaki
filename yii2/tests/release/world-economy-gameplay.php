@@ -52,6 +52,8 @@ final class EconomyGameplay
         } else {
             $template = NodeTemplate::requireOne(['code' => $code]);
             $input = ['parent_id' => $this->nodes[$parent], 'template_id' => (int)$template->id, 'name' => $template->name, 'labor_budget' => $template->minimumLaborBudget(), 'top_up' => true, 'terms_digest' => EconomyConstruction::terms($template)['terms_digest']];
+            // Pick an explicitly paid plot, not the free starter position at the origin.
+            if ($code === 'forest-plot') $input += ['x'=>1, 'y'=>0];
             $result = $this->run('world.build.create', $input, function ($op) use ($input) { return ['id' => (int)Build::begin($this->user, $input, $op)->id]; });
             $project = Build::requireOne($result['id']);
         }
@@ -92,8 +94,16 @@ final class EconomyGameplay
         $inventory = (new Query())->from('craft_inventory')->where(['storage_id' => $backpack['id'], 'item_id' => $this->item($code)['id']])->andWhere(['>', 'item_quantity', 0])->one($this->db);
         $storage = (new Query())->from('craft_storage')->where(['node_id' => $this->nodes[$place], 'kind' => 'placement'])->one($this->db);
         $node = Node::requireOne($this->nodes[$place]);
-        $input = ['source_storage_id' => (int)$backpack['id'], 'inventory_id' => (int)$inventory['id'], 'destination_storage_id' => (int)$storage['id'], 'position' => 1 - (int)$node->map_origin_y * (int)$node->map_width - (int)$node->map_origin_x, 'quantity' => 1, 'instance_id' => null];
-        $service = new WorldStorage($this->db, $this->flags); $quote = $service->preview($this->user, $input);
+        $service = new WorldStorage($this->db, $this->flags);
+        $options = $service->placementOptions($this->user,(int)$node->id);
+        $input = null;
+        foreach ($options['items'] as $item) {
+            if ($item['available'] && $item['input']['inventory_id']==$inventory['id'] && $item['input']['destination_storage_id']==$storage['id']) {
+                $input=$item['input']; break;
+            }
+        }
+        if (!$input) throw new RuntimeException('No available yard position for '.$code);
+        $quote = $service->preview($this->user, $input);
         $service->transfer($this->user, bin2hex(random_bytes(16)), $input, $quote['quote_id'], (array)$quote['expected_revisions']);
     }
     private function crop(string $action): void {
@@ -134,7 +144,27 @@ final class EconomyGameplay
         $service->execute($this->user, bin2hex(random_bytes(16)), $input, $q['quote_id'], (array)$q['expected_revisions'], $action);
     }
 
-    /** The historical route prices eight cells together. Both purchases of four retain its bulk discount. */
+    /** Follow the same public commands as the atlas, from the inner ring out. */
+    private function acquirePlots(array $cells): void
+    {
+        $site = 'starter-site';
+        foreach ($cells as [$x,$y]) {
+            $p = compact('x','y');
+            $json = (new Query())->select('survey_json')->from('world_map_cell')->where(['parent_id'=>$this->nodes[$site]]+$p)->scalar($this->db);
+            $grid = json_decode($json,true,16,JSON_THROW_ON_ERROR)['grid'];
+            economyCheck(substr_count($grid,'2')===3,'entry leaves 22 discoveries before a full purchase');
+            foreach ([1,2,3] as $radius) {
+                $points = [];
+                foreach (str_split($grid) as $i=>$state) {
+                    $a = $i%5-2; $b = intdiv($i,5)-2;
+                    if ($state==='0' && (abs($a)+abs($b)===4 ? 3 : max(abs($a),abs($b)))===$radius) $points[] = [$a,$b];
+                }
+                $this->mapAction($site,'explore',$points,false,[$p]);
+            }
+        }
+        $this->mapAction($site,'buy',$cells);
+    }
+
     private function firstRing(array $cells, string $action): void
     {
         $site = 'starter-site';
@@ -147,22 +177,9 @@ final class EconomyGameplay
             $this->explorer('level-up');
             return;
         }
-        $this->mapAction($site, 'buy', $sides);
-        $line = function (int $x, int $y, int $dx, int $dy) use ($site) {
-            $path = [compact('x', 'y')];
-            $this->mapAction($site, 'explore', [[$dx, $dy]], false, $path);
-            $this->mapAction($site, 'explore', [[2 * $dx, 2 * $dy]], false, $path);
-        };
-        // Open both side exits to the corners, then the exits used on later days, before building.
-        foreach ([-1, 1] as $sign) {
-            $line(0, $sign, -1, 0);
-            $line(0, $sign, 1, 0);
-            $line($sign, 0, $sign, 0);
-        }
-        $line(0, 1, 0, 1);
+        $this->acquirePlots($sides);
         $this->mapAction($site, 'explore', $corners);
-        $this->mapAction($site, 'buy', $corners);
-        $line(1, 1, 1, 0);
+        $this->acquirePlots($corners);
     }
 
     public function steps(array $steps): void {
@@ -191,17 +208,15 @@ final class EconomyGameplay
             elseif ($action === 'lodge') { $service = new WorldHousing($this->db, $this->flags); $input = ['node_id' => $this->nodes[$code]]; $q = $service->preview($this->user, $input, 'lodge'); $service->execute($this->user, bin2hex(random_bytes(16)), $input, $q['quote_id'], (array)$q['expected_revisions'], 'lodge'); }
             elseif ($action === 'explore' || $action === 'buy') {
                 if ($code === 'starter-site' && count($step['cells']) === 8) $this->firstRing($step['cells'], $action);
-                elseif ($code === 'forest-plot' && $action === 'explore' && count($step['cells']) === 3) {
-                    // The starter entrance now includes one of the four adjacent squares.
-                    // Exercise exactly three new discoveries, preserving the profile's XP and costs.
-                    $existing = (new Query())->from('world_map_cell')->where(['parent_id'=>$this->nodes[$code]])->all($this->db);
-                    $free = [[1,0],[0,1],[-1,0],[0,-1]];
-                    foreach ($existing as $row) {
-                        $i = array_search([(int)$row['x'],(int)$row['y']], $free, true);
-                        if ($i !== false) unset($free[$i]);
-                    }
-                    economyCheck(count($existing) === 3 && count($free) === 3, 'completed forest has one three-cell entrance');
-                    $this->mapAction($code, $action, array_values($free));
+                elseif ($code === 'starter-site' && $action === 'buy') $this->acquirePlots($step['cells']);
+                elseif ($code === 'forest-plot') {
+                    // A building on a fully purchased L5 inherits all 25 purchased L6 positions.
+                    $open = (new Query())->from('world_map_cell')->where(['parent_id'=>$this->nodes[$code],'state'=>'open'])->count('*',$this->db);
+                    economyCheck((int)$open===25, 'fully paid yard requires neither exploration nor a second purchase');
+                    $input = ['cells'=>[['x'=>1,'y'=>0]],'top_up'=>false];
+                    $service = new WorldMapCells($this->db,$this->flags,new WorldAccessPolicy($this->user));
+                    economyReject(fn()=>$service->preview($this->user,$service->input($this->nodes[$code],$input),$action),
+                        $action==='explore' ? 'MAP_CELL_EXPLORED' : 'MAP_CELL_NOT_DISCOVERED');
                 }
                 else $this->mapAction($code, $action, $step['cells'], $step['use_elixir'] ?? false);
             } elseif ($action === 'grant') {

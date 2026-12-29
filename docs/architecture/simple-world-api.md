@@ -260,6 +260,7 @@ Build DTO содержит `condition,max_condition,funding_node_id,budget_avail
 - `coordinates` и `footprint` задают положение в родителе и контур.
 - `status`, `visibility`, `revision`, `portable`, `permissions` и `actions` относятся к самой карточке.
 - В `details` находятся прочность, её предел и признак ремонта, если они применимы.
+- У видимого ресурсного участка `PLOT` поле `details.resource_kind` содержит код шаблона (`forest-plot`, `meadow-plot`, `stone-plot`, `clay-plot`, `sand-plot` или `water-source`). Код одинаков для владельца и посетителя и сохраняется при переименовании. У остальных объектов поле отсутствует. Свободные клетки остаются в `map.cells`.
 - `owner: {id,user,owned_by_me,has_finances}` — публичный ID владельца и возможности текущего читателя. `user` содержит только `{id,username,is_online}` для общего аватара и ссылки на стену; null, если владельца нет или аккаунт не найден. Профили запрашиваются одной пачкой; онлайн использует общий PresenceService (окно 5 минут). Пароли, токены, баланс и приватные поля аккаунта в эту проекцию не входят.
 - `map: {x,y,width,height}` — границы карты. У `focus_id` дополнительно `cells,equipment_cells,can_expand,exploration,pricing`.
 

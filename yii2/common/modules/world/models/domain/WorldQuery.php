@@ -1,6 +1,7 @@
 <?php
 namespace common\modules\world\models\domain;
 
+use common\modules\world\models\NodeTemplate;
 use common\modules\world\support\GameError;
 use yii\db\Connection;
 use yii\db\Expression;
@@ -67,11 +68,11 @@ class WorldQuery
             }
             $land = ['terrain' => ['version' => 1, 'tiles' => $terrain, 'survey' => $edges]];
         }
+        $pricing = WorldMapCells::pricing($this->db, $id);
         if ($survey && $exploration['allowed']) {
             $cells = $survey->withInheritedCells($cells);
-            $exploration['survey'] = $survey->projection($cells);
+            $exploration['survey'] = $survey->projection($cells, $pricing);
         }
-        $pricing = WorldMapCells::pricing($this->db, $id);
         if ($exploration['allowed'] && $node['owned_by_me'] && $user) {
             // Reuse the single-cell quote rules. No quote, price calculation or wallet query per tile.
             $rings = [1 => true, 2 => true];
@@ -83,8 +84,13 @@ class WorldQuery
                     WorldMapCells::purchasePricing($pricing, [['x' => $ring, 'y' => 0]])['total']];
             }
         }
+        $equipment = (new PlacementProvisioner($this->db))->equipmentCells($id, $user);
+        $parent = $path[count($path)-2] ?? null;
+        if ($parent && ($parent['plot_kind'] ?? null) === 'campsite') {
+            $land['centre_node_id'] = (new TerritoryCentre($this->db))->binding($record, $parent, $cells, $equipment);
+        }
         return $land + [
-            'equipment_cells' => (new PlacementProvisioner($this->db))->equipmentCells($id, $user),
+            'equipment_cells' => $equipment,
             'cells' => array_map(NodeCardView::cell(...), $cells),
             'can_expand' => $exploration['allowed'], 'exploration' => $exploration,
             'pricing' => $pricing,
@@ -152,7 +158,11 @@ class WorldQuery
         }
         $commonModel = isset($this->db->schema->getTableSchema('world_node')->columns['hierarchy_level']);
         $purchasedRooms = [];
-        $byType = []; foreach ($rows as $row) $byType[$row['node_type']][] = $row['id'];
+        $byType = $plotTemplates = [];
+        foreach ($rows as $row) {
+            $byType[$row['node_type']][] = $row['id'];
+            if ($row['node_type'] === 'PLOT' && !empty($row['template_id'])) $plotTemplates[$row['id']] = $row['template_id'];
+        }
         if (!$commonModel && !empty($byType['ROOM']) && $this->db->schema->getTableSchema('world_premises_purchase')) {
             $purchasedRooms = (new Query())->select(['room_id' => 'p.room_id', 'building_name' => 'b.name'])->from(['p' => 'world_premises_purchase'])
                 ->innerJoin(['b' => 'world_node'], '[[b.id]]=[[p.building_id]]')->where(['p.room_id' => $byType['ROOM']])->indexBy('room_id')->all($this->db);
@@ -173,6 +183,15 @@ class WorldQuery
         } else foreach ($byType as $type => $typeIds) {
             if (in_array($type, ['WORLD', 'CHEST', 'PLACE'], true)) continue;
             $details += (new Query())->from('world_' . strtolower($type))->where(['node_id' => $typeIds])->indexBy('node_id')->all($this->db);
+        }
+        // Player-built resource plots can have a null plot_kind and a custom name.
+        if ($plotTemplates) {
+            $resources = (new Query())->select(['code', 'id'])->from('world_template')
+                ->where(['id' => array_unique(array_values($plotTemplates)), 'kind' => 'PLOT', 'code' => NodeTemplate::RESOURCE_PLOTS])
+                ->indexBy('id')->column($this->db);
+            foreach ($plotTemplates as $id => $template) {
+                if (isset($resources[$template])) $details[$id]['resource_kind'] = $resources[$template];
+            }
         }
         $shelters = [];
         if ($this->db->schema->getTableSchema('world_harvest_result')) {
@@ -195,14 +214,20 @@ class WorldQuery
         $builds = $this->db->schema->getTableSchema('world_build') ? \common\modules\world\models\Build::find()->where(['node_id' => $ids, 'status' => 'building'])->indexBy('node_id')->all() : [];
         $lastBuilds = $this->db->schema->getTableSchema('world_build') ? (new Query())->select(['id', 'node_id'])->from('world_build')->where(['id' => (new Query())->select(new Expression('MAX([[id]])'))->from('world_build')->where(['node_id' => $ids])
             ->andWhere(['or', ['owner_user_id' => $this->policy->userId()], ['id' => (new Query())->select('build_id')->from('world_build_work')->where(['user_id' => $this->policy->userId()])]])->groupBy('node_id')])->indexBy('node_id')->all($this->db) : [];
-        $liveWork = [];
-        if ($builds) foreach ((new Query())->from('world_build_work')->where(['build_id' => array_map(static function ($build) { return $build->id; }, $builds), 'ended_at' => null])->all($this->db) as $work)
-            $liveWork[$work['build_id']] = ($liveWork[$work['build_id']] ?? 0) + max(0, min(time(), (int)$work['last_seen_at'] + 60) - (int)$work['accounted_at']);
+        $liveWork = $liveSeconds = [];
+        $now = time();
+        if ($builds) foreach ((new Query())->from('world_build_work')->where(['build_id' => array_map(static function ($build) { return $build->id; }, $builds), 'ended_at' => null])->all($this->db) as $work) {
+            $id = (int)$work['build_id'];
+            $limit = \common\modules\world\models\BuildWork::HEARTBEAT_SECONDS;
+            $until = min($now, (int)$work['last_seen_at']) + $limit;
+            $liveWork[$id] = ($liveWork[$id] ?? 0) + max(0, min($now, $until) - (int)$work['accounted_at']);
+            if ($until > $now) $liveSeconds[$id] = max($liveSeconds[$id] ?? 0, $until - $now);
+        }
         $treasuries = (new \common\modules\world\modules\economy\models\domain\TreasuryAvailability($this->db))->forNodes($ids);
         $presence = new WorldPresence($this->db);
         $present = $presence->counts($ids, $this->policy);
         $location = $presence->current($this->policy->userId());
-        $view = new NodeDetailsView($commonModel, $lodging['node_id'] ?? null, $builds, $liveWork, $lastBuilds);
+        $view = new NodeDetailsView($commonModel, $lodging['node_id'] ?? null, $builds, $liveWork, $lastBuilds, $liveSeconds);
         $result = [];
         foreach ($rows as $row) {
             $owned = $this->policy->owns($row);

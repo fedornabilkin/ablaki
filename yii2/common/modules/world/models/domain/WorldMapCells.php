@@ -142,8 +142,12 @@ class WorldMapCells
         if ($action !== 'buy' || $input['use_elixir']) throw new GameError('INVALID_MAP_ACTION', 'Некорректное действие карты.', 422);
         WalletSchema::requireReady($this->db);
         $mapPricing = self::pricing($this->db, (int)$node['id']); $paid = $mapPricing['paid_cells'];
-        $pricing = self::purchasePricing($mapPricing, $input['cells']);
+        $pricing = $survey && $survey->level <= 6 ? $survey->prices($input,$mapPricing)
+            : self::purchasePricing($mapPricing, $input['cells']);
         $price = Money::parse($pricing['total']);
+        if ($price->isZero() && $pricing['curve'] === 'territory') {
+            return ['revisions'=>$revisions,'terms'=>$terms+['price'=>'0.0000','pricing'=>$pricing,'personal_charge'=>'0.0000']];
+        }
         $hierarchy = new EconomyHierarchy($this->db); $payer = $hierarchy->financialNode((int)$node['id']);
         $accounts = $hierarchy->accounts($payer); $budget = $accounts['budget'] ?? null;
         $available = $budget ? (new BudgetSpending($this->db))->available((int)$budget['id']) : Money::parse('0');
@@ -182,23 +186,32 @@ class WorldMapCells
         $bus = new CommandBus($this->db, $this->flags);
         return $bus->execute($user, $key, 'world.map.' . $action, $input, $quote, $revisions,
             function (array $payload, array $terms, string $operation) use ($user, $action, $bus) {
+                $locked = (new \common\modules\world\support\Locks($this->db))->nodes([$payload['node_id']]);
+                $survey = CampSurvey::forNode($this->db,$locked[$payload['node_id']]);
                 $current = $this->prepare($user, $payload, $action);
                 if (CanonicalJson::encode($current['terms']) !== CanonicalJson::encode($terms)) throw new GameError('MAP_PRICE_CHANGED', 'Стоимость ячейки изменилась. Повторите расчёт.');
                 $transfer = null;
                 if ($action === 'buy') {
-                    if (isset($terms['economy_profile_id'])) EconomyPayments::charge($this->db, $user, $terms['payer_node_id'], Money::parse($terms['price']), $payload['top_up'], $operation, 'Покупка ячейки карты');
-                    else {
-                    $gap = Money::parse($terms['personal_charge']);
-                    if (!$gap->isZero()) (new BudgetFunding($this->db))->contribute($user, $terms['payer_node_id'], $gap, 'Покупка ячейки карты', $operation);
-                    $accounts = (new EconomyHierarchy($this->db))->accounts($terms['payer_node_id']);
-                    $spending = new BudgetSpending($this->db); $amount = Money::parse($terms['price']);
-                    $hold = $spending->reserve((int)$accounts['budget']['id'], $amount, 'Покупка ячейки карты', $operation);
-                    $transfer = $spending->pay($hold, $terms['recipient_node_id'], $amount, $operation, 'map_cell_purchase');
+                    if ($terms['price'] !== '0.0000') {
+                        if (isset($terms['economy_profile_id'])) EconomyPayments::charge($this->db, $user, $terms['payer_node_id'], Money::parse($terms['price']), $payload['top_up'], $operation, 'Покупка ячейки карты');
+                        else {
+                            $gap = Money::parse($terms['personal_charge']);
+                            if (!$gap->isZero()) (new BudgetFunding($this->db))->contribute($user, $terms['payer_node_id'], $gap, 'Покупка ячейки карты', $operation);
+                            $accounts = (new EconomyHierarchy($this->db))->accounts($terms['payer_node_id']);
+                            $spending = new BudgetSpending($this->db); $amount = Money::parse($terms['price']);
+                            $hold = $spending->reserve((int)$accounts['budget']['id'], $amount, 'Покупка ячейки карты', $operation);
+                            $transfer = $spending->pay($hold, $terms['recipient_node_id'], $amount, $operation, 'map_cell_purchase');
+                        }
                     }
                     if (empty($payload['path'])) foreach ($payload['cells'] as $i => $point) {
                         $values = ['state' => 'open', 'price' => $terms['pricing']['unit_prices'][$i]['price'],
                             'operation_id' => $operation, 'updated_at' => time()];
                         $location = ['parent_id' => $payload['node_id']] + $point;
+                        if ($survey?->level === 5) {
+                            [$rights,$guard] = $survey->complete($point);
+                            $values += $rights;
+                            $location += $guard;
+                        }
                         $updated = $this->db->createCommand()->update('world_map_cell', $values, $location + ['state' => 'discovered'])->execute();
                         if ($updated !== 1) throw new GameError('MAP_CELL_CHANGED', 'Ячейка изменилась. Обновите карту.');
                     }
@@ -225,6 +238,7 @@ class WorldMapCells
                 $this->db->createCommand()->update('world_node', ['revision' => new Expression('[[revision]]+1'), 'updated_at' => time()], ['id' => $payload['node_id']])->execute();
                 $awards = new WorldRatingAwards($this->db);
                 foreach ($payload['cells'] as $i => $point) {
+                    if ($action === 'buy' && $terms['pricing']['unit_prices'][$i]['price'] === '0.0000') continue;
                     $weight = $action === 'buy' ? WorldRatingPolicy::purchase($terms['pricing']['unit_prices'][$i]['price'])
                         : WorldRatingPolicy::exploration($point['x'], $point['y']);
                     $awards->award($user, $action === 'buy' ? 'purchase' : 'explore',

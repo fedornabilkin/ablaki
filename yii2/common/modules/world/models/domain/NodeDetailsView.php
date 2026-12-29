@@ -12,7 +12,7 @@ final readonly class NodeDetailsView
         'operational_status',
     ];
     private const PUBLIC_FIELDS = [
-        'building_kind', 'settlement_kind', 'population', 'climate', 'plot_kind', 'ordinal', 'unlocked',
+        'building_kind', 'settlement_kind', 'population', 'climate', 'plot_kind', 'resource_kind', 'ordinal', 'unlocked',
     ];
     private const INTEGER_FIELDS = [
         'template_revision_id', 'level', 'condition', 'max_condition', 'area', 'fertility', 'ordinal',
@@ -26,6 +26,7 @@ final readonly class NodeDetailsView
         private array $builds,
         private array $liveWork,
         private array $lastBuilds,
+        private array $liveSeconds = [],
     ) {}
 
     public static function attributes(array $row): array
@@ -58,6 +59,11 @@ final readonly class NodeDetailsView
             $detail['condition'] = BuildStrength::forProject($build, $worked, (int)$row['max_condition']);
             $detail['max_condition'] = (int)$row['max_condition'];
             $detail['repair_active'] = $build->isRepair();
+            // The public map needs an expiry, never a worker's identity or work log.
+            $ttl = $this->liveSeconds[$build->id] ?? 0;
+            if ($ttl > 0 && $worked < (int)$build->required_seconds) {
+                $detail['work_live_seconds'] = min($ttl, (int)$build->required_seconds - $worked);
+            }
         }
         // Only the reader's own or assisted projects are in this batch.
         if (isset($this->lastBuilds[$id])) $detail['last_build_id'] = (int)$this->lastBuilds[$id]['id'];

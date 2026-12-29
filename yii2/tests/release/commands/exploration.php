@@ -23,7 +23,7 @@ return static function (WorldCommandCases $api): void {
     $strip = static fn ($view) => current(array_filter($view['maps'], static fn ($m) => $m['x'] === 1 && $m['y'] === 0));
     economyCheck($survey['level'] === 5 && $strip($survey)['grid'] === '0000000000222000000000000'
         && $read(9001) === null, 'only the owner sees three free cells immediately after exploration');
-    $api->quoted("nodes/$site/map-buy", ['cells' => [$point], 'top_up' => true], $token);
+    require __DIR__.'/../territory-price.php';
     $path = "nodes/$site/map-explore";
     $next = ['x' => 2, 'y' => 0, 'top_up' => false, 'use_elixir' => true];
     $blocked = $api->request("$path-preview", $next, $token, 422);
@@ -51,7 +51,10 @@ return static function (WorldCommandCases $api): void {
         $template = \common\modules\world\models\NodeTemplate::requireOne(['code' => 'forest-plot']);
         $make = static function ($parent, $code, $p) use ($db, $template) {
             $kind = $code === 'survey-one' ? $template : \common\modules\world\models\NodeTemplate::requireOne(['code' => 'mini-storage-level-' . (1 + (int)$parent->hierarchy_level)]);
-            $node = \common\modules\world\models\NodeFactory::create($kind, $parent, 9004, '', $code, $p, 'constructing');
+            $node = \common\modules\world\models\NodeFactory::create($kind, $parent, 9004, '', $code,
+                $code === 'survey-two' ? ['x'=>-2,'y'=>0] : $p, 'constructing');
+            // Recreate a pre-reservation collision without bypassing the normal factory in gameplay.
+            if ($code === 'survey-two') $node->updateAttributes(['position_x'=>0]);
             $node->status = 'active';
             $node->updateAttributes(['status' => 'active']);
             (new \common\modules\world\models\domain\PlacementProvisioner($db))->openObjectMap($node);
@@ -92,7 +95,13 @@ return static function (WorldCommandCases $api): void {
             ->where(['parent_id' => $id])->column($db));
         $counts = $states($child->id);
         economyCheck(($counts['open'] ?? 0) === 3 && ($counts['discovered'] ?? 0) === 2, 'real child inherits explored strip');
+        $check = $db->beginTransaction();
+        try {
+            $r = $api->quoted("nodes/{$child->id}/map-buy",['x'=>1,'y'=>0,'top_up'=>false],$token);
+            economyCheck($r->amount==='0.0000','physical L6 on a paid historic parent has no second fee');
+        } finally { $check->rollBack(); }
         $room = $make($child, 'survey-two', ['x' => 0, 'y' => 0]);
+        require __DIR__.'/../territory-centre.php';
         $counts = $states($room->id);
         economyCheck($counts === ['open'=>25], 'legacy paid interior and free positions are all owned');
         $other = $make($child, 'survey-three', ['x' => -1, 'y' => 0]);

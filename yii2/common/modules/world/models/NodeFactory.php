@@ -23,6 +23,9 @@ final class NodeFactory
         $node->condition = $status === 'constructing' ? 0 : $node->max_condition;
         if ($parent) {
             $position = $cell ?? (new WorldTree($db))->nextPosition((int)$parent->id);
+            if (domain\TerritoryCentre::reserved($db, $parent->getAttributes(), $position['x'], $position['y'])) {
+                throw new \common\modules\world\support\GameError('TERRITORY_CENTRE', 'Центр занят самим объектом.', 422);
+            }
             $node->position_x = $position['x']; $node->position_y = $position['y'];
         }
         if ($template->kind === 'BED') {
