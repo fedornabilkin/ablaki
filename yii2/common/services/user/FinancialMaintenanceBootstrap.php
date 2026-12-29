@@ -18,7 +18,7 @@ final class FinancialMaintenanceBootstrap implements BootstrapInterface
             if (FinancialMaintenance::enterWriter()) return;
             if ($web) {
                 $app->response->headers->set('Retry-After', '60');
-                throw new \yii\web\ServiceUnavailableHttpException('Денежные операции временно недоступны: обновляем кошелёк. Попробуйте позже.');
+                throw new \yii\web\HttpException(503, 'Идёт техническое обслуживание. Повторите действие позже.');
             }
             throw new \RuntimeException('Financial maintenance: scheduled writers are temporarily paused.');
         });
