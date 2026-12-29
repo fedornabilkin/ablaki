@@ -124,11 +124,8 @@ class WorldNodeEditor
         if ($parent && (!$before || (int)$before['node']['parent_id'] !== (int)$v['parent_id']
             || (int)$before['node']['position_x'] !== (int)$v['position_x'] || (int)$before['node']['position_y'] !== (int)$v['position_y']
             || $before['node']['footprint_json'] !== $v['footprint_json'])) {
-            foreach (WorldMapGeometry::cells($v['footprint_json'], $v['position_x'], $v['position_y']) as $cell) {
-                $tree->assertFreePosition((int)$parent['id'], $cell['x'], $cell['y'], $input['id'] ?: null);
-                if ($v['footprint_json'] !== null && !(new Query())->from('world_map_cell')->where(['parent_id' => $parent['id'], 'x' => $cell['x'], 'y' => $cell['y'], 'state' => 'open'])->exists($this->db))
-                    throw new GameError('MAP_CELL_CLOSED', 'Сначала откройте все ячейки полигона.', 422);
-            }
+            PlacementMap::load($this->db, $parent, $input['id'] ?: null, states: $v['footprint_json'] !== null)
+                ->assertFootprint($v['footprint_json'], $v['position_x'], $v['position_y'], $v['footprint_json'] !== null);
         }
         WorldLayout::resize($this->db, (int)$input['id'], $v);
         return ['terms' => ['before' => $before, 'after' => ['node' => $v, 'details' => $d]], 'revisions' => $revisions];

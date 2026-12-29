@@ -33,16 +33,7 @@ class Build extends Record
         $economyTerms = domain\EconomyConstruction::check($template, $user, $input, $onboarding);
         $cell = isset($input['x'], $input['y']) ? ['x' => $input['x'], 'y' => $input['y']]
             : ($onboarding ? null : (new \common\modules\world\models\domain\WorldTree(self::getDb()))->nextPosition((int)$parent->id));
-        if ($cell) {
-            if (domain\TerritoryCentre::reserved(self::getDb(), $parent->getAttributes(), $cell['x'], $cell['y'])) {
-                throw new GameError('TERRITORY_CENTRE', 'Центр занимает сам объект. Выберите другую клетку двора.', 422);
-            }
-            (new \common\modules\world\models\domain\WorldTree(self::getDb()))->assertFreePosition((int)$parent->id, $cell['x'], $cell['y']);
-            // Starter allocation follows nextPosition(): free open or unallocated land only.
-            $state = (new \yii\db\Query())->select('state')->from('world_map_cell')->where(['parent_id' => $parent->id] + $cell)->scalar();
-            if ($state !== 'open' && !($publicStarter && $state === false))
-                throw new GameError('MAP_CELL_CLOSED', 'Сначала исследуйте и откройте выбранную ячейку.', 422);
-        }
+        domain\BuildSite::check($parent, $cell, $publicStarter);
         $budget = Money::parse($input['labor_budget']);
         $minimumEnabled = (domain\EconomyRuntime::current(self::getDb())['profile']['construction']['minimum_budgets'] ?? false) === true;
         $minimum = $minimumEnabled && !$onboarding ? Money::parse($template->minimumLaborBudget((int)$parent->hierarchy_level + 1)) : Money::parse('0');

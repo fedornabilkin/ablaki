@@ -18,12 +18,12 @@ class PlacementProvisioner
         $rows = (new Query())->select(['i.*', 's.owner_user_id'])->from(['i' => 'craft_inventory'])->innerJoin(['s' => 'craft_storage'], 's.id=i.storage_id')
             ->where(['s.node_id' => $node, 's.kind' => 'placement', 's.status' => 'active'])->andWhere(['>', 'i.item_quantity', 0])->orderBy(['i.slot' => SORT_ASC])->all($this->db);
         $definitions = $this->db->schema->getTableSchema('craft_item') ? (new Query())->from('craft_item')->where(['id' => array_column($rows, 'item_id')])->indexBy('id')->all($this->db) : [];
-        $properties = \common\modules\world\modules\craft\models\domain\ItemCharacteristics::batch($this->db, array_values($definitions));
+        $profiles = \common\modules\world\modules\craft\models\domain\ItemProfile::batch($this->db, $definitions);
+        $properties = \common\modules\world\modules\craft\models\domain\ItemCharacteristics::describe($definitions, $profiles);
         $units = $this->db->schema->getTableSchema('craft_equipment_instance') ? (new Query())->from('craft_equipment_instance')->where(['inventory_id' => array_column($rows, 'id'), 'status' => 'active'])->all($this->db) : [];
         $durability = [];
         foreach ((new \common\modules\world\modules\craft\models\domain\EquipmentExposure($this->db))->projectedBatch($units) as $unit) $durability[$unit['inventory_id']] = $unit;
         $containers = $this->db->schema->getTableSchema('craft_container') ? (new Query())->from('craft_container')->where(['id' => array_column($rows, 'id')])->indexBy('id')->all($this->db) : [];
-        $lodgingItems = $this->db->schema->getTableSchema('world_furnishing_rule') ? (new Query())->select('item_id')->from('world_furnishing_rule')->where(['item_id' => array_column($rows, 'item_id'), 'lodging' => 1])->column($this->db) : [];
         $result = []; $width = (int)$location['map_width'];
         foreach ($rows as $row) {
             $index = (int)$row['slot'] - 1;
@@ -37,7 +37,7 @@ class PlacementProvisioner
                 $traits = $properties[$item['id']];
                 if (isset($durability[$row['id']])) $traits[] = ['label' => 'Прочность', 'value' => $durability[$row['id']]['durability'] . ' / ' . $durability[$row['id']]['max_durability']];
                 if (isset($containers[$row['id']])) $traits[] = ['label' => 'Прочность', 'value' => $containers[$row['id']]['durability'] . ' / ' . $containers[$row['id']]['max_durability']];
-                $cell += ['item_id' => (int)$item['id'], 'lodging' => in_array((int)$item['id'], array_map('intval', $lodgingItems), true), 'name' => trim($item['name']), 'icon' => trim($item['icon']), 'description' => mb_substr(trim($item['description'] ?? ''), 0, 2000), 'quantity' => (int)$row['item_quantity'], 'characteristics' => $traits,
+                $cell += ['item_id' => (int)$item['id'], 'lodging' => $profiles[$item['id']]->lodging, 'name' => trim($item['name']), 'icon' => trim($item['icon']), 'description' => mb_substr(trim($item['description'] ?? ''), 0, 2000), 'quantity' => (int)$row['item_quantity'], 'characteristics' => $traits,
                     'inventory_id' => $user > 0 && (int)$row['owner_user_id'] === $user ? (int)$row['id'] : null,
                     'storage_id' => $user > 0 && (int)$row['owner_user_id'] === $user ? (int)$row['storage_id'] : null];
             }

@@ -3,6 +3,8 @@ namespace common\modules\world\apiControllers;
 
 use common\modules\world\models\TemplateSearch;
 use common\modules\world\models\Node;
+use common\modules\world\models\domain\BuildSite;
+use common\modules\world\support\GameError;
 use Yii;
 
 class TemplateApiController extends CoreController
@@ -11,6 +13,7 @@ class TemplateApiController extends CoreController
     {
         $parent = $this->id(Yii::$app->request->get('parent_id'));
         $node = Node::readable($parent, (int)Yii::$app->user->id);
+        $cell = BuildSite::point(Yii::$app->request->queryParams);
         $provider = (new TemplateSearch())->search(Yii::$app->request->queryParams, $parent, Yii::$app->request->get('catalog') === '1');
         $allowed = (new \common\modules\world\models\domain\CommonNodePolicy())->permitsChild($node->getAttributes())
             ? array_map('intval', (new \yii\db\Query())->select('template_id')->from('world_template_parent')->where(['parent_template_id' => $node->template_id])->column()) : [];
@@ -22,6 +25,14 @@ class TemplateApiController extends CoreController
         $names = \common\modules\world\modules\craft\models\CraftItem::find()->select(['name', 'code'])->where(['code' => array_keys($codes)])->indexBy('code')->asArray()->all();
         $economy = \common\modules\world\models\domain\EconomyRuntime::current(Node::getDb());
         $owned = (int)$node->owner_user_id === (int)Yii::$app->user->id && $node->status === 'active';
+        $siteError = null;
+        if ($owned) {
+            try { BuildSite::check($node, $cell); }
+            catch (GameError $error) {
+                if (!in_array($error->reason, ['INVALID_PARENT', 'MAP_CELL_CLOSED', 'MAP_CELL_OCCUPIED', 'TERRITORY_CENTRE', 'OUTSIDE_MAP'], true)) throw $error;
+                $siteError = $error->getMessage();
+            }
+        }
         $availability = $owned ? \common\modules\world\models\BuildRequirements::catalogAvailability((int)Yii::$app->user->id, $parent, $templates) : [];
         $items = []; $rate = \common\modules\world\models\WorldTime::rate((int)$node->root_id);
         $level = (int)$node->hierarchy_level + 1;
@@ -37,8 +48,9 @@ class TemplateApiController extends CoreController
             $item['minimum_labor_budget'] = $template->minimumLaborBudget((int)$node->hierarchy_level + 1);
             $item += $owned ? $availability[(int)$template->id]
                 : ['available' => false, 'unavailable_reason' => $node->status !== 'active' ? 'Сначала завершите строительство.' : 'Требуются права владельца.'];
-            $item['compatible'] = in_array((int)$template->id, $allowed, true);
+            $item['compatible'] = $template->permits($node, $allowed);
             if (!$item['compatible']) { $item['available'] = false; $item['unavailable_reason'] = 'Этот объект нельзя построить в выбранной ноде.'; }
+            elseif ($siteError !== null) { $item['available'] = false; $item['unavailable_reason'] = $siteError; }
             $items[] = $item;
         }
         return ['items' => $items, '_meta' => ['totalCount' => $provider->getTotalCount(), 'pageCount' => $provider->pagination->pageCount,

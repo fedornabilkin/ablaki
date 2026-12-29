@@ -66,11 +66,8 @@ class WorldTree
         WorldLayout::resize($this->db, 0, $row);
         if (!in_array($row['visibility'], ['public', 'private'], true)) throw new GameError('INVALID_VISIBILITY', 'Некорректная видимость.', 422);
         foreach (['position_x', 'position_y', 'position'] as $field) if (!is_int($row[$field]) || abs($row[$field]) > 1000000) throw new GameError('INVALID_POSITION', 'Некорректная позиция.', 422);
-        if ($parent) foreach (WorldMapGeometry::cells($row['footprint_json'], (int)$row['position_x'], (int)$row['position_y']) as $cell) {
-            $this->assertFreePosition((int)$parent['id'], $cell['x'], $cell['y']);
-            if ($row['footprint_json'] !== null && !(new Query())->from('world_map_cell')->where(['parent_id' => $parent['id'], 'x' => $cell['x'], 'y' => $cell['y'], 'state' => 'open'])->exists($this->db))
-                throw new GameError('MAP_CELL_CLOSED', 'Сначала откройте все ячейки полигона.', 422);
-        }
+        if ($parent) PlacementMap::load($this->db, $parent, states: $row['footprint_json'] !== null)
+            ->assertFootprint($row['footprint_json'], (int)$row['position_x'], (int)$row['position_y'], $row['footprint_json'] !== null);
         $this->db->createCommand()->insert('world_node', $row)->execute(); $id = (int)$this->db->getLastInsertID();
         if ($parent && !($type === 'BED' && empty($details['unlocked']))) {
             $where = ['parent_id' => (int)$parent['id'], 'x' => $row['position_x'], 'y' => $row['position_y']];
@@ -96,31 +93,19 @@ class WorldTree
     }
     public function assertFreePosition(int $parent, int $x, int $y, ?int $except = null, bool $checkEquipment = true): void
     {
-        WorldLayout::assertCell($this->get($parent), $x, $y);
-        $query = (new Query())->select(['id', 'position_x', 'position_y', 'footprint_json'])->from('world_node')->where(['parent_id' => $parent])->andWhere(['<>', 'status', 'archived']);
-        if ($except !== null) $query->andWhere(['<>', 'id', $except]);
-        foreach ($query->all($this->db) as $row)
-            if (WorldMapGeometry::covers($row['footprint_json'], (int)$row['position_x'], (int)$row['position_y'], $x, $y))
-                throw new GameError('MAP_CELL_OCCUPIED', 'В этих координатах уже расположен объект.', 422);
-        if ($checkEquipment) foreach ((new PlacementProvisioner($this->db))->equipmentCells($parent) as $cell)
-            if ($cell['x'] === $x && $cell['y'] === $y) throw new GameError('MAP_CELL_OCCUPIED', 'Ячейка занята оборудованием.', 422);
+        // Surveying beneath equipment is independent of installing a new object.
+        PlacementMap::load($this->db, $this->get($parent), $except, $checkEquipment, states: false, reserveCentre: false)
+            ->assertFree($x, $y);
     }
     public function nextPosition(int $parent): array
     {
-        $bounds = $this->get($parent); $occupied = [];
-        if (TerritoryCentre::reserved($this->db,$bounds,0,0)) $occupied["0:0"] = true;
-        foreach ((new PlacementProvisioner($this->db))->equipmentCells($parent) as $cell) $occupied[$cell['x'] . ':' . $cell['y']] = true;
-        foreach ((new Query())->select(['position_x', 'position_y', 'footprint_json'])->from('world_node')->where(['parent_id' => $parent])->andWhere(['<>', 'status', 'archived'])->all($this->db) as $row)
-            foreach (WorldMapGeometry::cells($row['footprint_json'], (int)$row['position_x'], (int)$row['position_y']) as $cell)
-                $occupied[$cell['x'] . ':' . $cell['y']] = true;
-        $known = [];
-        foreach ((new Query())->select(['x', 'y', 'state'])->from('world_map_cell')->where(['parent_id' => $parent])->all($this->db) as $cell)
-            $known[$cell['x'] . ':' . $cell['y']] = $cell['state'];
+        $bounds = $this->get($parent);
+        $map = PlacementMap::load($this->db, $bounds);
         $best = null; $score = null;
         for ($y = (int)$bounds['map_origin_y']; $y < (int)$bounds['map_origin_y'] + (int)$bounds['map_height']; $y++)
             for ($x = (int)$bounds['map_origin_x']; $x < (int)$bounds['map_origin_x'] + (int)$bounds['map_width']; $x++) {
-                if (isset($occupied[$x . ':' . $y])) continue;
-                $state = $known[$x . ':' . $y] ?? null;
+                if ($map->occupied($x, $y)) continue;
+                $state = $map->state($x, $y);
                 if ($state !== null && $state !== 'open') continue;
                 $candidate = [$state === 'open' ? 0 : 1, max(abs($x), abs($y)), abs($x) + abs($y), $y, $x];
                 if ($score === null || $candidate < $score) { $score = $candidate; $best = compact('x', 'y'); }
