@@ -426,6 +426,8 @@ try {
     $fund((int)$garden->id, '5');
     $q = $workerCrop->preview($workerUser,'dig',$input);
     $digKey = bin2hex(random_bytes(16));
+    economyReject(fn()=>$workerCrop->execute($workerUser,'dig',$input,$digKey,$q['quote_id'],(array)$q['expected_revisions']),'TRAVEL_REQUIRED');
+    $db->createCommand()->upsert('world_presence',['user_id'=>$workerUser,'node_id'=>$hiredBed,'seen_at'=>time(),'revision'=>1],['node_id'=>$hiredBed])->execute();
     $dig = $workerCrop->execute($workerUser,'dig',$input,$digKey,$q['quote_id'],(array)$q['expected_revisions']);
     economyCheck($q['terms']['worker_reward_cr']==='0.0000' && $workerCrop->execute($workerUser,'dig',$input,$digKey,$q['quote_id'],(array)$q['expected_revisions'])===$dig
         && (float)(new Query())->select('credit')->from('persone')->where(['user_id'=>$workerUser])->scalar($db)===2.0 && $total()===$initialTotal,

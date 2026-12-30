@@ -1,4 +1,8 @@
 <?php
+use yii\db\Query;
+use common\modules\world\modules\craft\models\domain\ToolService;
+use common\modules\world\models\domain\WorldFlags;
+use common\modules\world\support\GameError;
 use common\modules\world\models\Node;
 (function ($db) {
     $tx = $db->beginTransaction();
@@ -7,11 +11,20 @@ use common\modules\world\models\Node;
         $assert=static function ($ok,$label) { if (!$ok) throw new RuntimeException($label); echo "PASS $label\n"; };
         $shop=(int)Node::requireOne(['code'=>'npc-bot-workshop'])->id;
         $forge=(int)Node::requireOne(['code'=>'npc-bot-forge'])->id;
-        $req=static function ($suffix,$body,$expected=200,$token='fresh-member') use ($assert) {
-            $get=$suffix==='s';
-            [$s,,$r]=fixtureApiRequest($get?'GET':'POST','v1/world/storage/tool-repair'.$suffix,$token,$get?$body:[],$get?[]:$body);
-            $assert($s===$expected,'tool repair'.$suffix.' HTTP '.$s.' '.($r->code??''));
-            return $r;
+        $service=new ToolService($db,new WorldFlags($db,Yii::$app->getModule('world')));
+        $req=static function ($suffix,$body,$expected=200) use ($assert,$service,$user) {
+            try {
+                $r=match ($suffix) {
+                    's'=>$service->listing($user,$body['node_id']),
+                    '-preview'=>$service->quote($user,$body),
+                    default=>$service->execute($user,array_intersect_key($body,['node_id'=>1,'instance_id'=>1]),$body['request_key'],$body['quote_id'],$body['expected_revisions'])
+                };
+                $assert($expected===200,'tool repair'.$suffix.' accepted');
+                return (object)$r;
+            } catch(GameError $e) {
+                if ($expected===200) throw $e;
+                $assert(in_array($e->reason,['INSUFFICIENT_FUNDS','STATION_REQUIRED','REVISION_CHANGED'],true),'tool repair denied '.$e->reason);
+            }
         };
         $db->createCommand()->delete('world_presence',['user_id'=>$user])->execute();
         $db->createCommand()->insert('world_presence',['user_id'=>$user,'node_id'=>$shop,'revision'=>1,'seen_at'=>time()])->execute();

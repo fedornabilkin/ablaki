@@ -357,6 +357,7 @@ try {
             $args = ['bed_id'=>(int)$bed->id];
             $quote = $garden->preview($freshUser,'harvest',$args);
             $keyOffer = bin2hex(random_bytes(16));
+            $db->createCommand()->upsert('world_presence',['user_id'=>$freshUser,'node_id'=>$args['bed_id'],'seen_at'=>time(),'revision'=>1],['node_id'=>$args['bed_id']])->execute();
             $collect = static fn()=>$garden->execute($freshUser,'harvest',$args,$keyOffer,$quote['quote_id'],(array)$quote['expected_revisions']);
             $before = (float)(new Query())->from('persone')->where(['user_id'=>$freshUser])->select('credit')->scalar($db);
             $firstReceipt = $collect();
@@ -390,6 +391,7 @@ try {
             $wallet = static fn() => \common\modules\world\modules\economy\value\Money::parse((string)(new Query())->select('credit')->from('persone')->where(['user_id'=>$freshUser])->scalar($db));
             $beforeWallet = $wallet();
             $harvestKey = bin2hex(random_bytes(16));
+            $db->createCommand()->upsert('world_presence',['user_id'=>$freshUser,'node_id'=>$args['bed_id'],'seen_at'=>time(),'revision'=>1],['node_id'=>$args['bed_id']])->execute();
             $collect = static fn() => $garden->execute($freshUser,'harvest',$args,$harvestKey,$quote['quote_id'],(array)$quote['expected_revisions']);
             $receipt = $collect();
             economyCheck($receipt === $collect() && $amount($pack['id']) === $beforeBag && $amount($storeId) === $beforeStore + $qty
