@@ -70,9 +70,10 @@ use yii\db\Query;
             $rule = (new RequirementEvaluator($db))->evaluate($user,['type'=>'achievement','achievement_id'=>$badge]);
             economyCheck($rule['allowed']===$worked, 'profession requirement follows the earned mark');
         }
+        economyCheck(count((new WorldAchievements($db,$flags,new WorldAccessPolicy(9004)))->listing(9004,1,'FIRST_CONSTRUCTION','earned')['items'])===1, 'catalogue matches a case-insensitive code');
         $center = new NotificationCenter($db);
         $notice = $center->page(9004,1,'Первая постройка','unread','progression')['items'][0];
-        economyCheck($notice['target']===null && $notice['achievement_code']===FirstConstruction::CODE, 'new inbox hint remains compatible with old clients');
+        economyCheck($notice['target']===null && $notice['event_code']==='ACHIEVEMENT_UNLOCKED' && $notice['achievement_code']===FirstConstruction::CODE, 'new inbox hint remains compatible with old clients');
         $tx = $db->beginTransaction();
         $wrong = (int)$q('game_actor')->select('id')->where(['user_id'=>9010])->scalar($db);
         try {

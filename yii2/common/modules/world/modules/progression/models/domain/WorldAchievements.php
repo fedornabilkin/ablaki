@@ -34,7 +34,10 @@ class WorldAchievements
             $this->flags->requireFlag('world_read');
             $actor = (new Query())->select('id')->from('game_actor')->where(['user_id' => $user, 'kind' => 'player'])->scalar($this->db);
             $query = (new Query())->select(['a.id', 'a.code', 'a.name', 'e.earned_at'])->from(['a' => 'achievement'])->leftJoin(['e' => 'actor_achievement'], '[[e.achievement_id]]=[[a.id]] AND [[e.actor_id]]=:actor', [':actor' => $actor ? (int)$actor : 0]);
-            if ($search !== '') $query->andWhere(['or', ['like', 'a.code', $search], ['like', 'a.name', $search]]);
+            if ($search !== '') {
+                $match = $this->db->driverName === 'pgsql' ? 'ilike' : 'like';
+                $query->andWhere(['or', [$match, 'a.code', $search], [$match, 'a.name', $search]]);
+            }
             if ($status === 'earned') $query->andWhere(['not', ['e.earned_at' => null]]);
             if ($status === 'missing') $query->andWhere(['e.earned_at' => null]);
             $pagination = new ListPage($page);

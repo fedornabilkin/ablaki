@@ -41,7 +41,7 @@ class NotificationCenter
     {
         if ($row['notification_type'] === 'progression' && $row['source_type'] === ConstructionFinished::TYPE) {
             // Legacy clients reject unknown URLs. New clients recognise this optional code.
-            return WorldNotificationView::present($row) + ['target'=>null,
+            return WorldNotificationView::present($row) + ['target'=>null, 'event_code'=>'ACHIEVEMENT_UNLOCKED',
                 'achievement_code'=>\common\modules\world\modules\progression\models\domain\FirstConstruction::CODE];
         }
         if ($row['notification_type'] === 'absence') {
