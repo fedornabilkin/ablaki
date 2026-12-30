@@ -19,6 +19,9 @@ class StorageController extends LegacyController
     }
     public function actionStorages(): array
     {
+        if (Yii::$app->request->get('scope') === 'reachable') {
+            return (new WorldStorage(Yii::$app->db, $this->flags()))->reachable((int)Yii::$app->user->id);
+        }
         $node = Yii::$app->request->get('node_id');
         return (new WorldStorage(Yii::$app->db, $this->flags()))->list((int)Yii::$app->user->id, $node === null ? null : $this->id($node));
     }
@@ -30,9 +33,19 @@ class StorageController extends LegacyController
     {
         $body = Yii::$app->request->bodyParams;
         if (!is_array($body)) throw new GameError('INVALID_COMMAND', 'Некорректное действие.', 422);
+        $fields = ['source_storage_id', 'destination_storage_id'];
         $payload = [];
-        foreach (['inventory_id', 'source_storage_id', 'destination_storage_id', 'position', 'quantity'] as $field) $payload[$field] = $this->id($body[$field] ?? null);
-        $payload['instance_id'] = ($body['instance_id'] ?? null) === null ? null : $this->id($body['instance_id']);
+        if (array_key_exists('mode', $body)) {
+            if (!in_array($body['mode'], ['stack', 'all'], true)) throw new GameError('INVALID_COMMAND', 'Неизвестный способ переноса.', 422);
+            $payload['mode'] = $body['mode'];
+            if ($body['mode'] === 'stack') $fields[] = 'inventory_id';
+            $keys = $preview ? [] : ['request_key', 'quote_id', 'expected_revisions'];
+            if (array_diff(array_keys($body), $fields, ['mode'], $keys)) throw new GameError('INVALID_COMMAND', 'Лишние параметры переноса.', 422);
+        } else {
+            array_push($fields, 'inventory_id', 'position', 'quantity');
+            $payload['instance_id'] = ($body['instance_id'] ?? null) === null ? null : $this->id($body['instance_id']);
+        }
+        foreach ($fields as $field) $payload[$field] = $this->id($body[$field] ?? null);
         $service = new WorldStorage(Yii::$app->db, $this->flags()); $user = (int)Yii::$app->user->id;
         if ($preview) return $service->preview($user, $payload);
         if (!is_string($body['request_key'] ?? null) || !is_string($body['quote_id'] ?? null) || !is_array($body['expected_revisions'] ?? null)) throw new GameError('INVALID_COMMAND', 'Требуется подтверждённый расчёт.', 422);

@@ -29,6 +29,49 @@ try {
         $db->createCommand()->insert('craft_inventory', ['user_id' => $freshUser, 'storage_id' => $storage, 'container_id' => null, 'item_id' => $item['id'], 'item_quantity' => $quantity, 'slot' => $position])->execute();
         return (int)$db->getLastInsertID();
     };
+    // No map placement or remote stockpile can be used as an automatic destination.
+    $auto = $db->beginTransaction();
+    try {
+        $expectFailure = static function (string $reason, callable $run): void {
+            try { $run(); }
+            catch (\common\modules\world\support\GameError $error) {
+                economyCheck($error->reason === $reason, $reason);
+                return;
+            }
+            throw new RuntimeException('Expected ' . $reason);
+        };
+        $headers = $api->reachable($freshUser)['items'];
+        economyCheck(in_array($stock['id'], array_column($headers, 'id'), true)
+            && !array_diff(array_column($headers, 'kind'), ['backpack', 'stockpile']), 'physical campsite lists active warehouses and backpack');
+        $db->createCommand()->update('craft_item', ['stack_size' => 100], ['id' => $stone['id']])->execute();
+        $source = $insert((int)$backpack['id'], $capacity + 10, $stone, 50);
+        $insert($stock['id'], 2, $stone, 90);
+        $insert($stock['id'], 4, $stone, 95);
+        $counts = static fn() => array_map('intval', array_column($inventory->rows($stock['id']), 'item_quantity', 'slot'));
+        $one = ['mode' => 'stack', 'inventory_id' => $source, 'source_storage_id' => (int)$backpack['id'], 'destination_storage_id' => $stock['id']];
+        $all = ['mode' => 'all', 'source_storage_id' => $stock['id'], 'destination_storage_id' => (int)$backpack['id']];
+        $send = static function ($payload, $quote, $key) use ($api, $freshUser) {
+            return $api->transfer($freshUser, $key, $payload, $quote['quote_id'], (array)$quote['expected_revisions']);
+        };
+        rejectsCraft(static fn() => $api->preview(9002, $one), 'a visitor cannot move another player’s stack');
+        $first = $api->preview($freshUser, $one);
+        $other = $api->preview($freshUser, $one);
+        $key = bin2hex(random_bytes(16));
+        $done = $send($one, $first, $key);
+        economyCheck($done['quantity'] === 50 && $done['remaining_quantity'] === 0 && $counts() === [1 => 35, 2 => 100, 4 => 100],
+            '90 + 95 + 50 tops up both occupied slots before allocating the first free slot');
+        economyCheck($send($one, $first, $key) === $done, 'loss of a response does not move a stack twice');
+        $expectFailure('REVISION_CHANGED', static fn() => $send($one, $other, bin2hex(random_bytes(16))));
+        $used = array_column($inventory->rows((int)$backpack['id']), 'slot');
+        $open = array_values(array_diff(range(1, $capacity), $used));
+        economyCheck(count($open) >= 2, 'two free backpack slots for the return test');
+        foreach ($open as $i => $slot) $insert((int)$backpack['id'], $slot, $i === 0 ? $stone : $plank, $i === 0 ? 50 : 1);
+        $available = array_sum(array_map(static fn($r) => $r['item_id'] == $stone['id'] ? max(0, 100 - (int)$r['item_quantity']) : 0, $inventory->rows((int)$backpack['id'])));
+        $done = $send($all, $api->preview($freshUser, $all), bin2hex(random_bytes(16)));
+        economyCheck($done['quantity'] === $available && $done['remaining_quantity'] === 235 - $available
+            && array_sum($counts()) === 235 - $available, 'bulk return combines multiple rows into one slot and leaves the rest in storage');
+        $expectFailure('NO_FIT', static fn() => $api->preview($freshUser, $all));
+    } finally { $auto->rollBack(); }
     // Fill only empty slots, preserving the existing starter inventory and equipment.
     $occupied = array_column($inventory->rows((int)$backpack['id']), 'slot');
     for ($position = 1; $position <= $capacity; $position++) {
