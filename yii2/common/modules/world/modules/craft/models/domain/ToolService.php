@@ -124,7 +124,7 @@ final class ToolService
             $p['wear']->restore($input['instance_id'],$p['damage'],time());
             (new MarketSettlement($this->db))->pay($user,(int)$p['shop']->owner_user_id,$p['cost'],$operation,'tool-repair','Ремонт инструмента','tool_repair');
             $bus->emit($operation,$user,'tool.repaired',['instance_id'=>$input['instance_id']]);
-            return WorldChanges::affected([$input['node_id']],[(int)$p['unit']['storage_id']]) + ['restored'=>$accepted['maximum']];
+            return WorldChanges::affected([$input['node_id']],[(int)$p['unit']['storage_id']]) + ['restored'=>$accepted['maximum'],'restored_instance_id'=>$input['instance_id']];
         });
     }
 }
