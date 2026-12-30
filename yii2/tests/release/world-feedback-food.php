@@ -1,6 +1,7 @@
 <?php
 /** Full disposable world fixture; never loads the application database configuration. */
 require __DIR__ . '/world-interaction.php';
+require_once __DIR__ . '/find-resolution.php';
 
 use WorldInteractionFixture\Clock;
 use common\modules\world\models\{Command, Node, NodeFactory, NodeTemplate};
@@ -622,6 +623,9 @@ try {
     economyCheck(count($projects) === 3 && array_reduce($projects, static function ($ok, $build) { return $ok && $build->status === 'building'; }, true)
         && \common\modules\world\models\BuildRequirements::availability($freshUser, $siteId, $definition)['available'], 'three pending placements and the catalog remain available before any project is completed');
     economyCheck($materialQuantity() === $materialBefore - 30, 'every pending project consumes its own accepted materials on placement');
+    $jobType = \common\modules\world\models\domain\WorldFinds::JOB;
+    $db->createCommand()->update('world_find_policy', ['find_percent' => 100, 'loss_percent' => 0], ['id' => 1])->execute();
+    $db->createCommand()->update('game_job', ['status' => 'done'], ['type' => $jobType])->execute();
     $project = $projects[0]; $at = time();
     foreach ([$freshUser => 20, $helpers[0] => 30, $helpers[1] => 50] as $builder => $seconds) {
         \common\modules\world\models\BuildWork::start($project, $builder);
@@ -646,11 +650,29 @@ try {
         $view = (new \common\modules\world\models\domain\WorldQuery($db, new \common\modules\world\models\domain\WorldAccessPolicy($helper)))->node((int)$project->node_id);
         economyCheck(((array)$view['details'])['last_build_id'] === (int)$project->id, 'the completed node snapshot retains the helper result panel');
     }
+    $rolls = $db->beginTransaction();
+    try {
+        // This fixture builds in the older world. Only deliver while that world is active.
+        $db->createCommand()->update('world_registry', ['active_world_id' => Node::requireOne($siteId)->root_id], ['id' => 1])->execute();
+        $findQueue = new \common\modules\world\support\JobQueue($db);
+        $position = (new \common\modules\world\models\domain\WorldWalk($db))->anchor($siteId);
+        $builders = array_fill_keys([$freshUser, $helpers[0], $helpers[1]], true);
+        while ($claim = $findQueue->claim([$jobType])) {
+            $actor = (int)$claim['owner_user_id'];
+            economyCheck(isset($builders[$actor]) && $claim['business_key'] === "build:$project->id:$actor",
+                'joint build credits each actual participant once after late heartbeats');
+            unset($builders[$actor]);
+            checkFindDelivery($db, $claim, $siteId, $position);
+        }
+        economyCheck(!$builders, 'owner and both paid helpers have received their individual rolls');
+    } finally { $rolls->rollBack(); }
     $second = $projects[1]; \common\modules\world\models\BuildWork::start($second, $helpers[0]);
     $db->createCommand()->update('world_build_work', ['accounted_at' => $at - 60, 'last_seen_at' => $at - 60], ['build_id' => $second->id])->execute();
     $cancelKey = bin2hex(random_bytes(16));
     $cancel = static function () use ($freshUser, $second, $cancelKey) { return Command::run($freshUser, $cancelKey, 'world.build.cancel', ['build_id' => (int)$second->id], static function ($op) use ($second) { $build = \common\modules\world\models\Build::requireOne($second->id); $build->finish($op, true); return ['build' => $build->toArray()]; }); };
     $cancelled = $cancel(); $second->refresh();
+    economyCheck(!(new Query())->from('game_job')->where(['type' => $jobType])
+        ->andWhere(['like', 'business_key', "build:$second->id:%", false])->exists($db), 'cancelled construction never rolls a find');
     economyCheck($second->result()['paid_cr'] === '6.0000' && $second->result()['released_cr'] === '4.0000' && $second->result()['object_price_cr'] === '5.0000', 'cancellation pays completed helper work, releases unused labor funds and keeps the paid object price');
     economyCheck($cancel() === $cancelled && $materialQuantity() === $materialBefore - 23 && $second->result()['material_refund_percent'] === 70, 'cancelling one of three projects returns exactly seven of ten logs once and never returns all consumed materials');
     $third = $projects[2]; $helper = $helpers[1];

@@ -284,6 +284,18 @@ class WorldActivity
         $rows = $reset || $after === $snapshot ? [] : $query->limit(31)->all($this->db);
         $more = count($rows) > 30; $rows = array_slice($rows, 0, 30);
         $items = array_map([$this,'present'],$rows);
+        if ($scope === 'personal' && $rows) {
+            $finds = array_filter($rows, static fn($row) => in_array($row['event_type'], WorldFinds::EVENTS, true));
+            $places = (new WorldFinds($this->db))->visiblePlaces($user, array_column($finds, 'node_id'));
+            foreach ($finds as $index => $row) {
+                $id = (int)$row['node_id'];
+                $allowed = isset($places[$id]) && ($items[$index]['node_id'] ?? null) === $id;
+                $items[$index]['map_node_id'] = $allowed ? $id : null;
+                $items[$index]['node_name'] = $allowed ? $places[$id] : '';
+                // Older clients require a positive node_id even for a text-only event.
+                if (!$allowed) $items[$index]['node_id'] = (int)$row['world_id'];
+            }
+        }
         if ($scope === 'chronicle' && $rows) {
             $targets = (new PublicAtlas($this->db))->storyTargets($world, array_column($rows, 'node_id'));
             foreach ($items as $index => $story) {

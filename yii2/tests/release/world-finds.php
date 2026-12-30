@@ -58,7 +58,11 @@ try {
     economyCheck(in_array($fact['code'], ['classic-water','classic-herb','classic-log'], true) && (int)$job['available_at'] === $ticket['current']['journey']['arrives_at'], 'camp roll waits for arrival and uses only camp resources');
     $presence->visit($freshUser, $forest, 101, true);
     economyCheck($lookup(101) === $job, 'heartbeat never rerolls the result');
+    $queue = new JobQueue($db);
+    $db->createCommand()->update('game_job', ['available_at' => time()-1], ['id' => $job['id']])->execute();
+    $cancelledClaim = $queue->claim([WorldFinds::JOB]);
     $presence->visit($freshUser, $dump, 101, false);
+    economyCheck(!$queue->perform($cancelledClaim, [$finds, 'perform']), 'a cancelled destination cannot be delivered by an earlier worker');
     economyCheck($lookup(101)['status'] === 'done' && !$lookup(102), 'changing destination in transit cancels the undelivered find');
     $arrive($freshUser, $city);
     $db->createCommand()->update('world_presence', ['revision' => 200], ['user_id' => $freshUser])->execute();
@@ -66,17 +70,20 @@ try {
     $job = $lookup(201);
     economyCheck(in_array(json_decode($job['payload_json'], true)['code'], ['classic-plank','classic-rope','classic-bottle'], true), 'city trip uses the crafting pool');
     $db->createCommand()->update('game_job', ['available_at' => time()-1], ['id' => $job['id']])->execute();
-    $queue = new JobQueue($db);
-    $claim = $queue->claim([WorldFinds::JOB]);
-    economyCheck($queue->perform($claim, [$finds, 'perform']) && !$queue->perform($claim, [$finds, 'perform']), 'one arrival settles only once');
+    $expired = $queue->claim([WorldFinds::JOB]);
+    $db->createCommand()->update('game_job', ['lease_until' => time()-1], ['id' => $expired['id']])->execute();
+    $claim = (new JobQueue($db))->claim([WorldFinds::JOB]);
+    economyCheck($claim['id'] === $expired['id'] && !$queue->perform($expired, [$finds, 'perform']), 'restart fences the old worker');
+    checkFindDelivery($db, $claim, $dump, (new WorldWalk($db))->anchor($dump), 'world.item.found');
     $arrive($freshUser, $city);
     $db->createCommand()->update('world_presence', ['revision' => 210], ['user_id' => $freshUser])->execute();
     $presence->visit($freshUser, $node('south-city'), 210, false);
     economyCheck(!$lookup(211), 'even 100% chance produces no new items between cities');
     $policy(0, 0);
     $arrive($freshUser, $dump);
-    $presence->visit($freshUser, $city, 100, false);
-    economyCheck($lookup(101)['status'] === 'done', 'zero chance creates no new reward');
+    $db->createCommand()->update('world_presence', ['revision' => 300], ['user_id' => $freshUser])->execute();
+    $presence->visit($freshUser, $city, 300, false);
+    economyCheck(!$lookup(301), 'zero chance creates no new reward');
 
     $arrive($freshUser, $dump);
     $arrive($other, $city);
@@ -196,18 +203,44 @@ try {
     $fullBag = $db->beginTransaction();
     try {
         $db->createCommand()->update('craft_inventory', ['item_quantity' => $log['stack_size']], ['storage_id' => $pack['id'], 'item_id' => $log['id']])->execute();
-        $finds->perform(['node_id' => $camp, 'position' => (new WorldWalk($db))->anchor($camp), 'code' => 'classic-log', 'loss' => null], ['owner_user_id' => $other]);
-        economyCheck($q('world_ground_item')->where(['node_id' => $camp])->exists($db) &&
-            $q('world_activity')->where(['user_id' => $other, 'event_type' => 'world.item.left', 'scope' => 'personal'])->exists($db),
-            'a find that cannot fit remains on the ground and is recorded privately');
+        $position = (new WorldWalk($db))->anchor($camp);
+        $queue->enqueue(WorldFinds::JOB, 'fixture:full', ['node_id' => $camp, 'position' => $position,
+            'occurred_at' => time(), 'code' => 'classic-log', 'loss' => null], $other);
+        checkFindDelivery($db, $queue->claim([WorldFinds::JOB]), $camp, $position, 'world.item.left');
     } finally { $fullBag->rollBack(); }
     $presence->visit($other, $node('south-city'),100,false);
     $job = (clone $jobs)->andWhere(['owner_user_id'=>$other, 'status'=>'pending'])->one($db);
     $data = json_decode($job['payload_json'],true);
     economyCheck($data['loss'] && !$data['code'], 'long trip with a full backpack selects a real stack for loss');
-    $finds->perform($data,$job);
-    $dropped = $q('world_ground_item')->where(['node_id'=>$data['node_id']])->one($db);
-    economyCheck($dropped && (int)$dropped['world_id'] === $data['position']['world_id'], 'long-walk loss lands at the destination');
+    $lost = $q('world_activity')->where(['user_id' => $other, 'event_type' => 'world.item.lost', 'scope' => 'personal']);
+    $lastLoss = (int)$lost->count('*', $db);
+    $destination = $q('world_ground_item')->where(['node_id' => $data['node_id'], 'voluntary' => null] + $data['position']);
+    $source = $q('craft_inventory')->where($data['loss'])->one($db);
+    $selected = $q('craft_item')->where(['id' => $source['item_id']])->one($db);
+    $contents = static fn() => $q('craft_inventory')->where(['storage_id' => $pack['id']])->orderBy('id')->all($db);
+    $db->createCommand()->update('game_job', ['available_at' => time()-1], ['id' => $job['id']])->execute();
+    $spent = $db->beginTransaction();
+    try {
+        $inventory->change($other, $selected, -1, (int)$source['id']);
+        $inventory->change($other, $selected, 1);
+        $replacement = $contents();
+        economyCheck(!$q('craft_inventory')->where($data['loss'])->exists($db)
+            && $queue->perform($queue->claim([WorldFinds::JOB]), [$finds, 'perform'])
+            && $contents() === $replacement && !$destination->exists($db) && (int)$lost->count('*', $db) === $lastLoss,
+            'spent stack cannot take a replacement item or generate a false loss');
+    } finally { $spent->rollBack(); }
+    $quantity = static fn() => (int)$q('craft_inventory')->where(['storage_id' => $pack['id'],
+        'item_id' => $selected['id']])->sum('item_quantity', $db);
+    $beforeLoss = $quantity();
+    $claim = $queue->claim([WorldFinds::JOB]);
+    economyCheck($queue->perform($claim, [$finds, 'perform']) && !$queue->perform($claim, [$finds, 'perform']),
+        'loss job settles once');
+    $dropped = $q('craft_inventory')->where(['id' => (clone $destination)->select('inventory_id')])->all($db);
+    $event = json_decode((clone $lost)->orderBy(['id' => SORT_DESC])->select('payload_json')->scalar($db), true);
+    economyCheck($quantity() === $beforeLoss - 1 && count($dropped) === 1 && (int)$dropped[0]['item_quantity'] === 1
+        && $dropped[0]['item_id'] === $source['item_id'] && (int)$lost->count('*', $db) === $lastLoss + 1
+        && $event['node_id'] === $data['node_id'] && $event['items'][0]['code'] === $selected['code']
+        && $event['items'][0]['quantity'] === 1, 'one loss at the destination with exact item and private event');
     $arrive($freshUser,$data['node_id']);
     $pile = $ground->state($freshUser,$data['node_id'])['items'][0];
     $act($freshUser,bin2hex(random_bytes(16)),$pile['id'],$pile['revision'],false,$data['node_id']);
