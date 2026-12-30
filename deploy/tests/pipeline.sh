@@ -288,7 +288,7 @@ case "$1" in
     if [[ -f yii2/console/world-migrations/m261229_080000_camp_survey.php ]]; then printf 'yii2/console/world-migrations/m261229_080000_camp_survey.php\0'; fi
     if [[ -f yii2/composer.lock ]]; then printf 'yii2/composer.lock\0'; fi ;;
   rev-parse)
-    if [[ "$TEST_WORLD_FAIL" = catalog_* && "$2" = HEAD^1 ]]; then echo 2601fd80f8c679f71f6845e766742f2e3c60e781; else printf '%040d\n' 1; fi ;;
+    if [[ "$TEST_WORLD_FAIL" = catalog_* && "$2" = HEAD^1 ]]; then echo a56229ef1808a1432248efbe44d95f3c8276210f; else printf '%040d\n' 1; fi ;;
   diff) [[ "$TEST_WORLD_FAIL" != catalog_changed ]] ;;
   *) exit 1 ;;
 esac
@@ -321,6 +321,8 @@ cat > "$test_root/world-bin/docker-compose" <<'MOCK'
 set -eu
 printf 'compose %s\n' "$*" >> "$TEST_LOG"
 case "$*" in
+  *'telegram-auth/install')
+    [[ "$*" == *'-e TELEGRAM_AUTH_INSTALL=confirmed-test-checkout '* && "$TEST_WORLD_FAIL" != catalog_telegram_error ]] ;;
   *'release/migration-status') [[ "$TEST_WORLD_FAIL" != catalog_pending ]] ;;
   *'release/test-survey-grants apply') [[ "$TEST_WORLD_FAIL" != grants_failed ]] ;;
   *'release/test-discard') [[ "$TEST_WORLD_FAIL" != discard_error ]] ;;
@@ -368,7 +370,7 @@ done
 MOCK
 chmod +x "$test_root/world-bin/"*
 export PATH="$test_root/world-bin:$PATH"
-for scenario in cold warm grants_ok grants_unready grants_changed grants_failed discard_ok discard_changed discard_error discard_unready survey_ok survey_changed survey_error survey_unready relief relief_cold resume catalog_verified catalog_unready catalog_pending catalog_changed changed profile_changed setup handlers worker label lock state profile npc http vendor_patch vendor_changed; do
+for scenario in cold warm grants_ok grants_unready grants_changed grants_failed discard_ok discard_changed discard_error discard_unready survey_ok survey_changed survey_error survey_unready relief relief_cold resume catalog_verified catalog_unready catalog_pending catalog_telegram_error catalog_changed changed profile_changed setup handlers worker label lock state profile npc http vendor_patch vendor_changed; do
   TEST_WORLD_FAIL=$scenario
   TEST_REPO="$test_root/world-$scenario/repo"
   TEST_DEPLOY_ROOT="$test_root/world-$scenario/deploy"
@@ -427,6 +429,7 @@ for scenario in cold warm grants_ok grants_unready grants_changed grants_failed 
   if [[ "$scenario" = warm || "$scenario" = cold ]]; then base=fa12accdf9504c4a7c6bf6d94a09a8114e40f961; fi
   bash "$TEST_REPO/activate.sh" changed fedornabilkin "$base" > "$TEST_REPO/output.log" 2>&1 || status=$?
   unset TEST_PREVIOUS_LOCK
+  if [[ "$scenario" != catalog_* ]] && grep -q 'telegram-auth/install' "$TEST_LOG"; then exit 1; fi
   if [[ "$scenario" != grants_* ]] && grep -q 'release/test-survey-grants' "$TEST_LOG"; then exit 1; fi
   case "$scenario" in
     grants_*)
@@ -483,12 +486,14 @@ for scenario in cold warm grants_ok grants_unready grants_changed grants_failed 
     catalog_verified)
       [[ "$status" = 0 && ! -e "$TEST_DEPLOY_ROOT/world-activation.pending" ]]
       grep -q 'release/migration-status' "$TEST_LOG"
+      [[ "$(grep -c 'telegram-auth/install' "$TEST_LOG")" = 1 ]]
+      [[ "$(grep -n 'telegram-auth/install' "$TEST_LOG" | cut -d: -f1)" -lt "$(grep -n 'release/migration-status' "$TEST_LOG" | cut -d: -f1)" ]]
       grep -q 'release/test-state' "$TEST_LOG"
       grep -q 'release/test-worker 200' "$TEST_LOG"
       grep -Fxq 'compose up -d --no-deps php nginx' "$TEST_LOG"
       ! grep -Eq 'release/test-install|compose stop' "$TEST_LOG"
       grep -q 'READY ' "$TEST_REPO/output.log" ;;
-    catalog_unready|catalog_pending|catalog_changed)
+    catalog_unready|catalog_pending|catalog_telegram_error|catalog_changed)
       [[ "$status" != 0 && -e "$TEST_DEPLOY_ROOT/world-activation.pending" ]]
       ! grep -Eq 'compose up|release/test-install|release/test-worker' "$TEST_LOG" ;;
     cold|warm|resume|changed|profile_changed|vendor_patch)

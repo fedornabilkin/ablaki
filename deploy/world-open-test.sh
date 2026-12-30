@@ -60,7 +60,7 @@ resume_checked=false
 # active storage/wallet and all flags before its CLI failed on exit. Verify
 # from fresh processes under the activation lock. Never infer readiness from
 # the log or remove the marker until all ordinary checks, including HTTP, pass.
-paused=2601fd80f8c679f71f6845e766742f2e3c60e781
+paused=a56229ef1808a1432248efbe44d95f3c8276210f
 if [[ "$(git rev-parse HEAD^1)" = "$paused" ]]; then
   git diff --quiet "$paused" HEAD -- . ':!deploy/public-check.sh' ':!deploy/world-open-test.sh' ':!deploy/tests/pipeline.sh'
   if [[ -f "$pending" && ! -L "$pending" ]]; then
@@ -69,10 +69,14 @@ if [[ "$(git rev-parse HEAD^1)" = "$paused" ]]; then
     for name in WORLD_READ WORLD_WRITE STORAGE_V2 ECONOMY_TICK WORLD_WORKER WORLD_TEST_MODE; do
       grep -Fxq "$name=1" .env
     done
+    # The interrupted test release never reached the normal, separate Telegram installer.
+    # Check the world first. Only the pinned checkout can run the restartable allowlist here.
+    cli release/test-state
+    docker-compose run --rm --no-deps -T --entrypoint php -e TELEGRAM_AUTH_INSTALL=confirmed-test-checkout php /web/yii2/yii telegram-auth/install </dev/null
     cli release/migration-status
     cli release/test-state
     resume_checked=true
-    printf '[test-release] Pending catalog activation verified independently; continuing with profile, worker and service checks\n'
+    printf '[test-release] Pending channel activation verified independently; continuing with profile, worker and service checks\n'
   else
     # A healthy repeat never enters the recovery path.
     [[ ! -e "$pending" && -f "$marker" && "$(cat "$marker")" = "$fingerprint" ]]

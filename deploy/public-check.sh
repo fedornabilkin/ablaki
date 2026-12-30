@@ -7,18 +7,18 @@ case "${1:?target required}" in
   *) exit 2 ;;
 esac
 curl -fsSL --max-time 12 "$site/" | grep -i '<html' >/dev/null
-# The catalogue install reported readiness while the activation marker still holds test
+# The channel release installer reported readiness while the activation marker still holds test
 # writers offline. Only its direct recovery commit can enter the stopped-state
 # preflight. Production, every later run and the post-deploy check stay strict.
 if response=$(curl -fsS --max-time 12 "$api/v1/stat"); then
   python3 -c 'import json,sys; assert "users" in json.load(sys.stdin)' <<< "$response"
 else
   rc=$?
-  paused=2601fd80f8c679f71f6845e766742f2e3c60e781
+  paused=a56229ef1808a1432248efbe44d95f3c8276210f
   [[ "$rc" = 7 && "$1" = test && "${GITHUB_JOB:-}" = plan && "${GITHUB_REF:-}" = refs/heads/test &&
     "${GITHUB_EVENT_NAME:-}" = push && "$(git rev-parse HEAD^1)" = "$paused" ]] || exit "$rc"
   git diff --quiet "$paused" HEAD -- . ':!deploy/public-check.sh' ':!deploy/world-open-test.sh' ':!deploy/tests/pipeline.sh'
-  echo '::warning::Test API offline during pending catalog activation. Require the exact checkpoint and independent database checks before restarting services.'
+  echo '::warning::Test API offline during pending channel activation. Require the exact checkpoint and independent database checks before restarting services.'
   exit 0
 fi
 python3 deploy/socket-preflight.py "$1"
