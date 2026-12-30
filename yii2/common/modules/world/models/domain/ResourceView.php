@@ -18,7 +18,8 @@ final class ResourceView
 
     public static function stock(array $item, int $available): array
     {
-        return ['item_code' => $item['code'], 'name' => $item['name'], 'icon' => $item['icon'], 'quantity' => $available];
+        return ['name' => $item['name'], 'icon' => $item['icon'], 'quantity' => $available]
+            + (isset($item['code']) ? ['item_code' => $item['code']] : []);
     }
 
     public static function storage(int $id, string $name, string $kind): array
