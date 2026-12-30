@@ -85,7 +85,23 @@ function checkWorldNodeViews(string $token, int $site, int $forest, bool $owner,
         $homeNodes = FixtureNavigationVisitor::rows($home->world);
         economyCheck($homeNodes[$home->focus_id]->children_loaded && isset($homeNodes[$home->focus_id]->map->cells),
             'the home focus is reachable and includes a loaded map');
+        $public = worldRead('atlas', null);
+        economyCheck(count($public->path) === 1 && $public->path[0]->id === $home->world->id
+            && $public == worldRead('atlas', $token), 'atlas audience is independent of session');
+        foreach ([...$public->path, ...$public->items] as $entry) {
+            economyCheck(!array_diff(array_keys((array)$entry), ['id','type','label','status','coordinates',
+                'map','footprint','plot_kind','map_kind','presence_count','working']), 'public fields only');
+        }
+        foreach (['POST', 'PATCH', 'DELETE'] as $method) {
+            economyCheck(in_array(fixtureApiRequest($method, 'v1/world/atlas', null)[0], [404, 405], true),
+                "public map rejects $method");
+        }
+        economyCheck(fixtureApiRequest('POST', "v1/world/nodes/$site/presence", null)[0] === 401
+            && fixtureApiRequest('GET', "v1/world/nodes/$site/navigation", null)[0] === 401,
+            'guest cannot travel or read the player map');
         $private = \common\modules\world\models\Node::requireOne(['code' => 'fixture-room']);
+        economyCheck(fixtureApiRequest('GET', 'v1/world/atlas', null, ['id' => $private->id])[0] === 404,
+            'private focus is absent from the public atlas');
         [$status, , $error] = fixtureApiRequest('GET', "v1/world/nodes/$private->id/navigation", 'fresh-member');
         economyCheck($status === 404 && $error->code === 'NODE_NOT_FOUND' && !property_exists($error, 'world'),
             'requesting a private focus does not expose its navigation branch');

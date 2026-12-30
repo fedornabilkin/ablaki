@@ -13391,6 +13391,34 @@
       "_type": "request"
     },
     {
+      "_id": "req_world_public_atlas",
+      "parentId": "fld_d6f58c89543b181b7c51c6abb1e2af59",
+      "modified": 1791009594237,
+      "created": 1791009594237,
+      "url": "{{ baseUrl }}/v1/world/atlas",
+      "name": "Публичная карта мира",
+      "description": "Один уровень мира. Для выбора объекта передайте id.",
+      "method": "GET",
+      "body": {},
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Accept",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {},
+      "metaSortKey": 139.4,
+      "isPrivate": false,
+      "settingStoreCookies": false,
+      "settingSendCookies": false,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
+    },
+    {
       "_id": "req_world_public_chronicle",
       "parentId": "fld_d6f58c89543b181b7c51c6abb1e2af59",
       "modified": 1791009594237,
