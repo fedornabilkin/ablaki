@@ -7,7 +7,7 @@ use yii\db\Query;
 /** A campsite shares its own active premises, never another owner’s territory. */
 class WorkspaceScope
 {
-    public static function nodes(Connection $db, int $node): array
+    public static function nodes(Connection $db, int $node, bool $stopAtCamp = false): array
     {
         $place = (new Query())->from('world_node')->where(['id' => $node])->one($db);
         if (!$place) return [$node];
@@ -18,6 +18,7 @@ class WorkspaceScope
             foreach ($ancestors as $ancestor) {
                 if ($ancestor['status'] !== 'active' || (int)$ancestor['owner_user_id'] !== (int)$place['owner_user_id'] || (int)$ancestor['condition'] < 1) break;
                 $root = (int)$ancestor['id'];
+                if ($stopAtCamp && $ancestor['node_type'] === 'PLOT' && ($ancestor['plot_kind'] ?? null) === 'campsite') break;
             }
             $rows = (new Query())->select('n.*')->from(['n' => 'world_node'])->innerJoin(['p' => 'world_node_closure'], 'p.descendant_id=n.id')
                 ->where(['p.ancestor_id' => $root])->orderBy(['p.distance' => SORT_ASC, 'n.id' => SORT_ASC])->all($db);

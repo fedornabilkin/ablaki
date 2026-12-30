@@ -32,6 +32,29 @@ class WorldStorage
     {
         return $this->read(function () use ($user, $node) { return $this->readList($user, $node); });
     }
+    public function reachable(int $user): array
+    {
+        return $this->read(function () use ($user) {
+            $this->available();
+            $nodes = AutomaticTransfer::nodes($this->db, $user);
+            $rows = (new Query())->select(['s.id', 'n.name', 'n.node_type'])->from(['s' => 'craft_storage'])
+                ->leftJoin(['n' => 'world_node'], 'n.id=s.node_id')
+                ->where(['s.owner_user_id' => $user, 's.status' => 'active'])
+                ->andWhere(['or', ['s.kind' => 'backpack'], ['s.kind' => 'stockpile', 's.node_id' => $nodes]])
+                ->orderBy(['s.id' => SORT_ASC])->all($this->db);
+            $policy = new StorageAccessPolicy($this->db);
+            $items = [];
+            foreach ($rows as $row) {
+                try {
+                    $storage = $policy->storage($user, (int)$row['id'], true);
+                } catch (\yii\web\ConflictHttpException|\yii\web\NotFoundHttpException $ignored) {
+                    continue;
+                }
+                $items[] = self::header($storage, $row['name']) + ['mini' => $row['node_type'] === 'CHEST'];
+            }
+            return ['scope' => 'reachable', 'items' => $items, 'server_time' => time()];
+        });
+    }
     private function readList(int $user, ?int $node): array
     {
         $this->available();
@@ -251,6 +274,7 @@ class WorldStorage
     {
         $this->available();
         return (new CommandBus($this->db, $this->flags))->preview($user, 'world.storage.transfer', $payload, function () use ($user, $payload) {
+            if (isset($payload['mode'])) return (new AutomaticTransfer(new CraftStorage($this->db)))->preview($user, $payload);
             $p = $this->prepare($user, $payload, new CraftStorage($this->db));
             $revisions = ['inventory:' . $p['row']['id'] => (int)$p['row']['revision'], 'storage:' . $p['source']['id'] => (int)$p['source']['revision'], 'storage:' . $p['target']['id'] => (int)$p['target']['revision'], 'catalog' => (int)(new Query())->select('revision')->from('craft_meta')->where(['id' => 1])->scalar($this->db)];
             foreach ([$p['source'], $p['target']] as $storage) if ($storage['node_id'] !== null) $revisions['node:' . $storage['node_id']] = (int)(new Query())->select('revision')->from('world_node')->where(['id' => $storage['node_id']])->scalar($this->db);
@@ -262,6 +286,11 @@ class WorldStorage
         $bus = new CommandBus($this->db, $this->flags);
         return $bus->execute($user, $key, 'world.storage.transfer', $payload, $quote, $revisions, function (array $input, array $terms, string $operation) use ($user, $bus) {
             $this->available(); $store = new CraftStorage($this->db); $store->operationId = $operation;
+            if (isset($input['mode'])) {
+                $result = (new AutomaticTransfer($store))->apply($user, $input, $terms);
+                $bus->emit($operation, $user, 'inventory.transferred', $result);
+                return $result;
+            }
             $prepared = $this->prepare($user, $input, $store);
             if ($prepared['unit_ids'] !== $terms['instance_ids']) throw new GameError('INSTANCE_CHANGED', 'Выбранные экземпляры изменились.');
             $result = (new CanonicalInventory($store))->transfer($user, $input['inventory_id'], $input['destination_storage_id'], $input['position'], $input['quantity'], $input['instance_id']);

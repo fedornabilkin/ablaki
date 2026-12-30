@@ -16,7 +16,7 @@ class CanonicalInventory
     private $equipment;
     public function __construct(CraftStorage $store) { $this->s = $store; $this->db = $store->db; $this->equipment = new EquipmentInstances($this->db); }
     private function transaction(): void { if (!$this->db->getTransaction()) throw new \LogicException('Inventory writes require a transaction.'); }
-    private function stackSize(array $storage, array $item): int
+    public function stackSize(array $storage, array $item): int
     {
         $stack = ($item['storage_kind'] ?? '') === 'chest' ? 1 : (int)$item['stack_size'];
         if ($stack < 1 || $stack > 10000) throw new ConflictHttpException('Некорректный размер стопки.');
