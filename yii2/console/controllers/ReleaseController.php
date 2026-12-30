@@ -374,6 +374,7 @@ class ReleaseController extends \yii\console\Controller
         if (!$this->world()) { $this->output(['world' => false]); return 0; }
         $db = Yii::$app->db;
         $current = \common\modules\world\models\domain\EconomyRuntime::current($db);
+        \common\modules\world\modules\progression\models\domain\WorldAchievements::installTestDefault($db);
         $profile = \common\modules\world\models\domain\EconomyProfile::forRelease($current['raw_profile'] ?? null);
         $publisher = new \common\modules\world\models\domain\EconomyProfilePublisher($db);
         $preview = $publisher->preview($profile);

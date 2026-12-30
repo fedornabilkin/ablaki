@@ -123,3 +123,5 @@ try {
         'even at the stock target the bot finishes its existing crop and delivers the harvest');
     echo "NPC production stock checks passed.\n";
 } finally { Clock::$at = null; $tx->rollBack(); }
+
+require __DIR__.'/achievement-cases.php';
