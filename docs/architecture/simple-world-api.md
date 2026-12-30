@@ -350,7 +350,7 @@ Template дополняется `minimum_labor_budget`, Build — `minimum_labor
 | Метод | Путь относительно `/v1/world/nodes/{id}` | Данные |
 |---|---|---|
 | GET | `/ground` | `dump`, `items`, `backpack`. Стопка содержит `id`, `revision`, `name`, `quantity`. Для вещей на земле возвращаются глобальные `x_mm`, `y_mm`. До 100 стопок на страницу. Для следующей передайте `?after={next_after}`. |
-| POST | `/ground-drop` | `inventory_id`, `revision`, `quantity` из выбранной стопки рюкзака. |
+| POST | `/ground-drop` | `inventory_id`, `revision`, `quantity` из выбранной стопки рюкзака. При добровольном выбросе передайте `location: {presence_revision, position: {world_id, x_mm, y_mm}}` из `GET /v1/world/ground` для текущего `node_id`. При смене положения запросите снимок и подтверждение заново. Без location доступна только прежняя операция на свалке. |
 | POST | `/ground-pick` | Те же поля из выбранной стопки на земле. |
 
 Обе команды принимают `Idempotency-Key` или `request_key`. Повтор одного запроса возвращает прежнюю квитанцию. Попытка подобрать уже забранную вещь с новым ключом возвращает HTTP 409.

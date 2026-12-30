@@ -97,6 +97,8 @@ function checkWorldFamilyReads(Connection $db, int $site, int $forest): void
     [$status, , $denied] = fixtureApiRequest('GET', "v1/world/objects/$forest/mining", 'craft-test');
     economyCheck($status === 403 && $denied->code === 'OWNER_REQUIRED' && !property_exists($denied, 'output_storages'),
         'a visitor cannot inspect the owner-only mining state or its destinations');
+    $local = worldRead("ground", $member);
+    economyCheck($local->node_id === $site && isset($local->position->x_mm) && is_array($local->backpack), 'discard preview knows only the current location');
     $ground = worldRead("nodes/$site/ground", $member);
     economyCheck($ground->items === [] && $ground->next_after === null
         && fixtureApiRequest('GET', "v1/world/nodes/$site/ground", 'craft-test')[0] === 409,
@@ -216,8 +218,14 @@ function checkAbsenceApi(Connection $db, int $site, int $user): void
     economyCheck(fixtureApiRequest('GET', 'v1/world/chronicle', null, ['cursor' => 'bad'])[0] === 422,
         'the public chronicle rejects an invalid cursor');
     $chronicle = worldRead('chronicle', null);
+    $atlasFeed = worldRead('atlas/chronicle', null);
+    economyCheck(worldFields($atlasFeed) == worldFields($chronicle), 'new and legacy public feeds share safe data and cursors');
+    $publicItem = array_column($chronicle->items, null, 'id')[$event->id];
+    economyCheck($publicItem->map_node_id === $site && !property_exists($item, 'map_node_id'),
+        'only the public projection adds a verified atlas target');
+    unset($publicItem->map_node_id);
     economyCheck($event->id === $source . ':object' && $summary->total === 1
-        && array_column($chronicle->items, null, 'id')[$event->id] == $item,
+        && $publicItem == $item,
         'redelivery creates a single event and the public chronicle agrees with object history');
     checkNotificationPages($db, $user, $member, $site, $source);
     $emit($start + 20, bin2hex(random_bytes(16)));

@@ -13,6 +13,13 @@ use yii\db\Query;
 /** A sowing snapshots shelter benefits; later moves or tariff changes do not alter the cycle. */
 final class CultivationEnvironment
 {
+    /** Only after the work contract and the common owner of the bed and its parent have been checked. */
+    public static function forSowing(Connection $db, int $bed, int $user, bool $hired): array
+    {
+        $grower = $hired ? (int)(new Query())->select('owner_user_id')->from('world_node')->where(['id'=>$bed])->scalar($db) : $user;
+        return self::snapshot($db,$bed,$grower);
+    }
+
     public static function snapshot(Connection $db, int $bed, int $user): array
     {
         $neutral = ['grow_duration_bps' => 10000, 'event_protection' => null];

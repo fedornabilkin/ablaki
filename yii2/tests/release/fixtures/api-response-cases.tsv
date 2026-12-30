@@ -160,6 +160,8 @@ world	POST	v1/world/builds/<id:\d+>/start	422	object code:string message:string 
 world	POST	v1/world/builds/<id:\d+>/stop	422	object code:string message:string details:object	INVALID_REQUEST_KEY
 world	GET	v1/world/builds/active	200	object build:null	-
 world	GET	v1/world/casino	404	object code:string message:string details:object	CASINO_UNAVAILABLE
+world	GET	v1/world/atlas	200	object path:list items:list cells:list	-
+world	GET	v1/world/atlas/chronicle	200	object items:list spotlight:null next_cursor:null cursor:integer reset:boolean stream_enabled:boolean server_time:integer	-
 world	GET	v1/world/chronicle	200	object items:list spotlight:null next_cursor:null cursor:integer reset:boolean stream_enabled:boolean server_time:integer	-
 world	GET	v1/world/crops	200	object items:list _meta:object	-
 world	POST	v1/world/crops/publish	422	object code:string message:string details:object	INVALID_CROP
@@ -228,6 +230,7 @@ world	POST	v1/world/nodes/<id:\d+>/garden-publish	422	object code:string message
 world	POST	v1/world/nodes/<id:\d+>/garden-publish-preview	422	object code:string message:string details:object	INVALID_GARDEN
 world	POST	v1/world/nodes/<id:\d+>/garden-withdraw	422	object code:string message:string details:object	INVALID_COMMAND
 world	POST	v1/world/nodes/<id:\d+>/garden-withdraw-preview	403	object code:string message:string details:object	GARDEN_SITE_REQUIRED
+world	GET	v1/world/ground	200	object node_id:integer name:string presence_revision:integer position:object backpack:list	-
 world	GET	v1/world/nodes/<id:\d+>/ground	409	object code:string message:string details:object	TRAVEL_REQUIRED
 world	POST	v1/world/nodes/<id:\d+>/ground-drop	422	object code:string message:string details:object	INVALID_COMMAND
 world	POST	v1/world/nodes/<id:\d+>/ground-pick	422	object code:string message:string details:object	INVALID_COMMAND
@@ -332,6 +335,9 @@ world	GET	v1/world/square	200	object id:integer name:string city_id:integer city
 world	GET	v1/world/storage/<id:\d+>	200	object storage:object items:list slots:list container:null location:object _meta:object server_time:integer writable:boolean	-
 world	POST	v1/world/storage/chest-repair	422	object code:string message:string details:object	INVALID_ID
 world	POST	v1/world/storage/chest-repair-preview	422	object code:string message:string details:object	INVALID_ID
+world	GET	v1/world/storage/tool-repairs	422	object code:string message:string details:object	INVALID_ID
+world	POST	v1/world/storage/tool-repair-preview	422	object code:string message:string details:object	INVALID_ID
+world	POST	v1/world/storage/tool-repair	422	object code:string message:string details:object	INVALID_ID
 world	POST	v1/world/storage/recover	422	object code:string message:string details:object	INVALID_ID
 world	GET	v1/world/storage/recovery	200	object items:list recovery_storage_id:null writable:boolean _meta:object server_time:integer	-
 world	POST	v1/world/storage/recovery-preview	422	object code:string message:string details:object	INVALID_ID

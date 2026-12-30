@@ -190,6 +190,8 @@ POST	v1/world/builds/<id:\d+>/start	world/build-api/start	POST	bearer
 POST	v1/world/builds/<id:\d+>/stop	world/build-api/stop	POST	bearer
 GET	v1/world/builds/active	world/build-api/active	GET	bearer
 GET	v1/world/casino	world/api-node/casino	GET	bearer
+GET	v1/world/atlas	world/activity-api/atlas	GET	public
+GET	v1/world/atlas/chronicle	world/activity-api/chronicle	GET	public
 GET	v1/world/chronicle	world/activity-api/chronicle	GET	public
 GET	v1/world/crops	world/api-cultivation/crops	*	bearer
 POST	v1/world/crops/publish	world/api-cultivation/crop-publish	*	bearer
@@ -258,6 +260,7 @@ POST	v1/world/nodes/<id:\d+>/garden-publish	world/api-garden/garden-execute	*	be
 POST	v1/world/nodes/<id:\d+>/garden-publish-preview	world/api-garden/garden-preview	*	bearer
 POST	v1/world/nodes/<id:\d+>/garden-withdraw	world/api-garden/garden-execute	*	bearer
 POST	v1/world/nodes/<id:\d+>/garden-withdraw-preview	world/api-garden/garden-preview	*	bearer
+GET	v1/world/ground	world/api-node/ground	GET	bearer
 GET	v1/world/nodes/<id:\d+>/ground	world/api-node/ground	GET	bearer
 POST	v1/world/nodes/<id:\d+>/ground-drop	world/api-node/ground-drop	POST	bearer
 POST	v1/world/nodes/<id:\d+>/ground-pick	world/api-node/ground-pick	POST	bearer
@@ -362,6 +365,9 @@ GET	v1/world/square	world/api-node/square	GET	public
 GET	v1/world/storage/<id:\d+>	world/api-storage/storage	GET	bearer
 POST	v1/world/storage/chest-repair	world/api-storage/chest-repair	*	bearer
 POST	v1/world/storage/chest-repair-preview	world/api-storage/chest-repair-preview	*	bearer
+GET	v1/world/storage/tool-repairs	world/api-storage/tool-repairs	*	bearer
+POST	v1/world/storage/tool-repair-preview	world/api-storage/tool-repair-preview	*	bearer
+POST	v1/world/storage/tool-repair	world/api-storage/tool-repair	*	bearer
 POST	v1/world/storage/recover	world/api-storage/recover	*	bearer
 GET	v1/world/storage/recovery	world/api-storage/recovery	*	bearer
 POST	v1/world/storage/recovery-preview	world/api-storage/recovery-preview	*	bearer

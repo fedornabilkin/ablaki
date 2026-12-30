@@ -8,11 +8,11 @@ use Yii;
 
 class ActivityController extends CoreController
 {
-    public function authExceptAction(): array { return [...parent::authExceptAction(), 'chronicle']; }
+    public function authExceptAction(): array { return [...parent::authExceptAction(), 'chronicle', 'atlas']; }
 
     protected function verbs()
     {
-        return parent::verbs() + ['absence' => ['GET'], 'absence-read' => ['POST'], 'chronicle' => ['GET']];
+        return parent::verbs() + ['absence' => ['GET'], 'absence-read' => ['POST'], 'chronicle' => ['GET'], 'atlas' => ['GET']];
     }
 
     public function actionAbsence(): array
@@ -41,6 +41,21 @@ class ActivityController extends CoreController
         $scope = Yii::$app->request->get('scope', 'object');
         if (!is_string($scope)) throw new GameError('INVALID_SCOPE', 'Некорректная область событий.', 422);
         return $this->page((int)Yii::$app->user->id, $scope, $scope === 'personal' ? null : $this->id(Yii::$app->request->get('node_id')));
+    }
+
+    public function actionAtlas(): array
+    {
+        $request = Yii::$app->request;
+        if (!$request->isGet) throw new \yii\web\MethodNotAllowedHttpException('Используйте GET.');
+        Yii::$app->response->headers->set('Cache-Control', 'no-store');
+        $id = $request->get('id');
+        $id = $id === null ? null : $this->id($id);
+        $key = ['public-atlas', $request->userIP, intdiv(time(), 10)];
+        $count = (int)Yii::$app->cache->get($key);
+        if ($count >= 60) throw new \yii\web\TooManyRequestsHttpException();
+        Yii::$app->cache->set($key, $count + 1, 11);
+        $atlas = new \common\modules\world\models\domain\PublicAtlas(Yii::$app->db);
+        return (new FinanceReadSnapshot(Yii::$app->db))->run(fn() => $atlas->page($id, $request->get('view') === 'stalls', $request->get('view') === 'ground'));
     }
 
     public function actionChronicle(): array

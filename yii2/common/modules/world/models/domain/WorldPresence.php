@@ -226,7 +226,7 @@ final class WorldPresence
             'world.character.arrived', ['actor' => $arrival['actor']], $arrival['at']);
     }
 
-    private function working(int $user, int $now): bool
+    public function working(int $user, int $now): bool
     {
         return (new Query())->from('world_mining_worker')->where(['user_id' => $user])->andWhere(['>', 'last_seen_at', $now - 60])->exists($this->db)
             || (new Query())->from('world_build_work')->where(['user_id' => $user, 'ended_at' => null])->andWhere(['>', 'last_seen_at', $now - 60])->exists($this->db);

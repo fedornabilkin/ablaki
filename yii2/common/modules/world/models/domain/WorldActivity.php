@@ -284,6 +284,19 @@ class WorldActivity
         $rows = $reset || $after === $snapshot ? [] : $query->limit(31)->all($this->db);
         $more = count($rows) > 30; $rows = array_slice($rows, 0, 30);
         $items = array_map([$this,'present'],$rows);
+        if ($scope === 'chronicle' && $rows) {
+            $targets = (new PublicAtlas($this->db))->storyTargets($world, array_column($rows, 'node_id'));
+            foreach ($items as $index => $story) {
+                $origin = (int)$rows[$index]['node_id'];
+                // A public fact is not a grant to navigate to its source.
+                $allowed = isset($targets[$origin]) && ($story['node_id'] ?? null) === $origin;
+                $items[$index]['map_node_id'] = $allowed ? $origin : null;
+                // Released tabs require a positive node_id even for plain text.
+                // Scope it to the readable world, never the hidden origin.
+                // Only map_node_id grants a link. Stored events are untouched.
+                if (!$allowed) $items[$index]['node_id'] = $world;
+            }
+        }
         $last = $rows ? (int)end($rows)['id'] : $high;
         $through = $after !== null && $more ? $last : $high;
         $signal = !$reset && $after !== null && in_array($scope, ['object','world'], true)

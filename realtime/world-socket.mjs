@@ -81,13 +81,26 @@ async function publishOnline(renew = false) {
     if (revision === rosterVersion) rosterKey = undefined;
   }
 }
+let lastBalanceCheck = 0;
 async function tick() {
   const listeners = [...clients].flatMap(c => [...c.subs.values()]);
   if (!listeners.some(s => s.channel !== 'online')) return;
   if (ticking) { tickAgain = true; return; }
   ticking = true;
   try {
-    const state = await rpc('changes', { after: high, presence: listeners.some(s => s.channel === 'presence') });
+    // Reuse the existing tick and avoid scanning accounts for every UDP wakeup.
+    // Capture connections before awaiting the pipe: never compare a new login to an older batch.
+    const watching = Date.now() - lastBalanceCheck >= 2000 ? [...clients].filter(c => c.balances) : [];
+    if (watching.length) lastBalanceCheck = Date.now();
+    const users = [...new Set(watching.map(c => c.user))];
+    const state = await rpc('changes', { after: high, users, presence: listeners.some(s => s.channel === 'presence') });
+    for (const c of watching) {
+      const next = state.balances?.[c.user];
+      if (!next || !clients.has(c)) continue;
+      const personal = next[0] !== c.balances[0], objects = next[1] !== c.balances[1];
+      c.balances = next;
+      if (personal || objects) send(c, { balances_changed: { personal, objects } });
+    }
     const newOccupancy = JSON.stringify(state.occupancy);
     const moved = newOccupancy !== occupancy;
     const gap = high !== state.high && !state.changed.length;
@@ -115,7 +128,13 @@ const publicReads = new Map();
 function readChronicle(after) {
   let page = publicReads.get(after);
   if (!page) {
-    page = rpc('chronicle', { after }).finally(() => publicReads.delete(after));
+    page = rpc('chronicle', { after }).then(data => {
+      // A gateway restarted against an older PHP bridge must not forward
+      // unprojected source IDs, even on replay. Other channels stay online.
+      if (data.items.some(item => !Number.isSafeInteger(item.node_id) || item.node_id < 1
+        || (item.map_node_id === null ? item.node_id !== item.world_id : item.node_id !== item.map_node_id))) throw 403;
+      return data;
+    }).finally(() => publicReads.delete(after));
     publicReads.set(after, page);
   }
   return page;
@@ -172,14 +191,15 @@ sockets.on('connection', ws => {
       const m = JSON.parse(raw.toString());
       if (!c.user && !c.guest) {
         if (m.op === 'guest' && !c.authenticating) {
-          c.guest = true; clearTimeout(deadline); send(c, { ready: true }); return;
+          c.guest = true; clearTimeout(deadline); send(c, { ready: true, public_chronicle: 2 }); return;
         }
         if (m.op !== 'auth' || c.authenticating || typeof m.token !== 'string' || !m.token.length || m.token.length > 4096) { ws.close(1008); return; }
         c.authenticating = true;
-        const identity = await rpc('auth', { token: m.token });
+        const identity = await rpc('auth', { token: m.token, balances: m.balances === true });
         if (!clients.has(c)) return;
         if ([...clients].filter(other => other.user === identity.user).length >= 12) { ws.close(1013); return; }
-        c.token = m.token; c.user = identity.user; clearTimeout(deadline); send(c, { ready: true }); void publishOnline(); return;
+        c.balances = m.balances === true ? identity.balances : null;
+        c.token = m.token; c.user = identity.user; clearTimeout(deadline); send(c, { ready: true, public_chronicle: 2 }); void publishOnline(); return;
       }
       if (c.guest && !(m.op === 'unsub' || (m.op === 'sub' && publicChannels.has(m.channel)))) { ws.close(1008); return; }
       if (m.op === 'pulse') {

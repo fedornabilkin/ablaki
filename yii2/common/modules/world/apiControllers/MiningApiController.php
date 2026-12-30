@@ -15,8 +15,14 @@ class MiningApiController extends CoreController
         if ($target !== null) $target = $this->id($target);
         if ($destination !== null && (!in_array($destination, ['backpack', 'mini_storage'], true) || $target !== null)) throw new \common\modules\world\support\GameError('INVALID_SOURCE_DESTINATION', 'Выберите рюкзак или автоматический мини-склад.', 422);
         $payload = ['mining_node_id' => $node] + ($code === null ? [] : ['action_code' => $code]) + ($target === null ? [] : ['output_storage_id' => $target]) + ($destination === null ? [] : ['output_destination' => $destination]);
-        return $this->command('world.mining.' . $action, $payload, function ($operation) use ($node, $action, $code, $target, $destination) {
+        $abandon = Yii::$app->request->post('abandon_work_id');
+        if ($abandon !== null) {
+            if ($action !== 'stop') throw new \common\modules\world\support\GameError('INVALID_ACTION','Укажите приостановленную партию.',422);
+            $payload['abandon_work_id'] = $abandon = $this->id($abandon);
+        }
+        return $this->command('world.mining.' . $action, $payload, function ($operation) use ($node, $action, $code, $target, $destination, $abandon) {
             $user = (int)Yii::$app->user->id;
+            if ($abandon) return \common\modules\world\models\domain\WorldSources::abandon($node,$user,$abandon,$operation);
             if ($action !== 'stop') (new WorldPresence(Yii::$app->db))->requireAt($user,$node);
             return $action === 'start' ? Mining::start($node, $user, $operation, $code, $target, $destination) : Mining::heartbeat($node, $user, $operation, $action === 'stop');
         });

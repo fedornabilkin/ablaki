@@ -74,7 +74,7 @@ class Build extends Record
         $settings = json_decode($this->node->settings_json ?: '{}', true) ?: [];
         return ($settings['builder_limit_enabled'] ?? false) ? intdiv((int)explode('.', (string)$this->labor_budget)[0], 2) : null;
     }
-    public static function repair(int $user, int $nodeId, string $operation): self
+    public static function repair(int $user, int $nodeId, string $operation, ?array $accepted = null, bool $automatic = false): self
     {
         self::requireTransaction();
         if (!self::getDb()->schema->getTableSchema('world_build')->getColumn('job_kind')) throw new GameError('SCHEMA_NOT_READY', 'Ремонт пока не установлен.', 503);
@@ -91,9 +91,10 @@ class Build extends Record
         }
         $missing = (int)$node->max_condition - (int)$node->condition;
         if ($missing <= 0) throw new GameError('REPAIR_NOT_NEEDED', 'Объект полностью исправен.', 422);
+        $cost = domain\ObjectCare::supply($node,$user,$operation,$accepted,$automatic);
         $build = new self(); $build->setAttributes(['node_id'=>$nodeId,'active_node_id'=>$nodeId,'parent_id'=>$node->parent_id ?: $nodeId,'owner_user_id'=>$user,
             'job_kind'=>'repair','initial_condition'=>(int)$node->condition,'required_seconds'=>WorldTime::realSeconds(ConstructionTime::seconds($missing), WorldTime::rate((int)$node->root_id)),
-            'worked_seconds'=>0,'labor_budget'=>'0.0000','materials_json'=>'{}','status'=>'building','revision'=>1,'created_at'=>time()], false);
+            'worked_seconds'=>0,'labor_budget'=>'0.0000','materials_json'=>Json::encode((object)$cost),'status'=>'building','revision'=>1,'created_at'=>time()], false);
         if (!$build->save(false)) throw new \RuntimeException('Repair write failed.');
         $build->publishActivity($operation, 'world.repair.started');
         return $build;
@@ -138,7 +139,8 @@ class Build extends Record
             }
             $this->labor_budget = $budget->decimal();
         }
-        if ($this->isRepair()) { if (!$node->save(false)) throw new \RuntimeException('Repair settings write failed.'); }
+        if ($this->isRepair()) {
+            if (!$node->save(false)) throw new \RuntimeException('Repair settings write failed.'); }
         else $node->persist();
         $this->revision++; if (!$this->save(false)) throw new \RuntimeException('Build settings write failed.');
         if ($mayOpenHiring) $this->announceHiringIfOpen($operation);
@@ -167,6 +169,10 @@ class Build extends Record
         self::requireTransaction(); $this->assertOpen();
         if ($cancel) BuildClock::checkpoint($this, time());
         if (!$cancel && (int)$this->worked_seconds < (int)$this->required_seconds) return;
+        if ($cancel && $this->isRepair() && $this->commitment_id
+            && $this->getWork()->andWhere(['<>','user_id',$this->owner_user_id])->andWhere(['>','seconds',0])->exists()) {
+            throw new GameError('REPAIR_IN_PROGRESS','Помощники уже работали. Завершите ремонт, чтобы они получили оплату.');
+        }
         BuildPayment::settle($this, $operation, $automationFinisher);
         if ($cancel && !$this->isRepair()) BuildPayment::refundCancelled($this, $operation);
         if ($cancel && !$this->isRepair()) (new domain\StarterFunding(self::getDb()))->cancel((int)$this->node_id, $operation);
@@ -179,7 +185,14 @@ class Build extends Record
         $node->status = $this->isRepair() ? 'active' : ($cancel ? 'archived' : 'active');
         if (!$cancel) $node->condition = $node->max_condition;
         if ($node->node_type === 'BUILDING' && !$this->isRepair()) $node->operational_status = $cancel ? 'archived' : 'active';
-        if ($this->isRepair()) { if (!$node->save(false)) throw new \RuntimeException('Repair completion write failed.'); }
+        if ($this->isRepair()) {
+            $care=json_decode($node->settings_json ?: '{}');
+            if (isset($care->care_v1)) {
+                $care->care_v1->at=time();
+                if (!$cancel) $care->care_v1->remainder=0;
+                $node->settings_json=Json::encode($care);
+            }
+            if (!$node->save(false)) throw new \RuntimeException('Repair completion write failed.'); }
         else $node->persist();
         if ($cancel && !$this->isRepair() && $this->parent_id) {
             // A refreshed parent snapshot must supersede cached children containing this object.

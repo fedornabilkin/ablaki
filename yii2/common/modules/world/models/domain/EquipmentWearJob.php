@@ -33,6 +33,7 @@ class EquipmentWearJob
             $locks = new Locks($this->db); $locks->row('craft_meta', ['id' => 1]); $locks->row('world_registry', ['id' => 1]);
             $this->flags->requireFlags(['world_write', 'storage_v2']);
             if (StorageMaintenance::frozen($this->db) || \common\modules\world\modules\economy\models\domain\WalletMaintenance::frozen($this->db)) return 0;
+            ObjectCare::scan($this->db,time());
             $cursor = $locks->row('world_wear_scan', ['id' => 1]);
             if (!$cursor) throw new \LogicException('Equipment scan cursor missing.');
             $rows = $this->candidates()->andWhere(['>', 'e.id', (int)$cursor['after_instance_id']])->orderBy(['e.id' => SORT_ASC])->limit(100)->all($this->db);

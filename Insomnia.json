@@ -6124,10 +6124,20 @@
       "created": 1791009594237,
       "url": "{{ _.baseUrl }}/v1/world/storages",
       "name": "GET /world/storages",
-      "description": "\n\n2026-10-09: карта возвращает названия, иконки и characteristics размещённых предметов в equipment_cells; inventory_id/storage_id доступны владельцу. Возврат в рюкзак использует transfer-preview + transfer. Хранилища подписаны названием объекта; закрытые ячейки карты недоступны для размещения. Денежный контракт сохраняет точность четырёх знаков, интерфейс округляет до десятых.\n2026-10-29: public work/purchases grant no map expansion rights. Hide exploration/purchase controls when node is not owned or can_expand is false; the server still rechecks ownership.",
+      "description": "Панель переноса. Включите scope=reachable для списка доступных складов и include_storage_id для первой страницы выбранного склада. Без доступа included равен null.\n\n2026-10-09: карта возвращает названия, иконки и characteristics размещённых предметов в equipment_cells; inventory_id/storage_id доступны владельцу. Возврат в рюкзак использует transfer-preview + transfer. Хранилища подписаны названием объекта; закрытые ячейки карты недоступны для размещения. Денежный контракт сохраняет точность четырёх знаков, интерфейс округляет до десятых.\n2026-10-29: public work/purchases grant no map expansion rights. Hide exploration/purchase controls when node is not owned or can_expand is false; the server still rechecks ownership.",
       "method": "GET",
       "body": {},
       "parameters": [
+        {
+          "name": "scope",
+          "value": "reachable",
+          "disabled": true
+        },
+        {
+          "name": "include_storage_id",
+          "value": "{{ _.world_storage_id }}",
+          "disabled": true
+        },
         {
           "name": "node_id",
           "value": "{{ _.world_node_id }}",
@@ -6254,6 +6264,41 @@
       "_type": "request"
     },
     {
+      "_id": "req_0afd8528815b6117841d7dcb40ce3394",
+      "parentId": "fld_6a0f4d7f3b2b693a24b6da34644c8406",
+      "modified": 1791009594237,
+      "created": 1791009594237,
+      "url": "{{ _.baseUrl }}/v1/world/storage/tool-repair-preview",
+      "name": "POST /world/storage/tool-repair-preview",
+      "description": "Ремонт в мастерской бота. Выберите свой экземпляр инструмента и проверьте материалы и стоимость до подтверждения.",
+      "method": "POST",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"node_id\": {{ _.world_node_id }},\n  \"instance_id\": 1\n}"
+      },
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.bearer }}",
+        "disabled": false
+      },
+      "metaSortKey": 195,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
+    },
+    {
       "_id": "req_fa738abab8f52fc3e02f2f951d54346b",
       "parentId": "fld_6a0f4d7f3b2b693a24b6da34644c8406",
       "modified": 1791009594237,
@@ -6279,6 +6324,41 @@
         "disabled": false
       },
       "metaSortKey": 195,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
+    },
+    {
+      "_id": "req_96d65885c7bd63bd1513c65c528048d2",
+      "parentId": "fld_6a0f4d7f3b2b693a24b6da34644c8406",
+      "modified": 1791009594237,
+      "created": 1791009594237,
+      "url": "{{ _.baseUrl }}/v1/world/storage/tool-repair",
+      "name": "POST /world/storage/tool-repair",
+      "description": "Ремонт в мастерской бота. Выберите свой экземпляр инструмента и проверьте материалы и стоимость до подтверждения.",
+      "method": "POST",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"node_id\": {{ _.world_node_id }},\n  \"instance_id\": 1,\n  \"request_key\": \"{{ _.world_request_key }}\",\n  \"quote_id\": \"{{ _.world_quote_id }}\",\n  \"expected_revisions\": {{ _.world_expected_revisions }}\n}"
+      },
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.bearer }}",
+        "disabled": false
+      },
+      "metaSortKey": 196,
       "isPrivate": false,
       "settingStoreCookies": true,
       "settingSendCookies": true,
@@ -6489,6 +6569,38 @@
         "disabled": false
       },
       "metaSortKey": 202,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
+    },
+    {
+      "_id": "req_cab0a64cf93657f668965a5b3358e0d6",
+      "parentId": "fld_ce310f1bb1863c01c306f90572a85b6a",
+      "modified": 1791009594237,
+      "created": 1791009594237,
+      "url": "{{ _.baseUrl }}/v1/world/storage/tool-repairs",
+      "name": "GET /world/storage/tool-repairs",
+      "description": "Ремонт в мастерской бота. Выберите свой экземпляр инструмента и проверьте материалы и стоимость до подтверждения.",
+      "method": "GET",
+      "body": {},
+      "parameters": [
+        {
+          "name": "node_id",
+          "value": "{{ _.world_node_id }}"
+        }
+      ],
+      "headers": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.bearer }}",
+        "disabled": false
+      },
+      "metaSortKey": 203,
       "isPrivate": false,
       "settingStoreCookies": true,
       "settingSendCookies": true,
@@ -12394,6 +12506,33 @@
       "_type": "request"
     },
     {
+      "_id": "req_world_ground_here",
+      "parentId": "fld_ea15edb61c8ffcbe49e62c342cd39e5c",
+      "modified": 1793398681253,
+      "created": 1793398681253,
+      "url": "{{ _.baseUrl }}/v1/world/ground",
+      "name": "Проверить место выброса",
+      "description": "Возвращает текущую позицию, ревизию и допустимые стопки. Сверьте место с игроком перед подтверждением.",
+      "method": "GET",
+      "body": {},
+      "parameters": [],
+      "headers": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.bearer }}",
+        "disabled": false
+      },
+      "metaSortKey": 215,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
+    },
+    {
       "_id": "req_world_ground",
       "parentId": "fld_ea15edb61c8ffcbe49e62c342cd39e5c",
       "modified": 1793398681253,
@@ -12426,12 +12565,12 @@
       "modified": 1793398681253,
       "created": 1793398681253,
       "url": "{{ _.baseUrl }}/v1/world/nodes/{{ _.world_node_id }}/ground-drop",
-      "name": "Оставить на свалке",
-      "description": "Передайте id и revision выбранной стопки из backpack. Повторите тот же ключ при потере ответа.",
+      "name": "Выбросить в текущей позиции",
+      "description": "Получите node_id, location (presence_revision и position), id и revision стопки через GET /v1/world/ground. При потере ответа повторите тот же ключ и тело.",
       "method": "POST",
       "body": {
         "mimeType": "application/json",
-        "text": "{\n  \"inventory_id\": 1,\n  \"revision\": 1,\n  \"quantity\": 1,\n  \"request_key\": \"ground-drop-example-000001\"\n}"
+        "text": "{\n  \"inventory_id\": 1,\n  \"revision\": 1,\n  \"quantity\": 1,\n  \"location\": {\"presence_revision\": 1, \"position\": {\"world_id\": 1, \"x_mm\": 0, \"y_mm\": 0}},\n  \"request_key\": \"ground-drop-example-000001\"\n}"
       },
       "parameters": [],
       "headers": [
@@ -13391,13 +13530,69 @@
       "_type": "request"
     },
     {
+      "_id": "req_world_public_atlas",
+      "parentId": "fld_d6f58c89543b181b7c51c6abb1e2af59",
+      "modified": 1791009594237,
+      "created": 1791009594237,
+      "url": "{{ baseUrl }}/v1/world/atlas",
+      "name": "Публичная карта мира",
+      "description": "Один уровень мира. Для выбора объекта передайте id.",
+      "method": "GET",
+      "body": {},
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Accept",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {},
+      "metaSortKey": 139.4,
+      "isPrivate": false,
+      "settingStoreCookies": false,
+      "settingSendCookies": false,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
+    },
+    {
+      "_id": "req_world_atlas_chronicle",
+      "parentId": "fld_d6f58c89543b181b7c51c6abb1e2af59",
+      "modified": 1791009594237,
+      "created": 1791009594237,
+      "url": "{{ baseUrl }}/v1/world/atlas/chronicle",
+      "name": "Публичная хроника атласа",
+      "description": "Доступна гостям. Ссылка доступна только при положительном map_node_id, совпадающем с node_id. Для текста без ссылки map_node_id равен null, а node_id содержит только уже известный world_id для старых вкладок. При ответе 404 не переходить на прежний адрес. Общая история действующего мира включает публичные события всех рангов. В world.character.activity поле action описывает действие, actor.name содержит имя персонажа, node_name указывает место. События вскапывания, посева и сбора урожая также могут содержать actor. Для предыдущей страницы передайте next_cursor в параметре cursor, для новых записей — cursor в параметре after.",
+      "method": "GET",
+      "body": {},
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Accept",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {},
+      "metaSortKey": 139.5,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
+    },
+    {
       "_id": "req_world_public_chronicle",
       "parentId": "fld_d6f58c89543b181b7c51c6abb1e2af59",
       "modified": 1791009594237,
       "created": 1791009594237,
       "url": "{{ baseUrl }}/v1/world/chronicle",
       "name": "Публичная хроника мира",
-      "description": "Доступна гостям. Общая история действующего мира включает публичные события всех рангов. В world.character.activity поле action описывает действие, actor.name содержит имя персонажа, node_name указывает место. События вскапывания, посева и сбора урожая также могут содержать actor. Для предыдущей страницы передайте next_cursor в параметре cursor, для новых записей — cursor в параметре after.",
+      "description": "Доступна гостям. Ссылка доступна только при положительном map_node_id, совпадающем с node_id. Для текста без ссылки map_node_id равен null, а node_id содержит только уже известный world_id для старых вкладок. Новые клиенты используют /v1/world/atlas/chronicle. Общая история действующего мира включает публичные события всех рангов. В world.character.activity поле action описывает действие, actor.name содержит имя персонажа, node_name указывает место. События вскапывания, посева и сбора урожая также могут содержать actor. Для предыдущей страницы передайте next_cursor в параметре cursor, для новых записей — cursor в параметре after.",
       "method": "GET",
       "body": {},
       "parameters": [],

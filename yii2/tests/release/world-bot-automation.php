@@ -47,8 +47,14 @@ try {
         $journal->consume(json_decode($dig['payload_json'],true,512,JSON_THROW_ON_ERROR),$dig);
         $entries = $journal->history(0,'chronicle',null)['items'];
         $story = array_values(array_filter($entries,static fn($entry)=>$entry['id']===$dig['id'].':object'));
+        $source = (new Query())->from('world_activity')->where(['source_id'=>(string)$dig['id'], 'scope'=>'object'])->one($db);
+        $payload = json_decode($source['payload_json'], true, 512, JSON_THROW_ON_ERROR);
+        economyCheck((int)$source['node_id'] === $journey['target_node_id'] && $payload['node_id'] === $journey['target_node_id'],
+            'the garden action still refers to the exact bed reached by the bot');
         economyCheck(count($story) === 1 && $story[0]['actor'] === ['id'=>$bot,'name'=>'bot']
-            && $story[0]['node_id'] === $journey['target_node_id'], 'visitors see the bot named on its public garden action');
+            && $story[0]['node_name'] === $payload['node_name'], 'visitors see the bot named on its public garden action');
+        economyCheck($story[0]['node_id'] === $world && $story[0]['node_id'] !== $payload['node_id'] && $story[0]['map_node_id'] === null,
+            'a garden bed is not a public atlas target and exposes no bed ID');
     } finally { $emptyWorld->rollBack(); Clock::$at=$start; }
     $engine->discover();
     economyCheck($count() === 0 && !$supply->deliver($bot, true, $start), 'worker discovery and the NPC itself never grant elixirs');

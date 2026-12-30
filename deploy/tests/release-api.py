@@ -93,6 +93,16 @@ class ReleaseApi(unittest.TestCase):
         self.cli('migrate', 'm261106_120000_telegram_settings')
         self.assertEqual(config(), {'telegram': {'enabled': True}})
 
+    def test_m261230_191000_voluntary_discard(self):
+        self.cli('old-ground')
+        address = '/v1/world/ground'
+        self.http('GET', address, 401, error_code='WORLD_REQUEST_REJECTED')
+        original = json.loads(self.cli('read-ground'))
+        for _ in range(2):
+            self.cli('migrate', 'm261230_191000_voluntary_discard')
+            self.http('GET', address, 401, error_code='WORLD_REQUEST_REJECTED')
+            self.assertEqual(json.loads(self.cli('read-ground')), dict(original, voluntary=None))
+
     def test_m261229_080000_camp_survey(self):
         self.cli('migrate', 'm260927_100000_world_foundation', 'm260927_101000_game_commands',
                  'm260928_004000_world_map_cells')
@@ -266,6 +276,7 @@ class ReleaseApi(unittest.TestCase):
         new, previous = page()['items']
         self.assertEqual(previous, old)
         self.assertEqual((new['version'], new['display_mode'], new['node_id']), (1, 'force', 1))
+        self.assertIsNone(new['map_node_id'])  # The pre-map root is public text only.
         self.assertGreater(new['cursor'], old['cursor'])
         self.cli('migrate', 'm261202_020000_activity_display_mode')
         self.assertEqual(json.loads(self.cli('worker')), {'dispatched': 0, 'completed': 0, 'failed': 0})

@@ -1,6 +1,9 @@
 <?php
 /** The two real database lanes provide published stock, NPCs and command/worker locks. */
 require __DIR__ . '/world-character-automation.php';
+require __DIR__ . '/work-care-cases.php';
+require __DIR__ . '/tool-service-cases.php';
+require __DIR__ . '/object-care-cases.php';
 
 use common\modules\world\models\{Build, Command, Node};
 use common\modules\world\models\domain\{WorldFinds, WorldGround, WorldPresence, WorldWalk};
@@ -86,6 +89,70 @@ try {
     $act = static fn($user, $key, $id, $rev, $drop, $node) => Command::run($user, $key, $drop ? 'world.ground.drop' : 'world.ground.pick',
         ['node_id' => $node, 'inventory_id' => $id, 'revision' => $rev, 'quantity' => 1],
         static fn($op) => (new WorldGround($db, $op))->interact($user, $node, $id, $rev, 1, $drop));
+    $trial = $db->beginTransaction();
+    try {
+        $arrive($freshUser, $camp);
+        $current = $ground->here($freshUser);
+        $place = array_intersect_key($current, array_flip(['position','presence_revision']));
+        $leave = static fn() => $ground->interact($freshUser,$camp,$tool['id'],$tool['revision'],1,true,$place);
+        $db->createCommand()->update('world_presence', ['revision'=>101], ['user_id'=>$freshUser])->execute();
+        economyReject($leave, 'GROUND_MOVED');
+        $arrive($freshUser,$camp);
+        $leave();
+        $dropped = $q('world_ground_item')->where(['node_id'=>$camp,'voluntary'=>1])->one($db);
+        economyCheck($dropped && (int)$dropped['x_mm'] === $place['position']['x_mm'], 'only explicit confirmed discard has intent at actual position');
+        $arrive($other, $camp);
+        $pile = $ground->state($other, $camp)['items'][0];
+        $db->createCommand()->update('world_presence',['walk_to_x_mm'=>$place['position']['x_mm']+10000],['user_id'=>$other])->execute();
+        economyReject(static fn() => $ground->interact($other,$camp,$pile['id'],$pile['revision'],1,false), 'GROUND_CHANGED');
+        $arrive($other,$camp);
+        $ground->interact($other,$camp,$pile['id'],$pile['revision'],1,false);
+        $wear = $q('craft_equipment_instance')->where(['id'=>$unit['id']])->one($db);
+        economyCheck($wear['durability'] == 37 && $wear['inventory_id'] != $tool['id'], 'discard and pickup preserve the exact worn instance');
+    } finally { $trial->rollBack(); }
+    $cityTrial = $db->beginTransaction();
+    $trialGround = new WorldGround($db);
+    try {
+        $arrive($freshUser, $camp);
+        $arrive($other, $city);
+        $wood = $q('craft_item')->where(['code'=>'classic-log'])->one($db);
+        $inventory->change($freshUser,$wood,6);
+        $source = $q('craft_inventory')->where(['storage_id'=>$pack['id'],'item_id'=>$wood['id']])->orderBy(['item_quantity'=>SORT_DESC])->one($db);
+        $context = $trialGround->here($freshUser);
+        $location = array_intersect_key($context, array_flip(['position','presence_revision']));
+        $trialGround->interact($freshUser,$camp,$source['id'],$source['revision'],3,true,$location);
+        $old = $q('craft_inventory')->where(['id'=>$source['id']])->one($db);
+        economyCheck($old['item_quantity'] === $source['item_quantity']-3, 'partial discard removes exactly the chosen quantity');
+        $trialGround->drop($freshUser,$camp,$location['position'],$old,$wood,1);
+        $trialGround->leaveFind($freshUser,$camp,$location['position'],$wood);
+        $onGround = static fn($where) => $q('world_ground_item')->where($where)->orderBy('inventory_id')->all($db);
+        $untouched = $onGround(['node_id'=>$camp,'voluntary'=>null]);
+        $next = static function (bool $priority=true) use ($db,$other,$camp) {
+            $op = \common\modules\world\models\domain\CharacterAutomation::operation($db,$other);
+            return (new \common\modules\world\models\domain\GroundCleanup($db))->step($other,$camp,$op,$priority,0);
+        };
+        $finish = static function ($id) use ($db,$presence,$other) {
+            economyCheck($presence->current($other)['journey']['target_node_id'] === $id
+                && !(new Query())->from('world_presence')->select('seen_at')->where(['user_id'=>$other])->scalar($db),
+                'actual offline walk targets the expected node without faking a player visit');
+            $db->createCommand()->update('world_presence',['walk_arrives_at'=>time()],['user_id'=>$other])->execute();
+        };
+        economyCheck(!$next(false) && $next()[0] === 'travel', 'bot gets first refusal, other cleaners defer');
+        $finish($camp);
+        $lostRace = $db->beginTransaction();
+        try {
+            $lot = $trialGround->state($freshUser,$camp)['items'][0];
+            $trialGround->interact($freshUser,$camp,$lot['id'],$lot['revision'],3,false);
+            economyCheck(!$next() && !$q('world_cleanup')->where(['user_id'=>$other])->exists($db),
+                'a human beats the cleaner to the claim without any second pickup');
+        } finally { $lostRace->rollBack(); }
+        economyCheck($next()[0] === 'cleanup_collected' && $next()[0] === 'travel', 'fresh worker instances resume carrying the same three units');
+        $finish($dump);
+        economyCheck($next()[0] === 'cleanup_delivered' && !$next(), 'delivery is complete and cannot feed back into cleanup');
+        $delivered = $trialGround->state($other,$dump)['items'];
+        economyCheck(count($delivered) === 1 && $delivered[0]['quantity'] === 3 && count($untouched) === 2
+            && $untouched === $onGround(['node_id'=>$camp]), 'only deliberate discard reached the dump, loss and find unchanged');
+    } finally { $cityTrial->rollBack(); }
     $drop = bin2hex(random_bytes(16));
     economyCheck($act($freshUser,$drop,$tool['id'],$tool['revision'],true,$dump) === $act($freshUser,$drop,$tool['id'],$tool['revision'],true,$dump), 'discard is an idempotent transfer');
     $pile = $ground->state($freshUser, $dump)['items'][0];

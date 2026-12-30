@@ -69,6 +69,14 @@ class WorldCultivation
         $bed = $this->one('world_bed', ['node_id' => $id]);
         $foreign = !$node['permissions']['storage'];
         $shared = $node['code'] === 'npc-bot-garden-bed' && (new NpcInfrastructure($this->db))->managed($this->one('world_node', ['id'=>$id]), ['garden_bed']);
+        $garden = $bed ? $this->one('world_node', ['id'=>$bed['garden_node_id']]) : null;
+        $policy = json_decode($garden['settings_json'] ?? '{}', true)['hired_extraction'] ?? null;
+        $contract = $policy && $garden['owner_user_id'] && (int)$garden['owner_user_id'] === (int)$this->one('world_node',['id'=>$id])['owner_user_id'];
+        $engaged = $contract && $this->one('world_crop_cycle', ['bed_id'=>$id,'owner_user_id'=>$user,'closed_at'=>null]);
+        if ($contract) $shared = !empty($policy['enabled']) || $engaged || !$foreign;
+        if ($foreign && !$shared && $bed) {
+            throw new GameError('HIRED_WORK_CLOSED','Владелец огорода не открыл наём.',403);
+        }
         if (!$bed || !(int)$bed['unlocked'] || $node['type'] !== 'BED' || ($foreign && !$allowDig && !$shared) || $node['status'] !== 'active') throw new GameError('BED_UNAVAILABLE', 'Выберите доступную открытую грядку.', 403);
         if (!(new Query())->from('world_membership')->where(['user_id' => $user, 'world_id' => $node['root_id']])->exists($this->db)
             || (new Query())->from(['n' => 'world_node'])->innerJoin(['c' => 'world_node_closure'], '[[c.ancestor_id]]=[[n.id]]')->where(['c.descendant_id' => $id])->andWhere(['<>', 'n.status', 'active'])->exists($this->db)) throw new GameError('BED_UNAVAILABLE', 'Территория грядки недоступна.');
@@ -91,7 +99,7 @@ class WorldCultivation
         }
         if ($occupied && !$readOnly) throw new GameError('BED_OCCUPIED', 'За этим посевом ухаживает другой персонаж.');
         if (!$occupied && $guard && !$cycle) throw new GameError('CROP_STATE_INVALID', 'Цикл выращивания требует сверки.');
-        return compact('node', 'bed', 'cycle', 'foreign', 'shared', 'occupied');
+        return compact('node', 'bed', 'cycle', 'foreign', 'shared', 'occupied', 'contract');
     }
     public function crops(int $page, string $search, int $user = 0): array
     {
@@ -153,14 +161,27 @@ class WorldCultivation
             return ['terms' => $normalized + ['version' => $version, 'existing_cycles_unchanged' => true], 'revisions' => $revisions];
         }
         $c = $this->context($user, $input['bed_id'], $action === 'dig'); $cycle = $c['cycle'];
+        if ($c['contract'] && $c['foreign'] && in_array($action,['dig','sow'],true)) {
+            $employer = Node::requireOne($c['bed']['garden_node_id']);
+            HiredExtraction::context($employer, $user);
+            if ($action === 'dig') {
+                $room = false;
+                foreach (ExtractionStorage::local($employer) as $storage) {
+                    if ((new Query())->from('craft_inventory')->where(['storage_id'=>$storage['id']])
+                        ->andWhere(['>', 'item_quantity',0])->count('*',$this->db) < $storage['capacity']) $room = true;
+                }
+                if (!$room) throw new GameError('EMPLOYER_STORAGE_FULL', 'Мини-склад огорода заполнен.');
+            }
+        }
         $revisions['node:' . $input['bed_id']] = $c['node']['revision'];
         if ($action === 'dig') {
             if ($cycle) throw new GameError('BED_OCCUPIED', 'Сначала соберите или уберите урожай.');
             if ($c['bed']['dug_at'] !== null) throw new GameError('BED_ALREADY_DUG', 'Грядка уже вскопана.');
             $shovel = GardenTools::shovel($this->db, $user);
             $profile = EconomyRuntime::current($this->db);
-            $wage = $c['foreign'] ? (string)($profile['profile']['crop']['dig_wage_cr'] ?? '1.0000') : '0.0000';
-            if ($c['foreign']) {
+            $wage = $c['foreign'] && !$c['contract'] ? (string)($profile['profile']['crop']['dig_wage_cr'] ?? '1.0000') : '0.0000';
+
+            if ($c['foreign'] && !$c['contract']) {
                 $accounts = (new \common\modules\world\modules\economy\models\domain\EconomyHierarchy($this->db))->accounts((int)$c['bed']['garden_node_id']);
                 if (empty($accounts['budget']) || (new \common\modules\world\modules\economy\models\domain\BudgetSpending($this->db))->available((int)$accounts['budget']['id'])->compare(\common\modules\world\modules\economy\value\Money::parse($wage)) < 0) {
                     if (!$c['shared']) throw new GameError('GARDEN_WAGE_UNAVAILABLE', 'Владелец должен пополнить бюджет огорода для оплаты вскапывания.');
@@ -180,7 +201,8 @@ class WorldCultivation
             $rules = $this->one('world_crop_revision', ['id' => $cycle['crop_revision_id']]);
         }
         if (!$rules) throw new GameError('CROP_UNAVAILABLE', 'Культура недоступна.', 404);
-        $environment = $cycle ? CultivationEnvironment::accepted($cycle) : CultivationEnvironment::snapshot($this->db, $input['bed_id'], $user);
+        $environment = $cycle ? CultivationEnvironment::accepted($cycle) : CultivationEnvironment::forSowing(
+            $this->db, (int)$input['bed_id'], $user, $c['foreign'] && $c['contract']);
         $rules = CultivationEnvironment::rules($rules, $environment);
         $rules = $this->timedRules($rules, $cycle);
         $weather = $cycle ? CultivationEnvironment::damage($this->db, $cycle, $environment, time()) : ['loss_bps' => 0, 'effects' => []];
@@ -218,14 +240,20 @@ class WorldCultivation
             if ($action === 'sow' && !ExtractionStorage::local(Node::requireOne($gardenId))) {
                 throw new GameError('EMPLOYER_STORAGE_REQUIRED', 'Для найма садовода нужен мини-склад огорода.');
             }
+            if ($action === 'sow') {
+                $yield = (int)$rules['yield_quantity'];
+                $reserved = ExtractionStorage::nearest(Node::requireOne($gardenId), ['output'=>[$output['code']=>$yield]], true, true, true);
+                $terms['crop_storage_id'] = (int)$reserved['id'];
+                $terms['crop_slots'] = (int)ceil($yield / (int)$output['stack_size']);
+            }
             $terms += (new GardenEmployment($this->db))->quote($gardenId, $output['code'],
                 $action === 'sow' ? (int)$rules['yield_quantity'] : $quantity, $cycle);
         }
         if ($action === 'harvest') {
-            if ($c['foreign'] || $c['shared']) {
+            if ($c['foreign'] || ($c['shared'] && !$c['contract'])) {
                 $target = ExtractionStorage::nearest(Node::requireOne($gardenId), ['output' => [$output['code'] => $quantity]], true, true);
                 $settings = json_decode($this->one('world_node', ['id' => $target['node_id']])['settings_json'] ?? '{}', true);
-                if ($c['foreign'] && ($settings['allow_sales'] ?? true) === true && in_array($output['kind'], ['material', 'product'], true)
+                if ($c['foreign'] && !$c['contract'] && ($settings['allow_sales'] ?? true) === true && in_array($output['kind'], ['material', 'product'], true)
                     && NpcMaintenance::salePrice(EconomyRuntime::current($this->db) ?? [], $output['code']) !== null) {
                     $terms['sale_node_id'] = (int)$target['node_id'];
                 }
@@ -264,6 +292,11 @@ class WorldCultivation
         $this->flags->requireFlag('world_write');
         $bus = new CommandBus($this->db, $this->flags);
         $p = $this->prepare($user, $action, $payload);
+        // A retry returns the stored receipt before reaching this point. Automated tending
+        // has its own travel transaction and never presents an interactive quote.
+        if ($terms !== null && ($p['foreign'] ?? false) && $action !== 'cancel') {
+            (new WorldPresence($this->db))->requireAt($user,(int)$payload['bed_id']);
+        }
         $diary = $terms === null ? ['diary_user' => $user] : [];
         $gardener = $diary && in_array($action, ['dig', 'sow', 'harvest'], true)
             ? ['actor' => WorldActivity::actor($this->db, $user)] : [];
@@ -304,7 +337,7 @@ class WorldCultivation
         } else {
             if ($action !== 'cancel') { $p['store']->operationId = $operation; (new CanonicalInventory($p['store']))->applyCraft((int)$p['target']['owner_user_id'], $p['plan'], $p['target'], $p['items'], $p['output'], 'cultivation.' . $action); }
             if ($action === 'harvest') {
-                $price = $p['shared'] ? NpcMaintenance::salePrice(EconomyRuntime::current($this->db) ?? [], $p['output']['code']) : null;
+                $price = $p['shared'] && !$p['contract'] ? NpcMaintenance::salePrice(EconomyRuntime::current($this->db) ?? [], $p['output']['code']) : null;
                 (new GardenHarvest($this->db, $this->flags))->recordHarvest($p['target'], $p['plan'], $operation, $price);
             }
             if ($action === 'sow' || $action === 'harvest') EconomyRuntime::fact($this->db, $user, $action === 'sow' ? 'carrot_sown' : 'carrot_harvested', 1, $operation);

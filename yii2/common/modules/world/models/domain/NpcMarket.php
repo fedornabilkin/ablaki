@@ -36,24 +36,77 @@ final class NpcMarket
         return self::locations($openOnly)->andWhere(['or', ['n.id' => $id], ['m.city_id' => $id]]);
     }
 
+    /** Only the designated public depot in the policy city can share the city's settlement. */
+    public static function depot(Connection $db, int $id): ?array
+    {
+        $row = NpcInfrastructure::saleStorages()
+            ->select(['depot'=>'s.id','n.settings_json','p.city_node_id','p.bot_user_id'])
+            ->innerJoin(['branch'=>'world_node_closure'], 'branch.descendant_id=n.id AND branch.ancestor_id=p.city_node_id')
+            ->andWhere(['n.id'=>$id,'n.code'=>'npc-bot-warehouse','n.building_kind'=>'warehouse',
+                'n.operational_status'=>'active','n.visibility'=>'public'])->one($db);
+        if (!$row || (json_decode($row['settings_json'] ?? '', true)['allow_sales'] ?? false) !== true) return null;
+        $market = self::locations(true)->andWhere(['m.city_id'=>$row['city_node_id'],'m.bot_user_id'=>$row['bot_user_id']])->one($db);
+        return $market ? array_replace($market, ['storage_id'=>$row['depot'], 'node_id'=>$id, 'depot'=>true, 'last_restock_at'=>null]) : null;
+    }
+
+    public static function counter(Connection $db, int $id): ?array
+    {
+        return self::at($id, true)->one($db) ?: self::depot($db, $id);
+    }
+
     private function context(int $id, int $user): array
     {
         EconomyRuntime::requireAccess($this->db, $user);
         $revision = EconomyRuntime::current($this->db);
-        $market = $this->db->getTableSchema('world_npc_market') ? self::at($id, true)->one($this->db) : null;
+        $market = $this->db->getTableSchema('world_npc_market') ? self::counter($this->db, $id) : null;
         if ($market) (new WorldQuery($this->db, new WorldAccessPolicy($user)))->record((int)$market['node_id']);
         if (!$market || !isset($revision['raw_profile']['market']) || !NodeAvailability::activePath($this->db, (int)$market['node_id'])) {
             throw new GameError('MARKET_UNAVAILABLE', 'Городской рынок сейчас недоступен.', 409);
         }
-        return [$market, $revision, $revision['raw_profile']['market']];
+        $policy = $revision['raw_profile']['market'];
+        if (!empty($market['depot'])) $policy['delivery_bps'] = 0;
+        return [$market, $revision, $policy];
     }
 
     public function catalogue(array $revision): array
     {
         $codes = EconomyRuntime::rawCodes($this->db);
-        $rows = (new Query())->from('craft_item')->where(['active' => 1, 'kind' => 'material', 'storage_kind' => 'none', 'code' => $codes])->indexBy('id')->all($this->db);
+        $rows = (new Query())->select(['i.*', 'category' => 'c.code'])->from(['i' => 'craft_item'])
+            ->innerJoin(['c' => 'craft_category'], 'c.id=i.category_id')
+            ->where(['i.active' => 1, 'i.kind' => 'material', 'i.storage_kind' => 'none', 'i.code' => $codes])->indexBy('id')->all($this->db);
         return array_filter($rows, static fn(array $item): bool => isset($revision['profile']['items'][$item['code']]['reference_price_cr'])
             && Money::parse($revision['profile']['items'][$item['code']]['reference_price_cr'])->compare(Money::parse('0')) > 0);
+    }
+
+    /** Only called for a verified public map. No inventory keys, user quotas or wallet. */
+    public function showcase(int $id): array
+    {
+        $revision = EconomyRuntime::current($this->db);
+        $market = isset($revision['raw_profile']['market']) && $this->db->getTableSchema('world_npc_market')
+            ? self::locations(true)->andWhere(['n.id' => $id])->one($this->db) : null;
+        if (!$market || !NodeAvailability::activePath($this->db, $id)) throw new GameError('MARKET_UNAVAILABLE', 'Рынок закрыт.', 404);
+        $items = $this->catalogue($revision);
+        $rows = (new Query())->from('craft_inventory')->where(['storage_id'=>$market['storage_id'],
+            'user_id'=>$market['bot_user_id'], 'item_id'=>array_keys($items)])->andWhere(['>', 'item_quantity', 0])->all($this->db);
+        $reserved = $this->reserved($rows);
+        $goods = [];
+        foreach ($rows as $row) {
+            $quantity = (int)$row['item_quantity'] - ($reserved[$row['id']] ?? 0);
+            if ($quantity < 1) continue;
+            $item = $items[$row['item_id']];
+            $code = $item['code'];
+            $goods[$code] = ['category'=>$item['category'], 'item_code'=>$code, 'name'=>$item['name'],
+                'quantity'=>($goods[$code]['quantity'] ?? 0) + $quantity];
+        }
+        return ['items'=>array_values($goods), 'categories'=>array_values(array_unique(array_column($items, 'category')))];
+    }
+
+    private function reserved(array $rows): array
+    {
+        if (!$rows || !(new ProductionReservations($this->db))->installed()) return [];
+        return (new Query())->from('inventory_reservation')->select(['volume'=>'SUM(quantity)', 'inventory_id'])
+            ->where(['inventory_id'=>array_column($rows,'id'), 'released_at'=>null])
+            ->groupBy('inventory_id')->indexBy('inventory_id')->column($this->db);
     }
 
     public function listing(int $id, int $user): array
@@ -61,22 +114,24 @@ final class NpcMarket
         return (new FinanceReadSnapshot($this->db))->run(function () use ($id, $user) {
             [$market, $revision, $policy] = $this->context($id, $user);
             $items = $this->catalogue($revision); $stock = $backpack = [];
-            $reservations = new ProductionReservations($this->db);
             $pack = (new CanonicalInventory(new CraftStorage($this->db)))->backpack($user);
             $storages = [(int)$market['storage_id']]; if ($pack) $storages[] = (int)$pack['id'];
-            foreach ((new Query())->from('craft_inventory')->where(['storage_id' => $storages, 'item_id' => array_keys($items)])->andWhere(['>', 'item_quantity', 0])->orderBy('id')->all($this->db) as $row) {
+            $rows = (new Query())->from('craft_inventory')->where(['storage_id' => $storages, 'item_id' => array_keys($items)])->andWhere(['>', 'item_quantity', 0])->orderBy('id')->all($this->db);
+            $reserved = $this->reserved($rows);
+            foreach ($rows as $row) {
+                if ((int)$row['user_id'] !== ((int)$row['storage_id'] === (int)$market['storage_id'] ? (int)$market['bot_user_id'] : $user)) continue;
                 if ((int)$row['storage_id'] !== (int)$market['storage_id'] && ((int)$row['slot'] > (int)$pack['capacity'] || (int)$row['slot'] < 1)) continue;
-                $available = (int)$row['item_quantity'] - $reservations->quantity((int)$row['id']);
+                $available = (int)$row['item_quantity'] - ($reserved[$row['id']] ?? 0);
                 if ($available < 1) continue;
                 $item = $items[$row['item_id']];
-                $dto = ['inventory_id' => (int)$row['id'], 'item_id' => (int)$item['id']]
+                $dto = ['inventory_id' => (int)$row['id'], 'item_id' => (int)$item['id'], 'category' => $item['category'], 'revision' => (int)$row['revision']]
                     + ResourceView::stock($item, $available)
                     + ['prices' => MarketPricing::unit($revision['profile']['items'][$item['code']]['reference_price_cr'], $policy)];
                 if ((int)$row['storage_id'] === (int)$market['storage_id']) $stock[] = $dto; else $backpack[] = $dto;
             }
             $wallet = Money::parse((string)(new Query())->select('credit')->from('persone')->where(['user_id' => $market['bot_user_id']])->scalar($this->db));
             $reserve = Money::parse($policy['bot_reserve_cr']);
-            return ['market' => ['city_id' => (int)$market['city_id'], 'node_id' => (int)$market['node_id'], 'profile_version' => $revision['version'], 'max_quantity' => $policy['max_quantity'],
+            return ['categories' => array_values(array_unique(array_column($items, 'category'))), 'market' => ['direct' => !empty($market['depot']), 'city_id' => (int)$market['city_id'], 'node_id' => (int)$market['node_id'], 'profile_version' => $revision['version'], 'max_quantity' => $policy['max_quantity'],
                 'next_delivery_at' => $market['last_restock_at'] ? (int)$market['last_restock_at'] + $policy['refill_seconds'] : 0,
                 'buyback_available_cr' => ($wallet->compare($reserve) > 0 ? $wallet->subtract($reserve) : Money::parse('0'))->decimal(),
                 'fees' => array_intersect_key($policy, array_flip(['delivery_bps', 'city_bps', 'owner_bps', 'sell_burn_bps']))],
@@ -100,13 +155,15 @@ final class NpcMarket
         [$market, $revision, $policy] = $this->context($input['city_id'], $user);
         $node = (int)$market['node_id'];
         if ((new WorldPresence($this->db))->current($user)['node_id'] !== $node) {
-            throw new GameError('MARKET_VISIT_REQUIRED', 'Для сделки дойдите до городского рынка.', 409, ['node_id' => $node]);
+            throw new GameError('MARKET_VISIT_REQUIRED', !empty($market['depot']) ? 'Для сделки дойдите до склада.' : 'Для сделки дойдите до городского рынка.', 409, ['node_id' => $node]);
         }
         $direction = $input['direction']; $quantity = $input['quantity'];
         if (!in_array($direction, ['buy', 'sell'], true) || !is_int($quantity) || $quantity < 1 || $quantity > $policy['max_quantity'] || $user === (int)$market['bot_user_id']) throw new GameError('INVALID_TRADE', 'Проверьте направление и количество сделки.', 422);
         $row = (new Query())->from('craft_inventory')->where(['id' => $input['inventory_id']])->one($this->db);
         $item = $row ? ($this->catalogue($revision)[$row['item_id']] ?? null) : null;
-        if (!$item) throw new GameError('MARKET_STOCK_CHANGED', 'Этот ресурс больше недоступен.', 409);
+        if (!$item || ((!empty($market['depot']) || isset($input['stock_revision']))
+            && (($input['stock_revision'] ?? null) !== (int)$row['revision'] || ($input['item_id'] ?? null) !== (int)$row['item_id'])))
+            throw new GameError('MARKET_STOCK_CHANGED', 'Этот ресурс больше недоступен.', 409);
         $prices = MarketPricing::unit($revision['profile']['items'][$item['code']]['reference_price_cr'], $policy);
         $unit = $prices[$direction . '_cr']; $total = Money::parse($unit)->multiply($quantity);
         if ($input['profile_version'] !== $revision['version'] || $input['unit_price_cr'] !== $unit) throw new GameError('MARKET_PRICE_CHANGED', 'Цены изменились. Обновите рынок и подтвердите сумму.', 409);

@@ -58,7 +58,7 @@ final class CommandTransaction implements CommandMiddleware
             $owners = array_merge($owners, $workers);
         }
         if ($command->type === 'world.market.trade' && $this->db->schema->getTableSchema('world_npc_market')) {
-            $market = NpcMarket::at((int)($command->payload['city_id'] ?? 0))->one($this->db);
+            $market = NpcMarket::counter($this->db, (int)($command->payload['city_id'] ?? 0));
             if ($market) $owners = array_merge($owners, [(int)$market['bot_user_id'], (int)$market['owner_user_id']]);
         }
         return $owners;

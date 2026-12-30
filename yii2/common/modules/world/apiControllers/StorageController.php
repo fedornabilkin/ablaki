@@ -20,7 +20,10 @@ class StorageController extends LegacyController
     public function actionStorages(): array
     {
         if (Yii::$app->request->get('scope') === 'reachable') {
-            return (new WorldStorage(Yii::$app->db, $this->flags()))->reachable((int)Yii::$app->user->id);
+            $include = Yii::$app->request->get('include_storage_id');
+            return (new WorldStorage(Yii::$app->db, $this->flags()))->reachable(
+                (int)Yii::$app->user->id, $include === null ? null : $this->id($include)
+            );
         }
         $node = Yii::$app->request->get('node_id');
         return (new WorldStorage(Yii::$app->db, $this->flags()))->list((int)Yii::$app->user->id, $node === null ? null : $this->id($node));
@@ -64,6 +67,27 @@ class StorageController extends LegacyController
         if (!is_string($body['request_key'] ?? null) || !is_string($body['quote_id'] ?? null) || !is_array($body['expected_revisions'] ?? null)) throw new GameError('INVALID_COMMAND', 'Требуется подтверждённый расчёт.', 422);
         return $service->repair($user, $body['request_key'], $payload, $body['quote_id'], $body['expected_revisions']);
     }
+    private function toolService(): \common\modules\world\modules\craft\models\domain\ToolService
+    {
+        return new \common\modules\world\modules\craft\models\domain\ToolService(Yii::$app->db,$this->flags());
+    }
+    public function actionToolRepairs(): array
+    {
+        if (!Yii::$app->request->isGet) throw new \yii\web\MethodNotAllowedHttpException('Используйте GET.');
+        return $this->toolService()->listing((int)Yii::$app->user->id, $this->id(Yii::$app->request->get('node_id')));
+    }
+    private function repairTool(bool $preview): array
+    {
+        if (!Yii::$app->request->isPost) throw new \yii\web\MethodNotAllowedHttpException('Используйте POST.');
+        $body = Yii::$app->request->bodyParams;
+        $user = (int)Yii::$app->user->id;
+        $payload = ['node_id'=>$this->id($body['node_id'] ?? null),'instance_id'=>$this->id($body['instance_id'] ?? null)];
+        if ($preview) return $this->toolService()->quote($user,$payload);
+        if (!is_string($body['request_key'] ?? null) || !is_string($body['quote_id'] ?? null) || !is_array($body['expected_revisions'] ?? null)) throw new GameError('INVALID_COMMAND','Проверьте стоимость ремонта.',422);
+        return $this->toolService()->execute($user,$payload,$body['request_key'],$body['quote_id'],$body['expected_revisions']);
+    }
+    public function actionToolRepairPreview(): array { return $this->repairTool(true); }
+    public function actionToolRepair(): array { return $this->repairTool(false); }
     public function actionChestRepairPreview(): array { return $this->chestRepair(true); }
     public function actionChestRepair(): array { return $this->chestRepair(false); }
     public function actionRecovery(): array

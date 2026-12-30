@@ -48,7 +48,7 @@ final class ExtractionStorage
             ->andWhere(['>', 'item_quantity', 0])->andWhere(['between', 'slot', 1, (int)$target['capacity']])->count('*', $db);
         return $occupied + $needed <= (int)$target['capacity'];
     }
-    public static function nearest(Node $node, array $definition, bool $hired = false, bool $preserveBatches = false): array
+    public static function nearest(Node $node, array $definition, bool $hired = false, bool $preserveBatches = false, bool $booking = false): array
     {
         $rows = self::local($node);
         if (!$rows) throw new GameError($hired ? 'EMPLOYER_STORAGE_REQUIRED' : 'SOURCE_STORAGE_UNAVAILABLE', 'Постройте действующий мини-склад внутри объекта.', 409);
@@ -56,7 +56,32 @@ final class ExtractionStorage
             try { $target = (new StorageAccessPolicy(Node::getDb()))->storage((int)$node->owner_user_id, (int)$row['id'], true); }
             catch (\yii\web\HttpException $error) { continue; }
             if ($preserveBatches) $target['preserve_batches'] = true;
-            if (self::fits($definition, $target)) return $target;
+            $allowed = $target;
+            $planned = $definition;
+            if ($booking) {
+                $db = Node::getDb();
+                $pending = (new Query())->select('definition_json')->from('world_source_work')
+                    ->where(['target_storage_id'=>$row['id']])->andWhere(['not',['active_key'=>null]])->column($db);
+                foreach ($pending as $json) {
+                    $batch = json_decode($json,true,flags: JSON_THROW_ON_ERROR);
+                    foreach ($batch['output'] as $code=>$count) {
+                        $planned['output'][$code] = ($planned['output'][$code] ?? 0) + $count;
+                    }
+                }
+                if ($preserveBatches) {
+                    $seasons = (new Query())->select('c.terms_json')->from(['c'=>'world_crop_cycle'])
+                        ->innerJoin(['b'=>'world_bed'], 'b.node_id=c.bed_id')
+                        ->where(['b.garden_node_id'=>$node->id, 'c.closed_at'=>null])->column($db);
+                    foreach ($seasons as $json) {
+                        $terms = json_decode($json,true,flags: JSON_THROW_ON_ERROR);
+                        if (($terms['crop_storage_id'] ?? null) === (int)$row['id']) {
+                            $target['capacity'] -= $terms['crop_slots'];
+                        }
+                    }
+                    if ($target['capacity'] < 1) continue;
+                }
+            }
+            if (self::fits($planned, $target)) return $allowed;
         }
         throw new GameError($hired ? 'EMPLOYER_STORAGE_FULL' : 'SOURCE_STORAGE_FULL', 'В мини-складах нет места для всей партии. Освободите место.', 409);
     }

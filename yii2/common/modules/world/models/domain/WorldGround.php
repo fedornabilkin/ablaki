@@ -17,16 +17,36 @@ final class WorldGround
         $this->inventory = new CanonicalInventory($this->store);
     }
 
+    public function here(int $user): array
+    {
+        $presence = new WorldPresence($this->db);
+        $current = $presence->current($user);
+        if (!$presence->timed() || !$current['node_id'] || $current['journey'] || !$current['position']) {
+            throw new GameError('GROUND_MOVING', 'Сначала дождитесь прибытия.', 409);
+        }
+        $node = $current['node_id'];
+        $place = (new WorldQuery($this->db, new WorldAccessPolicy($user)))->record($node);
+        if ($place['status'] !== 'active' || !$this->db->schema->getTableSchema('world_ground_item')?->getColumn('voluntary')) {
+            throw new GameError('GROUND_UNAVAILABLE', 'Здесь пока нельзя оставлять вещи.', 409);
+        }
+        $pack = $this->store->isCanonical() ? $this->inventory->backpack($user) : null;
+        return ['node_id'=>$node, 'name'=>$place['name'], 'presence_revision'=>$current['revision'],
+            'position'=>$current['position'], 'backpack'=>$pack ? $this->choices($pack) : []];
+    }
+
     public function state(int $user, int $node, int $after = 0): array
     {
         $place = (new WorldQuery($this->db, new WorldAccessPolicy($user)))->record($node);
         $dump = $place['code'] === 'npc-public-dump' && $place['plot_kind'] === 'dump';
         $state = ['dump' => $dump, 'items' => [], 'backpack' => [], 'next_after' => null];
         if (!$this->db->getTableSchema('world_ground_item') || !$this->store->isCanonical()) return $state;
-        (new WorldPresence($this->db))->requireAt($user, $node);
+        $presence = new WorldPresence($this->db);
+        $presence->requireAt($user, $node);
+        $position = $presence->current($user)['position'] ?? null;
+        if (!$position) return $state;
         $state['items'] = (new Query())->select(['id' => 'g.inventory_id', 'g.x_mm', 'g.y_mm', 'd.name', 'quantity' => 'i.item_quantity', 'i.revision'])
             ->from(['g' => 'world_ground_item'])->innerJoin(['i' => 'craft_inventory'], 'i.id=g.inventory_id')
-            ->innerJoin(['d' => 'craft_item'], 'd.id=i.item_id')->where(['g.node_id' => $node])->andWhere(['>', 'g.inventory_id', $after])
+            ->innerJoin(['d' => 'craft_item'], 'd.id=i.item_id')->where(['g.node_id'=>$node, 'g.world_id'=>$position['world_id'], 'g.x_mm'=>$position['x_mm'], 'g.y_mm'=>$position['y_mm']])->andWhere(['>', 'g.inventory_id', $after])
             ->orderBy('g.inventory_id')->limit(101)->all($this->db);
         if (count($state['items']) > 100) {
             array_pop($state['items']);
@@ -51,26 +71,37 @@ final class WorldGround
             $item = $items[$row['item_id']];
             $quantity = $available[$row['id']];
             if ($quantity > 0) $choices[] = ['id' => (int)$row['id'], 'revision' => (int)$row['revision']]
-                + ResourceView::lot($item['name'], $quantity) + ['slot' => (int)$row['slot']];
+                + ResourceView::lot($item['name'], $quantity) + ['slot' => (int)$row['slot'], 'item_id'=>(int)$row['item_id']];
         }
         return $choices;
     }
 
-    public function interact(int $user, int $node, int $id, int $revision, int $quantity, bool $drop): array
+    public function interact(int $user, int $node, int $id, int $revision, int $quantity, bool $drop, ?array $location = null): array
     {
         if (!$this->db->getTableSchema('world_ground_item') || !$this->store->isCanonical()) throw new GameError('GROUND_UNAVAILABLE', 'Предметы на земле пока недоступны.', 503);
         $place = (new WorldQuery($this->db, new WorldAccessPolicy($user)))->record($node);
-        (new WorldPresence($this->db))->requireAt($user, $node);
+        $presence = new WorldPresence($this->db);
+        $current = $presence->current($user);
+        $position = $current['position'] ?? null;
+        if ($location && ($current['node_id'] !== $node || $current['revision'] !== $location['presence_revision']
+            || $position != $location['position'])) {
+            throw new GameError('GROUND_MOVED', 'Место изменилось. Проверьте его и подтвердите заново.', 409);
+        }
+        $presence->requireAt($user, $node);
+        if (!$position) throw new GameError('GROUND_MOVED', 'Дождитесь прибытия.', 409);
         $dump = $place['code'] === 'npc-public-dump' && $place['plot_kind'] === 'dump';
-        if ($place['status'] !== 'active' || ($drop && !$dump)) throw new GameError('DUMP_REQUIRED', 'Выбросить предмет можно на общественной свалке.', 409);
+        if ($place['status'] !== 'active' || ($drop && !$dump && !$location)) throw new GameError('DUMP_REQUIRED', 'Выбросить предмет можно на общественной свалке.', 409);
         $this->inventory->initialize($user);
         $row = (new Query())->from('craft_inventory')->where(['id' => $id, 'revision' => $revision])->andWhere(['>=', 'item_quantity', $quantity])->one($this->db);
         if (!$row || $quantity < 1) throw new GameError('GROUND_CHANGED', 'Размер стопки изменился. Обновите список.', 409);
         $item = $this->item((int)$row['item_id']);
         if ($drop) {
-            $this->drop($user, $node, (new WorldWalk($this->db))->anchor($node), $row, $item, $quantity);
+            if ($location && !$this->db->schema->getTableSchema('world_ground_item')->getColumn('voluntary')) {
+                throw new GameError('GROUND_UNAVAILABLE', 'Выброс пока недоступен.', 409);
+            }
+            $this->drop($user, $node, $position, $row, $item, $quantity, $location !== null);
         } else {
-            if (!(new Query())->from('world_ground_item')->where(['inventory_id' => $id, 'node_id' => $node])->exists($this->db))
+            if (!(new Query())->from('world_ground_item')->where(['inventory_id' => $id, 'node_id' => $node] + $position)->exists($this->db))
                 throw new GameError('GROUND_CHANGED', 'Здесь уже нет этого предмета.', 409);
             $pack = $this->pack($user);
             $plan = $this->inventory->planCraft([], $pack, [], [], $item, $quantity);
@@ -96,11 +127,11 @@ final class WorldGround
         return (new StorageAccessPolicy($this->db))->storage($user, (int)$this->inventory->backpack($user)['id'], true);
     }
 
-    public function drop(int $user, int $node, array $position, array $row, array $item, int $quantity): void
+    public function drop(int $user, int $node, array $position, array $row, array $item, int $quantity, bool $voluntary = false): void
     {
         [$storage, $slot] = $this->groundSlot($node);
         $out = $this->inventory->moveGround($user, $row, $item, $storage, $slot, $quantity);
-        $this->db->createCommand()->insert('world_ground_item', ['inventory_id' => $out['id'], 'node_id' => $node, 'created_at' => time()] + $position)->execute();
+        $this->db->createCommand()->insert('world_ground_item', ['inventory_id' => $out['id'], 'node_id' => $node, 'created_at' => time()] + $position + ($voluntary ? ['voluntary'=>1] : []))->execute();
     }
 
     public function leaveFind(int $user, int $node, array $position, array $item): void
