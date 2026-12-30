@@ -153,6 +153,18 @@ final class AutomationFood
             ->where(['n.status'=>'active','b.unlocked'=>1])->andWhere(['or',['n.owner_user_id'=>$this->user],
                 ['b.node_id'=>(new Query())->select('bed_id')->from('world_crop_cycle')->where(['owner_user_id'=>$this->user,'closed_at'=>null])]])->orderBy(['b.node_id'=>SORT_ASC])->all($this->db);
         if (!$beds) {
+            $home = (new Query())->select('parent_id')->from('world_node')->where(['id'=>$site])->scalar($this->db);
+            if ($home) {
+                $offers = (new Query())->select(['b.node_id','b.garden_node_id','g.settings_json'])
+                    ->from(['b'=>'world_bed'])->innerJoin(['n'=>'world_node'],'b.node_id=n.id')
+                    ->innerJoin(['g'=>'world_node'],'g.id=b.garden_node_id AND g.owner_user_id=n.owner_user_id')
+                    ->innerJoin(['c'=>'world_node_closure'],'c.descendant_id=n.id')
+                    ->where(['c.ancestor_id'=>$home,'n.status'=>'active','n.visibility'=>'public','g.visibility'=>'public','b.unlocked'=>1])
+                    ->andWhere(['like','g.settings_json','"hired_extraction"'])->orderBy('b.node_id')->limit(24)->all($this->db);
+                foreach ($offers as $offer) {
+                    if (!empty(json_decode($offer['settings_json'], true)['hired_extraction']['enabled'])) $beds[] = $offer;
+                }
+            }
             $shared = (new Query())->select(['node_id'=>'id','garden_node_id'=>'parent_id'])->from('world_node')->where(['code'=>'npc-bot-garden-bed','status'=>'active'])->one($this->db);
             if ($shared) $beds[] = $shared;
         }

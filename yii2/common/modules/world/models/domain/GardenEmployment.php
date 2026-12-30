@@ -16,6 +16,9 @@ final class GardenEmployment
         $revision = EconomyRuntime::current($this->db) ?? [];
         $price = NpcMaintenance::salePrice($revision, $code);
         $accepted = json_decode($cycle['terms_json'] ?? '{}', true);
+        $gardenRow = \common\modules\world\models\Node::requireOne($garden);
+        $policy = json_decode($gardenRow->settings_json ?? '{}', true)['hired_extraction'] ?? null;
+        $fixed = $accepted['agreed_harvest_cr'] ?? (!$cycle && !empty($policy['enabled']) ? $policy['reward_cr'] : null);
         $bookedPrice = $accepted['harvest_unit_price_cr'] ?? null;
         $unit = $price === null ? null : Money::parse($price);
         if ($bookedPrice !== null) {
@@ -28,13 +31,14 @@ final class GardenEmployment
             $maximum = Money::parse($accepted['harvest_reward_cr']);
             if ($maximum->compare($reward) < 0) $reward = $maximum;
         }
-        if ($reward->isZero()) throw new GameError('GARDEN_PRICE_REQUIRED', 'Цена урожая слишком мала для начисления оплаты.');
+        if ($fixed !== null) $reward = Money::parse($fixed);
+        if ($reward->isZero() || $reward->isNegative()) throw new GameError('GARDEN_PRICE_REQUIRED', 'Цена урожая слишком мала для начисления оплаты.');
         $budget = (new EconomyHierarchy($this->db))->accounts($garden)['budget'] ?? null;
         if (!$budget || (empty($accepted['harvest_commitment_id'])
             && (new BudgetSpending($this->db))->available((int)$budget['id'])->compare($reward) < 0)) {
             throw new GameError('GARDEN_WAGE_UNAVAILABLE', 'В бюджете огорода недостаточно средств для оплаты сбора.');
         }
-        return ['harvest_unit_price_cr' => $unit?->decimal(), 'harvest_budget_id' => (int)$budget['id'], 'harvest_reward_cr' => $reward->decimal()];
+        return ($fixed !== null ? ['agreed_harvest_cr'=>$fixed] : []) + ['harvest_unit_price_cr' => $unit?->decimal(), 'harvest_budget_id' => (int)$budget['id'], 'harvest_reward_cr' => $reward->decimal()];
     }
 
     public function reserve(array $terms, string $operation): int

@@ -339,6 +339,30 @@ try {
         $store->move($freshUser,(new Query())->from('craft_item')->where(['code'=>'world-carrot-seed'])->one($db),2);
         $gardenBudget = (new \common\modules\world\modules\economy\models\domain\EconomyHierarchy($db))->accounts((int)$bed->parent_id)['budget'];
         $db->createCommand()->update('economy_account', ['amount'=>'100.0000','reserved'=>'0.0000'], ['id'=>$gardenBudget['id']])->execute();
+        $offerCase = $db->beginTransaction();
+        try {
+            $employer = (int)$bed->owner_user_id;
+            $gardenId = (int)$bed->parent_id;
+            $db->createCommand()->update('world_node',['settings_json'=>'{}'],['id'=>[$gardenId,$bed->id]])->execute();
+            $args = ['bed_id'=>(int)$bed->id,'crop_revision_id'=>$crop,'top_up'=>true];
+            economyReject(fn()=>$garden->preview($freshUser,'sow',$args),'HIRED_WORK_CLOSED');
+            $setOffer = static fn($enabled) => \common\modules\world\models\domain\HiredExtraction::configure(Node::requireOne($gardenId),$employer,$enabled,'0.8500');
+            $setOffer(true);
+            $garden->tend($freshUser,'sow',$args,CharacterAutomation::operation($db,$freshUser));
+            $reserved = static fn() => (float)(new Query())->select('reserved')->from('economy_account')->where(['id'=>$gardenBudget['id']])->scalar($db);
+            economyCheck($reserved()===0.85,'garden reserves only the offered harvest wage at sowing');
+            $setOffer(false);
+            $cropState = $garden->inspect($freshUser,(int)$bed->id);
+            Clock::$at = $cropState['cycle']['ready_at'];
+            $args = ['bed_id'=>(int)$bed->id];
+            $quote = $garden->preview($freshUser,'harvest',$args);
+            $keyOffer = bin2hex(random_bytes(16));
+            $collect = static fn()=>$garden->execute($freshUser,'harvest',$args,$keyOffer,$quote['quote_id'],(array)$quote['expected_revisions']);
+            $before = (float)(new Query())->from('persone')->where(['user_id'=>$freshUser])->select('credit')->scalar($db);
+            $firstReceipt = $collect();
+            $delta = (float)(new Query())->from('persone')->where(['user_id'=>$freshUser])->select('credit')->scalar($db) - $before;
+            economyCheck($reserved()===0.0 && round($delta,4)===0.85 && $firstReceipt===$collect(),'accepted harvest settles once after closing hiring');
+        } finally { $offerCase->rollBack(); Clock::$at = $checkInTime; }
         $garden->tend($freshUser,'sow',['bed_id'=>(int)$bed->id,'crop_revision_id'=>$crop,'top_up'=>true],CharacterAutomation::operation($db,$freshUser));
         $guest = $garden->inspect($freshUser,(int)$bed->id);
         economyCheck($guest['shared'] && !$guest['owner'] && $guest['cycle'] && $guest['writable'],'a visitor can tend a crop on the bot garden');

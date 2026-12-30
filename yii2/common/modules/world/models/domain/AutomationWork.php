@@ -53,7 +53,7 @@ final class AutomationWork
                 $definition = json_decode($batch['definition_json'], true);
                 $terms = $definition['employment'];
                 $wage = Money::parse($terms['reward_cr']);
-                $earned = $definition['work_seconds'] > 0 ? $wage->ratioFloor(min((int)$batch['worked_seconds'], $definition['work_seconds']), $definition['work_seconds']) : Money::parse('0');
+                $earned = empty($terms['on_delivery']) && $definition['work_seconds'] > 0 ? $wage->ratioFloor(min((int)$batch['worked_seconds'], $definition['work_seconds']), $definition['work_seconds']) : Money::parse('0');
                 $facts['earned_cr'] = $earned->decimal();
                 if (!$earned->isZero()) (new BudgetDisbursement($db))->wage($terms['budget_id'], $user, $earned, $op, 'trim-'.$batch['id'], 'Оплата выполненной части партии', $terms['commitment_id']);
                 if ($earned->compare($wage) < 0) (new BudgetSpending($db))->release($terms['commitment_id']);
@@ -64,7 +64,7 @@ final class AutomationWork
         }
     }
 
-    private static function release(Connection $db, int $world, int $user, int $node, array $facts = []): void
+    public static function release(Connection $db, int $world, int $user, int $node, array $facts = []): void
     {
         $db->createCommand()->update('world_automation', ['job_node'=>null,'job_build'=>null,'action_code'=>null,'hire_id'=>null,'carry'=>0],
             ['world_id'=>$world,'user_id'=>$user,'job_node'=>$node])->execute();

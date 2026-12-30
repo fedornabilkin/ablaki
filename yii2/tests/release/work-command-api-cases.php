@@ -75,6 +75,14 @@ function checkMineCommands(Connection $db, int $id, int $stock): void
         $paused = $stop();
         economyCheck(!$paused->working && $paused->workers === 0 && $paused->work_id === $active->work_id
             && $paused->changed_node_ids === [] && $reserved() === '2.0000', 'stop keeps the accepted batch');
+        $revert = $db->beginTransaction();
+        try {
+            $abandon = static fn() => workPost("$path/stop", 'fixture-abandon-once', ['abandon_work_id'=>$paused->work_id], $worker);
+            $cancelled = $abandon();
+            economyCheck($cancelled->work_id === null && $reserved() === '0.0000'
+                && $abandon()->work_id === null && $reserved() === '0.0000','abandon releases the unpaid reserve once');
+            workPost("$path/stop", 'fixture-older-tab-reject', ['abandon_work_id'=>$paused->work_id], $worker, 409);
+        } finally { $revert->rollBack(); }
         workPost("$path/settings", 'fixture-new-wage', ['reward_cr' => '1'] + $settings);
         $events = (new Query())->from('game_outbox');
         $count = $events->count('*', $db);

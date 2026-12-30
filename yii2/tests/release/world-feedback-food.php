@@ -415,15 +415,24 @@ try {
     economyCheck($q['terms']['price_cr'] === '0.0000' && $q['terms']['worker_reward_cr'] === '0.0000', 'owner digging quote costs no credits and promises no wage');
     $ownerCrop->execute($finiteUser, 'dig', $input, bin2hex(random_bytes(16)), $q['quote_id'], (array)$q['expected_revisions']);
     $input = ['bed_id' => $hiredBed, 'top_up' => false];
-    economyReject(static function () use ($workerCrop, $workerUser, $input) { $workerCrop->preview($workerUser, 'dig', $input); }, 'GARDEN_WAGE_UNAVAILABLE');
-    $fund((int)$garden->id, '5'); $q = $workerCrop->preview($workerUser, 'dig', $input); $digKey = bin2hex(random_bytes(16));
-    $dig = $workerCrop->execute($workerUser, 'dig', $input, $digKey, $q['quote_id'], (array)$q['expected_revisions']);
-    economyCheck($q['terms']['worker_reward_cr'] === '1.0000' && $workerCrop->execute($workerUser, 'dig', $input, $digKey, $q['quote_id'], (array)$q['expected_revisions']) === $dig
-        && \common\modules\world\modules\economy\value\Money::parse((string)(new Query())->select('credit')->from('persone')->where(['user_id' => $workerUser])->scalar($db))->decimal() === '3.0000' && $total() === $initialTotal, 'hired digging transfers one garden-funded wage and replay cannot pay it twice');
-    economyReject(static function () use ($workerCrop, $workerUser, $input) { $workerCrop->preview($workerUser, 'sow', $input); }, 'BED_UNAVAILABLE');
+    economyReject(fn()=>$workerCrop->preview($workerUser, 'dig', $input),'HIRED_WORK_CLOSED');
+    $allowGarden = static fn() => \common\modules\world\models\domain\HiredExtraction::configure(Node::requireOne($garden->id),$finiteUser,true,'1.0000');
+    economyReject($allowGarden,'EMPLOYER_STORAGE_REQUIRED');
+    $outputMini = NodeFactory::create(NodeTemplate::requireOne(['code' => 'mini-storage-level-' . ((int)$garden->hierarchy_level + 1)]), $garden, $finiteUser, 'Garden store', 'garden-mini-storage', null, 'constructing');
+    $db->createCommand()->update('world_node', ['status' => 'active', 'condition' => $outputMini->max_condition], ['id' => $outputMini->id])->execute();
+    $db->createCommand()->insert('craft_storage', ['identity_key' => 'stockpile:fixture:paid-garden', 'kind' => 'stockpile', 'node_id' => $outputMini->id, 'owner_user_id' => $finiteUser, 'capacity' => 5])->execute();
+    $allowGarden();
+    economyReject(fn()=>$workerCrop->preview($workerUser,'dig',$input),'INSUFFICIENT_WAGE_BUDGET');
+    $fund((int)$garden->id, '5');
+    $q = $workerCrop->preview($workerUser,'dig',$input);
+    $digKey = bin2hex(random_bytes(16));
+    $dig = $workerCrop->execute($workerUser,'dig',$input,$digKey,$q['quote_id'],(array)$q['expected_revisions']);
+    economyCheck($q['terms']['worker_reward_cr']==='0.0000' && $workerCrop->execute($workerUser,'dig',$input,$digKey,$q['quote_id'],(array)$q['expected_revisions'])===$dig
+        && (float)(new Query())->select('credit')->from('persone')->where(['user_id'=>$workerUser])->scalar($db)===2.0 && $total()===$initialTotal,
+        'on-delivery hiring does not pay for digging or a repeated request');
     $tx->commit();
     $dugState = $workerCrop->state($workerUser, $hiredBed);
-    economyCheck(!$dugState['owner'] && $dugState['dug'] && !$dugState['writable'] && $dugState['cycle'] === null, 'after hired digging the worker sees completion without access to owner crop operations');
+    economyCheck(!$dugState['owner'] && $dugState['dug'] && $dugState['writable'] && $dugState['cycle'] === null,'hired worker can continue to sow, without owner rights');
     economyCheck((new \common\modules\world\models\domain\WorldBalanceOverview($db))->report(2)['paid_starter_cr'] === '250.0000', 'administrative finance overview includes settled and cancelled starter obligations');
 } finally { if ($tx->isActive) $tx->rollBack(); }
 echo 'Topic 82 starter funding and hired extraction checks passed.' . PHP_EOL;

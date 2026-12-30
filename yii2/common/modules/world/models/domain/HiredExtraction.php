@@ -12,7 +12,7 @@ final class HiredExtraction
 {
     public static function supports(Node $node): bool
     {
-        return ($node->template && $node->template->code === 'mine')
+        return (bool)WorldSources::options($node) || ($node->template && $node->template->code === 'mine')
             || (new NpcInfrastructure(Node::getDb()))->managed($node->getAttributes(), ['source']);
     }
     public static function rates(Node $node): array
@@ -23,7 +23,7 @@ final class HiredExtraction
         if ($npc->managed($node->getAttributes(), ['source'])) {
             $rule = ['enabled' => true, 'reward_cr' => $npc->policy((int)$node->root_id)['reward_cr']];
         }
-        $multiplier = DrillingRig::bonus($node)['reward_multiplier'] ?? 1;
+        $multiplier = $node->plot_kind === 'garden' ? 1 : DrillingRig::bonus($node)['reward_multiplier'] ?? 1;
         try { $base = Money::parse((string)($rule['reward_cr'] ?? '1.0000')); $amount = $base->multiply($multiplier); }
         catch (\InvalidArgumentException | \OverflowException $error) { throw new GameError('INVALID_WAGE', 'Проверьте базовую оплату и коэффициент буровой.', 422); }
         return ['places' => (int)($rule['places'] ?? EconomyRuntime::current(Node::getDb())['profile']['automation']['source_places'] ?? 1), 'enabled' => ($rule['enabled'] ?? false) === true, 'base_reward_cr' => $base->decimal(), 'reward_multiplier' => $multiplier, 'reward_cr' => $amount->decimal()];
@@ -43,31 +43,33 @@ final class HiredExtraction
     public static function configure(Node $node, int $user, bool $enabled, string $reward, ?int $storage = null, ?int $places = null): array
     {
         $node->requireOwner($user);
-        if (!self::supports($node) || $node->status !== 'active') throw new GameError('HIRED_MINE_REQUIRED', 'Оплачиваемая добыча доступна в действующей шахте или стартовом источнике NPC.', 422);
-        if ((new NpcInfrastructure(Node::getDb()))->managed($node->getAttributes(), ['source'])) throw new GameError('NPC_WORK_POLICY', 'Работа в стартовых объектах NPC всегда открыта. Оплата задаётся общей политикой мира.', 409);
+        $garden = $node->plot_kind === 'garden';
+        if ((!$garden && !self::supports($node)) || $node->status !== 'active' || !NodeAvailability::activePath(Node::getDb(), (int)$node->id)) throw new GameError('HIRED_MINE_REQUIRED', 'Выберите действующий источник или огород.', 422);
+        if ((new NpcInfrastructure(Node::getDb()))->managed($node->getAttributes(), ['source', 'garden'])) throw new GameError('NPC_WORK_POLICY', 'Работа в стартовых объектах NPC всегда открыта. Оплата задаётся общей политикой мира.', 409);
+        $settings = json_decode($node->settings_json ?: '{}', true) ?: [];
+        if (!$enabled && !empty($settings['hired_extraction']['enabled'])) $reward = $settings['hired_extraction']['reward_cr'] ?? $reward;
         try { $amount = Money::parse($reward); $amount->multiply(DrillingRig::bonus($node)['reward_multiplier'] ?? 1); }
         catch (\InvalidArgumentException | \OverflowException $error) { throw new GameError('INVALID_WAGE', 'Укажите положительную оплату за партию, до четырёх знаков после точки.', 422); }
         if ($amount->isZero() || $amount->isNegative()) throw new GameError('INVALID_WAGE', 'Укажите положительную оплату за партию.', 422);
         $local = self::storages($node);
         if ($enabled && !$local) throw new GameError('EMPLOYER_STORAGE_REQUIRED', 'Постройте действующий мини-склад внутри объекта.', 422);
-        $settings = json_decode($node->settings_json ?: '{}', true) ?: [];
         // storage_id from older clients is ignored: the destination is selected by the server.
         $places ??= (int)($settings['hired_extraction']['places'] ?? EconomyRuntime::current(Node::getDb())['profile']['automation']['source_places'] ?? 1);
         if ($places < 0 || $places > 100) throw new GameError('INVALID_EMPLOYMENT', 'Допустимо от 0 до 100 рабочих мест.', 422);
-        $settings['hired_extraction'] = ['places' => $places, 'enabled' => $enabled, 'reward_cr' => $amount->decimal()];
+        $settings['hired_extraction'] = ['places' => $places, 'enabled' => $enabled, 'reward_cr' => $amount->decimal(), 'on_delivery' => true];
         $node->settings_json = json_encode($settings, JSON_THROW_ON_ERROR);
         if (!$node->save(false)) throw new \RuntimeException('Mine employment settings write failed.');
-        if (Node::getDb()->getTableSchema('world_automation') && !empty(EconomyRuntime::current(Node::getDb())['profile']['automation'])) AutomationWork::trim($node, $enabled ? $places : 0, (bool)$enabled);
+        if (!$garden && Node::getDb()->getTableSchema('world_automation') && !empty(EconomyRuntime::current(Node::getDb())['profile']['automation'])) AutomationWork::trim($node, $enabled ? $places : 0, (bool)$enabled);
         return ['changed_node_ids' => [(int)$node->id], 'employment' => self::terms($node, $local)];
     }
     public static function context(Node $node, int $user, bool $accepted = false, ?array $definition = null): array
     {
         $db = Node::getDb(); $rule = self::configuration($node);
-        if (!self::supports($node) || (!$accepted && !$rule['enabled'])) throw new GameError('HIRED_WORK_CLOSED', 'Владелец объекта пока не разрешил оплачиваемую работу.', 403);
+        if (($node->plot_kind !== 'garden' && !self::supports($node)) || (!$accepted && !$rule['enabled'])) throw new GameError('HIRED_WORK_CLOSED', 'Владелец объекта пока не разрешил оплачиваемую работу.', 403);
         if ((int)$node->max_condition < 1 || (int)$node->condition * 2 < (int)$node->max_condition) throw new GameError('MINE_REPAIR_REQUIRED', 'Для работы прочность объекта должна быть не ниже 50%.');
         if (!$accepted && WorldFood::state($db, $user)['hp'] < 60) throw new GameError('WORKER_HEALTH_REQUIRED', 'Для начала оплачиваемой работы нужно не менее 60% здоровья.');
         $storages = self::storages($node, $accepted); $target = null;
-        if ($definition !== null && !$accepted) $target = ExtractionStorage::nearest($node, $definition, true);
+        if ($definition !== null && !$accepted) $target = ExtractionStorage::nearest($node, $definition, true, false, true);
         else $target = $storages[0] ?? null;
         if (!$target) throw new GameError('EMPLOYER_STORAGE_REQUIRED', 'Постройте действующий мини-склад внутри объекта.');
         $accounts = (new EconomyHierarchy($db))->accounts((int)$node->id);
@@ -87,7 +89,7 @@ final class HiredExtraction
         (new NpcMaintenance(Node::getDb()))->ensureOutputStorage($node, $definition, $operation);
         $p = self::context($node, $user, false, $definition);
         $db = Node::getDb();
-        $terms = [];
+        $terms = ['on_delivery'=>true];
         if ($db->getTableSchema('world_automation') && !empty(EconomyRuntime::current($db)['profile']['automation'])) {
             if (AutomationWork::freePlaces($node, $user) < 1) throw new GameError('WORKPLACES_FULL', 'Свободных мест нет.', 409);
             $hire = (new Query())->select('hire_id')->from('world_automation')->where(['world_id'=>$node->root_id,'user_id'=>$user,'job_node'=>$node->id])->scalar($db);
@@ -98,6 +100,9 @@ final class HiredExtraction
     }
     public static function target(Node $node, int $user, array $definition): array
     {
+        if (isset($definition['employment']['owner_user_id']) && (int)$node->owner_user_id !== (int)$definition['employment']['owner_user_id']) {
+            throw new GameError('EMPLOYER_CHANGED', 'Владелец объекта изменился.', 409);
+        }
         self::context($node, $user, true);
         if (!empty($definition['employment']['auto_storage'])) return ExtractionStorage::nearest($node, $definition, true);
         foreach (self::storages($node, true) as $row) if ((int)$row['id'] === (int)$definition['employment']['storage_id']) return $row;

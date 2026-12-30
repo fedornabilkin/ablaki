@@ -100,6 +100,7 @@ final class WorldSources
         return MiningStateView::batch($node, $work, $definition, $worker ?: null, $produced, $choices) + [
             'output_storages' => ExtractionStorage::choices($place, $user),
             'actions' => $choices,
+            'can_abandon' => !empty($definition['employment']['on_delivery']) && $work['status'] !== 'working',
             'blocked_code' => $work['blocked_code'] ?? null,
             'blocked_message' => $work['blocked_message'] ?? null,
             'unavailable_reason' => $definition ? $missing($definition) : null,
@@ -164,6 +165,27 @@ final class WorldSources
         if (!$worker) WorkSlot::miner($user, $node, (int)$work['id']);
         $db->createCommand()->update('world_source_work', ['status' => 'working'], ['id' => $work['id']])->execute();
         return self::readState($place, $user);
+    }
+    /** Explicit abandonment is distinct from pausing. A stale tab cannot cancel the next job. */
+    public static function abandon(int $node, int $user, int $id, string $operation): array
+    {
+        $db = Node::getDb();
+        $place = self::context($node, $user);
+        $job = self::work($node, $user);
+        $terms = json_decode($job['definition_json'] ?? '{}', true)['employment'] ?? null;
+        if (!$job || (int)$job['id'] !== $id || empty($terms['on_delivery']) || $job['status'] === 'working') {
+            throw new GameError('BATCH_CHANGED', 'Обновите партию. Перед отказом приостановите работу.', 409);
+        }
+        if ($db->createCommand()->update('world_source_work', ['active_key'=>null,'status'=>'cancelled',
+            'operation_id'=>$operation,'completed_at'=>time()], ['id'=>$id,'active_key'=>$user.':'.$node])->execute() !== 1) {
+            throw new GameError('BATCH_CHANGED','Партия уже закрыта.',409);
+        }
+        $db->createCommand()->delete('world_mining_worker',['source_work_id'=>$id,'user_id'=>$user])->execute();
+        (new \common\modules\world\modules\economy\models\domain\BudgetSpending($db))->release((int)$terms['commitment_id']);
+        if ($db->getTableSchema('world_automation')) {
+            AutomationWork::release($db,(int)$place->root_id,$user,$node,['reason'=>'abandoned']);
+        }
+        return self::readState($place,$user);
     }
     public static function heartbeat(int $node, int $user, string $operation, bool $stop): array
     {

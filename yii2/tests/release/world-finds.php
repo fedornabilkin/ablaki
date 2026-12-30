@@ -1,6 +1,7 @@
 <?php
 /** The two real database lanes provide published stock, NPCs and command/worker locks. */
 require __DIR__ . '/world-character-automation.php';
+require __DIR__ . '/work-care-cases.php';
 
 use common\modules\world\models\{Build, Command, Node};
 use common\modules\world\models\domain\{WorldFinds, WorldGround, WorldPresence, WorldWalk};
