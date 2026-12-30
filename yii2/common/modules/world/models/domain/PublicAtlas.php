@@ -57,7 +57,7 @@ final class PublicAtlas
             ->andWhere(['n.id'=>array_unique($ids)])->column($this->db), true);
     }
 
-    public function page(?int $id, bool $stalls = false): array
+    public function page(?int $id, bool $stalls = false, bool $ground = false): array
     {
         $root = Registry::worldId();
         $empty = ['path' => [], 'items' => [], 'cells' => []];
@@ -71,6 +71,19 @@ final class PublicAtlas
             ->andWhere(['trail.descendant_id' => $id])->orderBy(['trail.distance' => SORT_DESC])->all($this->db);
         if (!$path || (int)$path[0]['id'] !== $root || (int)end($path)['id'] !== $id) {
             throw new GameError('NODE_NOT_FOUND', 'Карта недоступна.', 404);
+        }
+        if ($ground) {
+            // Opt-in guest summary only. Never expose a lot handle, owner, position, finds or accidental losses.
+            foreach ($path as $ancestor) {
+                if ($ancestor['visibility'] !== 'public' || $ancestor['status'] !== 'active') return ['items'=>[]];
+            }
+            if (!$this->db->schema->getTableSchema('world_ground_item')?->getColumn('voluntary')) return ['items'=>[]];
+            $rows = (new Query())->select(['d.name', 'quantity'=>'SUM(i.item_quantity)'])
+                ->from(['g'=>'world_ground_item'])->innerJoin(['i'=>'craft_inventory'],'i.id=g.inventory_id')
+                ->innerJoin(['d'=>'craft_item'],'d.id=i.item_id')
+                ->where(['g.node_id'=>$id,'g.voluntary'=>1,'i.user_id'=>null])->andWhere(['>','i.item_quantity',0])
+                ->groupBy('d.name')->orderBy('d.name')->limit(20)->all($this->db);
+            return ['items'=>array_map(static fn($row) => ['name'=>$row['name'],'quantity'=>(int)$row['quantity']], $rows)];
         }
         if ($stalls) return (new NpcMarket($this->db))->showcase($id);
         $items = (clone $visible)->andWhere(['n.parent_id' => $id])->orderBy('n.id')->limit(501)->all($this->db);

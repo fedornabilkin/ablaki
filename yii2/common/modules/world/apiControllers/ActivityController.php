@@ -55,7 +55,7 @@ class ActivityController extends CoreController
         if ($count >= 60) throw new \yii\web\TooManyRequestsHttpException();
         Yii::$app->cache->set($key, $count + 1, 11);
         $atlas = new \common\modules\world\models\domain\PublicAtlas(Yii::$app->db);
-        return (new FinanceReadSnapshot(Yii::$app->db))->run(fn() => $atlas->page($id, $request->get('view') === 'stalls'));
+        return (new FinanceReadSnapshot(Yii::$app->db))->run(fn() => $atlas->page($id, $request->get('view') === 'stalls', $request->get('view') === 'ground'));
     }
 
     public function actionChronicle(): array

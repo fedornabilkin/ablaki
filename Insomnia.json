@@ -12404,6 +12404,33 @@
       "_type": "request"
     },
     {
+      "_id": "req_world_ground_here",
+      "parentId": "fld_ea15edb61c8ffcbe49e62c342cd39e5c",
+      "modified": 1793398681253,
+      "created": 1793398681253,
+      "url": "{{ _.baseUrl }}/v1/world/ground",
+      "name": "Проверить место выброса",
+      "description": "Возвращает текущую позицию, ревизию и допустимые стопки. Сверьте место с игроком перед подтверждением.",
+      "method": "GET",
+      "body": {},
+      "parameters": [],
+      "headers": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.bearer }}",
+        "disabled": false
+      },
+      "metaSortKey": 215,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
+    },
+    {
       "_id": "req_world_ground",
       "parentId": "fld_ea15edb61c8ffcbe49e62c342cd39e5c",
       "modified": 1793398681253,
@@ -12436,12 +12463,12 @@
       "modified": 1793398681253,
       "created": 1793398681253,
       "url": "{{ _.baseUrl }}/v1/world/nodes/{{ _.world_node_id }}/ground-drop",
-      "name": "Оставить на свалке",
-      "description": "Передайте id и revision выбранной стопки из backpack. Повторите тот же ключ при потере ответа.",
+      "name": "Выбросить в текущей позиции",
+      "description": "Получите node_id, location (presence_revision и position), id и revision стопки через GET /v1/world/ground. При потере ответа повторите тот же ключ и тело.",
       "method": "POST",
       "body": {
         "mimeType": "application/json",
-        "text": "{\n  \"inventory_id\": 1,\n  \"revision\": 1,\n  \"quantity\": 1,\n  \"request_key\": \"ground-drop-example-000001\"\n}"
+        "text": "{\n  \"inventory_id\": 1,\n  \"revision\": 1,\n  \"quantity\": 1,\n  \"location\": {\"presence_revision\": 1, \"position\": {\"world_id\": 1, \"x_mm\": 0, \"y_mm\": 0}},\n  \"request_key\": \"ground-drop-example-000001\"\n}"
       },
       "parameters": [],
       "headers": [

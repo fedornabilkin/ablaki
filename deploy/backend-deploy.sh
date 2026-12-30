@@ -65,8 +65,8 @@ if [[ "$target" = test && "$repo" = /var/code/ablaki && -f deploy/postgresql/tes
     phase='Checking the live test release base'
     [[ "$release_base" =~ ^[0-9a-f]{40}$ ]] || die 'Live test needs a verified release base'
     git merge-base --is-ancestor "$release_base" HEAD
-    if [[ ( "$release_base" = 249897ff20f1f0cbff928d3edce3347629126ee8 || "$release_base" = 77b52ce99250788378fa0e6d3d866a777ebf740f ) && -e /opt/ablaki-backend-test/world-activation.pending ]]; then
-      die 'Camp survey migration requires an active test installation'
+    if [[ ( "$release_base" = 50314e2961d5b53a2b30988a7e319fe76e749962 || "$release_base" = 249897ff20f1f0cbff928d3edce3347629126ee8 || "$release_base" = 77b52ce99250788378fa0e6d3d866a777ebf740f ) && -e /opt/ablaki-backend-test/world-activation.pending ]]; then
+      die 'Incremental migration requires an active test installation'
     fi
     if ! git diff --quiet "$release_base" HEAD -- yii2/composer.lock; then
       git diff --quiet "$release_base" HEAD -- docker docker-compose.yaml yii2 ':!yii2/composer.lock' ':!yii2/tests' || die 'Release the dependency patch separately'

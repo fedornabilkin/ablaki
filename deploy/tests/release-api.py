@@ -96,11 +96,11 @@ class ReleaseApi(unittest.TestCase):
     def test_m261230_191000_voluntary_discard(self):
         self.cli('old-ground')
         address = '/v1/world/ground'
-        self.http('GET', address, 401)
+        self.http('GET', address, 401, error_code='WORLD_REQUEST_REJECTED')
         original = json.loads(self.cli('read-ground'))
         for _ in range(2):
             self.cli('migrate', 'm261230_191000_voluntary_discard')
-            self.http('GET', address, 401)
+            self.http('GET', address, 401, error_code='WORLD_REQUEST_REJECTED')
             self.assertEqual(json.loads(self.cli('read-ground')), dict(original, voluntary=None))
 
     def test_m261229_080000_camp_survey(self):
