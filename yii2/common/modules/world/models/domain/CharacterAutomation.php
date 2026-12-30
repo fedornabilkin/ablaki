@@ -233,15 +233,32 @@ final class CharacterAutomation
         (new CommandBus($db,new WorldFlags($db,\Yii::$app->getModule('world'))))->emit($op,$user,'world.automation.stuck',['body'=>$body,'absent_since'=>$absentSince]);
     }
 
-    private function home(array $member): ?int
+    private function home(array $member, bool $allowInn = true): ?int
     {
         $lodging = (new LodgingAssignments($this->db))->current((int)$member['actor']);
         $id = $lodging['node_id'] ?? null;
         if (!$id) {
+            if (!$allowInn) return null;
             $offer = (new PublicInn($this->db))->offer((int)$member['user_id'], (int)$member['world_id']);
             return !empty($offer['available']) ? $offer['node_id'] : null;
         }
         return $id && NodeAvailability::activePath($this->db,$id) && Node::visibleTo((int)$member['user_id'])->andWhere(['id'=>$id])->exists() ? $id : null;
+    }
+
+    /** Leave only the public inn. Waiting elsewhere is not a reason to start a journey. */
+    private function daytimeExit(array $member): ?int
+    {
+        $db = $this->db;
+        $user = (int)$member['user_id'];
+        $world = (int)$member['world_id'];
+        $site = (int)$member['starter_site_id'];
+        if (!$site || !$db->getTableSchema('world_inn_stay')) return null;
+        $current = (new WorldPresence($db))->current($user);
+        if (!$current['node_id'] || $current['node_id'] === $site || !empty($current['journey'])) return null;
+        if (!(new Query())->from('world_node')->where(['id'=>$current['node_id'],'root_id'=>$world,'code'=>'npc-bot-inn'])->exists($db)) return null;
+        if (!Node::visibleTo($user)->andWhere(['id'=>$site,'root_id'=>$world,'owner_user_id'=>$user,
+            'node_type'=>'PLOT','status'=>'active'])->exists($db) || !NodeAvailability::activePath($db,$site)) return null;
+        return $site;
     }
 
     private function waitForCrop(int $user,int $home,int $bed,int $due): bool
@@ -376,7 +393,8 @@ final class CharacterAutomation
             }
             if (in_array($phase,self::WITHOUT_TASK,true)) {
                 $reasons = in_array($phase,['waiting_food','waiting_materials','missing_tool','blocked'],true) ? [$phase] : [];
-                $lodging = $this->home($member);
+                $sleep = $schedule === 'rest';
+                $lodging = $this->home($member, $sleep);
                 if ($phase === 'crop_growing' && $lodging && $this->waitForCrop($user,$lodging,$node,$foodTask[2])) {
                     $facts['ready_at'] = $foodTask[2];
                 } elseif ($lodging) {
@@ -390,7 +408,13 @@ final class CharacterAutomation
                         $facts['reason'] = 'at_lodging';
                         (new PublicInn($db))->checkIn($user, $node);
                     }
-                } else $reasons[] = 'no_lodging';
+                } elseif ($sleep) {
+                    $reasons[] = 'no_lodging';
+                } elseif ($site = $this->daytimeExit($member)) {
+                    $node = $site;
+                    $arrival = $this->move($user,$site)['journey']['arrives_at'] ?? null;
+                    if ($arrival) $next = min($next,$arrival);
+                }
                 if ($reasons) $this->assistance($world,$member,$seen,implode('+',$reasons),$node,$op);
                 elseif ($phase === 'idle') $this->assistance($world,$member,$seen,null,$node,$op);
             } elseif (!in_array($phase,['travel','food_travel','supply_travel'],true)) $this->assistance($world,$member,$seen,null,$node,$op);

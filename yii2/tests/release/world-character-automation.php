@@ -242,8 +242,76 @@ try {
         $outsider = $inn->offer((int)$bed->owner_user_id,$world);
         economyCheck(!$outsider['available'] && !$outsider['booked'],'the 51st guest cannot take an occupied bed');
 
-        $recovery = $db->beginTransaction();
         $checkInTime = Clock::$at;
+        // A guest can afford the next bed, but not a meal. Hunger is not a daytime booking.
+        $morning = $db->beginTransaction();
+        try {
+            $night = \common\modules\world\models\domain\NightCalendar::currentOrNext(
+                (new \common\modules\world\models\domain\WorldNights($db,new WorldFlags($db,$app->getModule('world'))))->policy($world),Clock::$at);
+            $sleep = $tick();
+            economyCheck($sleep['phase']==='rest' && $presence->current($freshUser)['node_id']===$innNode
+                && (float)(new Query())->select('credit')->from('persone')->where(['user_id'=>$freshUser])->scalar($db)===19.0,
+                'the worker respects a booked night and never repeats its payment');
+            Clock::$at = $night['ended_at'] + 1;
+            $manualPickup();
+            $db->createCommand()->update('world_player_health',['hp'=>35],$key)->execute();
+            $db->createCommand()->update('persone',['credit'=>'1.0000'],['user_id'=>$freshUser])->execute();
+            $foodItems = (new Query())->select('id')->from('craft_item')->where(['code'=>array_column(WorldFood::state($db,$freshUser)['foods'],'code')]);
+            $db->createCommand()->update('craft_inventory',['item_quantity'=>0,'item_id'=>null,'slot'=>null],['storage_id'=>$backpack['id'],'item_id'=>$foodItems])->execute();
+            $manual = $db->beginTransaction();
+            try {
+                $db->createCommand()->update('user',['latest_activity'=>UserActivity::date(Clock::$at)],['id'=>$freshUser])->execute();
+                economyCheck($tick()['phase']==='manual' && $presence->current($freshUser)['node_id']===$innNode,
+                    'opening the game keeps the player in control at dawn');
+            } finally { $manual->rollBack(); }
+
+            $unavailable = $db->beginTransaction();
+            try {
+                $db->createCommand()->update('world_node',['condition'=>0],['id'=>$siteId])->execute();
+                $tick();
+                economyCheck($presence->current($freshUser)['node_id']===$innNode,
+                    'an unavailable campsite is not a fallback destination');
+            } finally { $unavailable->rollBack(); }
+
+            $queue = new \common\modules\world\support\JobQueue($db);
+            $pending = (new Query())->from('game_job')->where($owner);
+            $engine->discover();
+            $engine->discover();
+            $pending->andWhere(['status'=>'pending']);
+            economyCheck((int)$pending->count('*',$db)===1,'discovery after sleep queues a single decision');
+            $due = (int)(clone $pending)->select('id')->scalar($db);
+            $db->createCommand()->update('game_job',['available_at'=>1],['id'=>$due])->execute();
+            $attempt = $queue->claim([CharacterAutomation::JOB]);
+            $attempted = false;
+            $failed = $queue->perform($attempt,static function ($payload,$job) use ($engine,$presence,$freshUser,&$attempted) {
+                $engine->perform($payload,$job);
+                $attempted = !empty($presence->current($freshUser)['journey']);
+                throw new RuntimeException('Interrupted before commit');
+            });
+            $engine->discover();
+            economyCheck(!$failed && $attempted && $presence->current($freshUser)['node_id']===$innNode
+                && (int)$pending->count('*',$db)===1 && (int)$pending->select('available_at')->scalar($db)>time(),
+                'a failed departure rolls back the walk and respects the retry delay');
+            $db->createCommand()->update('game_job',['available_at'=>1],['id'=>$due])->execute();
+            $retry = $queue->claim([CharacterAutomation::JOB]);
+            $worker = new CharacterAutomation($db);
+            economyCheck((int)$retry['id']===$due && !$queue->perform($attempt,[$worker,'perform']) && $queue->perform($retry,[$worker,'perform']),
+                'the restarted worker commits one departure and rejects the expired lease');
+            $afterSleep = $worker->view($freshUser);
+            $exit = $presence->current($freshUser)['journey'];
+            economyCheck($afterSleep['phase']==='waiting_food' && ($exit['target_node_id'] ?? null)===$siteId,
+                'the next daytime tick leaves the inn for the owned campsite despite waiting for food: '.$afterSleep['phase']);
+            Clock::$at = $exit['arrives_at'] + 31;
+            $tick();
+            $arrived = $presence->current($freshUser);
+            Clock::$at += 31;
+            $tick();
+            economyCheck($arrived['node_id']===$siteId && $presence->current($freshUser)['revision']===$arrived['revision']
+                && (float)(new Query())->select('credit')->from('persone')->where(['user_id'=>$freshUser])->scalar($db)===1.0,
+                'waiting in daylight does not restart a walk or pay for another bed');
+        } finally { $morning->rollBack(); Clock::$at=$checkInTime; }
+
+        $recovery = $db->beginTransaction();
         try {
             $nights = new \common\modules\world\models\domain\WorldNights($db, new WorldFlags($db, $app->getModule('world')));
             $night = \common\modules\world\models\domain\NightCalendar::bounds($nights->policy($world), $offer['sequence']);
