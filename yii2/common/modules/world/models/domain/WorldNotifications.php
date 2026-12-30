@@ -31,8 +31,10 @@ class WorldNotifications
         $this->flags->requireFlag('world_read');
         if ($event['user_id'] === null || !isset(self::EVENTS[$event['event_type']])) return;
         if ($event['event_type'] === ConstructionFinished::TYPE && isset($payload['first_build'])) {
-            foreach (FirstConstruction::consume($this->db, $this->flags, $event) as $builder) {
-                $this->constructionBadge($builder, $event['id']);
+            $builders = FirstConstruction::consume($this->db, $this->flags, $event);
+            if ($builders) {
+                $title = (new Query())->select('name')->from('achievement')->where(['id'=>$payload['first_build']])->scalar($this->db);
+                foreach ($builders as $builder) $this->constructionBadge($builder, $event['id'], $title);
             }
             // A builder-owner gets just one combined notice, including on delivery retry.
             if ((new Query())->from('game_notification')->where(['source_event_id'=>$event['id'],
@@ -73,14 +75,14 @@ class WorldNotifications
             'unread_count' => (int)(new Query())->from('game_notification')->where(['user_id' => $user, 'read_at' => null])->count('*', $this->db),
         ], $user);
     }
-    private function constructionBadge(int $user, string $event): void
+    private function constructionBadge(int $user, string $event, string $title): void
     {
         $muted = (new Query())->from('notification_preference')->where(['user_id'=>$user,
             'channel'=>'in_app', 'notification_type'=>'progression', 'enabled'=>0])->exists($this->db);
         if ($muted) return;
         $this->db->createCommand()->insert('game_notification', [
             'user_id'=>$user, 'notification_type'=>'progression', 'source_event_id'=>$event,
-            'title'=>'Первая постройка', 'body'=>'Строительство завершено. Вы получили достижение в профиле.',
+            'title'=>$title, 'body'=>'Строительство завершено. Вы получили достижение в профиле.',
             'created_at'=>time(),
         ])->execute();
         // One construction can notify multiple users. Each private wake-up has its own source.
