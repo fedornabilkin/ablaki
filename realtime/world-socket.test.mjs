@@ -15,7 +15,7 @@ if (process.argv[2] === 'realtime/serve') {
   for await (const line of createInterface({ input: process.stdin })) {
     const request = JSON.parse(line);
     let data = {};
-    if (request.action === 'auth') data = { user: Number(request.token) };
+    if (request.action === 'auth') data = { user: Number(request.token), balances: request.balances ? ["a", "b"] : null };
     if (request.action === 'chronicle') {
       const items = [];
       if (request.after < 5) items.push({ id: 'public:object' });
@@ -33,6 +33,10 @@ if (process.argv[2] === 'realtime/serve') {
     } else if (request.action === 'changes') {
       high = 6;
       data = { high, occupancy: [], changed: [{ scope: 'object', user_id: null }] };
+    }
+    if (request.action === 'changes' && request.users?.includes(3)) {
+      assert.deepEqual(request.users, [3]);
+      data.balances = {3: ['new private fingerprint', 'b']};
     }
     process.stdout.write(JSON.stringify({ id: request.id, data }) + '\n');
   }
@@ -52,13 +56,13 @@ if (process.argv[2] === 'realtime/serve') {
     if (gateway.connected) gateway.disconnect();
   });
   await once(gateway.stdout, 'data');
-  async function connect(token) {
+  async function connect(token, balances = false) {
     const ws = new WebSocket('ws://127.0.0.1:' + port + '/world-socket', { origin: 'http://localhost:5273' });
     sockets.push(ws);
     const messages = on(ws, 'message');
     const read = async () => JSON.parse((await messages.next()).value[0]);
     await once(ws, 'open');
-    ws.send(JSON.stringify(token ? { op: 'auth', token } : { op: 'guest' }));
+    ws.send(JSON.stringify(token ? { op: 'auth', token, balances } : { op: 'guest' }));
     assert.equal((await read()).ready, true);
     return { ws, read };
   }
@@ -95,12 +99,17 @@ if (process.argv[2] === 'realtime/serve') {
   const missed = await connect();
   missed.ws.send(JSON.stringify({ op: 'sub', key: 1, channel: 'chronicle', after: story.data.cursor }));
   assert.deepEqual((await missed.read()).data.items, [{ id: 'new:object' }]);
-  const player = await connect('3');
+  const player = await connect('3', true);
+  const legacy = await connect('3');
+  const unexpected = [];
+  for (const socket of [legacy, resumed]) socket.ws.on('message', raw => unexpected.push(JSON.parse(raw)));
   player.ws.send(JSON.stringify({ op: 'sub', key: 1, channel: 'object', node: 3, after: 6 }));
   assert.deepEqual((await player.read()).data.items, []);
   const purchase = dgram.createSocket('udp4');
   try {
     purchase.send('changed', port, '127.0.0.1');
+    assert.deepEqual(await player.read(), { balances_changed: { personal: true, objects: false } });
+    assert.deepEqual(unexpected, []);
     assert.deepEqual((await player.read()).data.map_change, { version: 1, map_id: 3, revision: 7 });
   } finally { purchase.close(); }
   observer.ws.send(JSON.stringify({ op: 'sub', key: 4, channel: 'inbox' }));

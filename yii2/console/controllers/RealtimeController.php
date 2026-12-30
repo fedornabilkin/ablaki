@@ -38,6 +38,29 @@ final class RealtimeController extends \yii\console\Controller
         return 0;
     }
 
+    /**
+     * Private bridge only. The gateway supplies distinct authenticated users,
+     * never node IDs from the browser. No history scan or per-socket queries.
+     * Only two dirty flags may leave the gateway. REST rechecks all rights.
+     */
+    private function balanceMarkers(array $users): array
+    {
+        if (!$users) return [];
+        $db = Yii::$app->db;
+        $personal = (new Query())->select(['credit', 'user_id'])->from('persone')
+            ->where(['user_id' => $users])->indexBy('user_id')->column($db);
+        $markers = [];
+        foreach ($users as $id) $markers[$id] = [hash('sha256', (string)($personal[$id] ?? '')), ''];
+        if (!$db->schema->getTableSchema('economy_account')) return $markers;
+        $owned = (new Query())->select(['n.owner_user_id', 'a.id', 'a.revision'])
+            ->from(['n' => 'world_node'])->innerJoin(['s' => 'economy_subject'], 's.node_id=n.id')
+            ->innerJoin(['a' => 'economy_account'], 'a.subject_id=s.id')
+            ->where(['n.owner_user_id' => $users])->orderBy('a.id')->all($db);
+        foreach ($owned as $row) $markers[$row['owner_user_id']][1] .= $row['id'].':'.$row['revision'].',';
+        foreach ($users as $id) $markers[$id][1] = hash('sha256', $markers[$id][1]);
+        return $markers;
+    }
+
     private function dispatch(array $request): array
     {
         $db = Yii::$app->db;
@@ -56,7 +79,8 @@ final class RealtimeController extends \yii\console\Controller
                     'map_id'=>new \yii\db\Expression("CASE WHEN scope = 'map' THEN node_id ELSE NULL END")])->distinct()->from('world_activity')
                     ->where(['between', 'id', $since + 1, $high])->all($db) : [];
             $occupancy = ($request['presence'] ?? true) && $presence->ready() ? $presence->occupancy()->all($db) : [];
-            return ['high' => $high, 'changed' => $changed, 'occupancy' => $occupancy];
+            return ['high' => $high, 'changed' => $changed, 'occupancy' => $occupancy,
+                'balances' => $this->balanceMarkers($request['users'] ?? [])];
         }
         $flags = new WorldFlags($db, Yii::$app->getModule('world'));
         if ($action === 'chronicle') {
@@ -67,7 +91,8 @@ final class RealtimeController extends \yii\console\Controller
         $identity = is_string($token) && $token !== '' ? User::findIdentityByAccessToken($token) : null;
         if (!$identity || $identity->getAttribute('blocked_at')) throw new GameError('UNAUTHORIZED', '', 401);
         $user = (int)$identity->id;
-        if ($action === 'auth') return ['user' => $user];
+        if ($action === 'auth') return ['user' => $user, 'balances' => ($request['balances'] ?? false)
+            ? $this->balanceMarkers([$user])[$user] : null];
         if ($action === 'inbox') return (new NotificationCenter($db))->listing($user, null);
         if ($action === 'touch') {
             PresenceService::recordActivity($user);
