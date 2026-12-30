@@ -60,7 +60,7 @@ resume_checked=false
 # active storage/wallet and all flags before its CLI failed on exit. Verify
 # from fresh processes under the activation lock. Never infer readiness from
 # the log or remove the marker until all ordinary checks, including HTTP, pass.
-paused=17826cd662a9a1bfa8bb76b94ca2af9af706bdd7
+paused=2601fd80f8c679f71f6845e766742f2e3c60e781
 if [[ "$(git rev-parse HEAD^1)" = "$paused" ]]; then
   git diff --quiet "$paused" HEAD -- . ':!deploy/public-check.sh' ':!deploy/world-open-test.sh' ':!deploy/tests/pipeline.sh'
   if [[ -f "$pending" && ! -L "$pending" ]]; then
@@ -72,7 +72,7 @@ if [[ "$(git rev-parse HEAD^1)" = "$paused" ]]; then
     cli release/migration-status
     cli release/test-state
     resume_checked=true
-    printf '[test-release] Pending terrain activation verified independently; continuing with profile, worker and service checks\n'
+    printf '[test-release] Pending catalog activation verified independently; continuing with profile, worker and service checks\n'
   else
     # A healthy repeat never enters the recovery path.
     [[ ! -e "$pending" && -f "$marker" && "$(cat "$marker")" = "$fingerprint" ]]

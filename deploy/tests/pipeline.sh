@@ -287,8 +287,8 @@ case "$1" in
     if [[ -f yii2/console/world-migrations/m261229_080000_camp_survey.php ]]; then printf 'yii2/console/world-migrations/m261229_080000_camp_survey.php\0'; fi
     if [[ -f yii2/composer.lock ]]; then printf 'yii2/composer.lock\0'; fi ;;
   rev-parse)
-    if [[ "$TEST_WORLD_FAIL" = terrain_* && "$2" = HEAD^1 ]]; then echo 17826cd662a9a1bfa8bb76b94ca2af9af706bdd7; else printf '%040d\n' 1; fi ;;
-  diff) [[ "$TEST_WORLD_FAIL" != terrain_changed ]] ;;
+    if [[ "$TEST_WORLD_FAIL" = catalog_* && "$2" = HEAD^1 ]]; then echo 2601fd80f8c679f71f6845e766742f2e3c60e781; else printf '%040d\n' 1; fi ;;
+  diff) [[ "$TEST_WORLD_FAIL" != catalog_changed ]] ;;
   *) exit 1 ;;
 esac
 MOCK
@@ -320,11 +320,11 @@ cat > "$test_root/world-bin/docker-compose" <<'MOCK'
 set -eu
 printf 'compose %s\n' "$*" >> "$TEST_LOG"
 case "$*" in
-  *'release/migration-status') [[ "$TEST_WORLD_FAIL" != terrain_pending ]] ;;
+  *'release/migration-status') [[ "$TEST_WORLD_FAIL" != catalog_pending ]] ;;
   *'release/test-survey-grants apply') [[ "$TEST_WORLD_FAIL" != grants_failed ]] ;;
   *'release/test-camp-survey') [[ "$TEST_WORLD_FAIL" != survey_error ]] ;;
   *'release/test-state')
-    [[ "$TEST_WORLD_FAIL" != state && "$TEST_WORLD_FAIL" != survey_unready && "$TEST_WORLD_FAIL" != grants_unready && "$TEST_WORLD_FAIL" != terrain_unready ]] || exit 2
+    [[ "$TEST_WORLD_FAIL" != state && "$TEST_WORLD_FAIL" != survey_unready && "$TEST_WORLD_FAIL" != grants_unready && "$TEST_WORLD_FAIL" != catalog_unready ]] || exit 2
     echo '{"ready":true,"schema":44,"profile":5}' ;;
   *'release/test-install')
     [[ -e "$TEST_DEPLOY_ROOT/world-activation.pending" ]]
@@ -366,7 +366,7 @@ done
 MOCK
 chmod +x "$test_root/world-bin/"*
 export PATH="$test_root/world-bin:$PATH"
-for scenario in cold warm grants_ok grants_unready grants_changed grants_failed survey_ok survey_changed survey_error survey_unready relief relief_cold resume terrain_verified terrain_unready terrain_pending terrain_changed changed profile_changed setup handlers worker label lock state profile npc http vendor_patch vendor_changed; do
+for scenario in cold warm grants_ok grants_unready grants_changed grants_failed survey_ok survey_changed survey_error survey_unready relief relief_cold resume catalog_verified catalog_unready catalog_pending catalog_changed changed profile_changed setup handlers worker label lock state profile npc http vendor_patch vendor_changed; do
   TEST_WORLD_FAIL=$scenario
   TEST_REPO="$test_root/world-$scenario/repo"
   TEST_DEPLOY_ROOT="$test_root/world-$scenario/deploy"
@@ -402,7 +402,7 @@ for scenario in cold warm grants_ok grants_unready grants_changed grants_failed 
     grants_*|relief|relief_cold)
       mkdir -p "$TEST_DEPLOY_ROOT/postgresql16"; touch "$TEST_DEPLOY_ROOT/postgresql16/active"
       if [[ "$scenario" = relief_cold || "$scenario" = grants_changed ]]; then echo changed >> "$TEST_REPO/.installer"; fi ;;
-    terrain_*)
+    catalog_*)
       mkdir -p "$TEST_DEPLOY_ROOT/postgresql16"
       touch "$TEST_DEPLOY_ROOT/postgresql16/active" "$TEST_DEPLOY_ROOT/world-activation.pending"
       printf 'WORLD_WRITE=1\nSTORAGE_V2=1\nECONOMY_TICK=1\nWORLD_WORKER=1\nWORLD_TEST_MODE=1\n' >> "$TEST_REPO/.env" ;;
@@ -459,7 +459,7 @@ for scenario in cold warm grants_ok grants_unready grants_changed grants_failed 
     relief_cold)
       [[ "$status" != 0 ]]
       ! grep -Eq 'release/test-terrain|release/test-install|compose stop|docker stop' "$TEST_LOG" ;;
-    terrain_verified)
+    catalog_verified)
       [[ "$status" = 0 && ! -e "$TEST_DEPLOY_ROOT/world-activation.pending" ]]
       grep -q 'release/migration-status' "$TEST_LOG"
       grep -q 'release/test-state' "$TEST_LOG"
@@ -467,7 +467,7 @@ for scenario in cold warm grants_ok grants_unready grants_changed grants_failed 
       grep -Fxq 'compose up -d --no-deps php nginx' "$TEST_LOG"
       ! grep -Eq 'release/test-install|compose stop' "$TEST_LOG"
       grep -q 'READY ' "$TEST_REPO/output.log" ;;
-    terrain_unready|terrain_pending|terrain_changed)
+    catalog_unready|catalog_pending|catalog_changed)
       [[ "$status" != 0 && -e "$TEST_DEPLOY_ROOT/world-activation.pending" ]]
       ! grep -Eq 'compose up|release/test-install|release/test-worker' "$TEST_LOG" ;;
     cold|warm|resume|changed|profile_changed|vendor_patch)
