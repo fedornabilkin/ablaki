@@ -10,6 +10,22 @@ use common\modules\world\support\GameError;
             try { $fn(); } catch (GameError $e) { $assert($e->reason === $reason, $reason.' got '.$e->reason); return; }
             throw new RuntimeException("Expected $reason");
         };
+        $glass=Node::requireOne(['code'=>'fixture-greenhouse']);
+        $owner=(int)$glass->owner_user_id;
+        $db->createCommand()->update('world_node',['status'=>'active','condition'=>$glass->max_condition],['id'=>$glass->id])->execute();
+        $glass->refresh();
+        $reject(fn()=>HiredExtraction::configure($glass,$owner,true,'1.2000'),'EMPLOYER_STORAGE_REQUIRED');
+        $mini=\common\modules\world\models\NodeFactory::create(\common\modules\world\models\NodeTemplate::requireOne(['code'=>'mini-storage-level-6']),$glass,$owner,'Store','greenhouse-store',null,'constructing');
+        $db->createCommand()->update('world_node',['status'=>'active','condition'=>$mini->max_condition],['id'=>$mini->id])->execute();
+        $db->createCommand()->insert('craft_storage',['identity_key'=>'stockpile:fixture:greenhouse','kind'=>'stockpile','node_id'=>$mini->id,'owner_user_id'=>$owner,'capacity'=>5])->execute();
+        HiredExtraction::configure($glass,$owner,true,'1.2000');
+        $card=(new \common\modules\world\models\domain\WorldQuery($db,new \common\modules\world\models\domain\WorldAccessPolicy($owner)))->node((int)$glass->id);
+        $assert(in_array('farm_work',$card['extensions'],true) && $card['details']->garden_rate==='1.2000','greenhouse has a shared farm offer');
+        $bed=Node::requireOne(['code'=>'fixture-greenhouse-bed']);
+        $env=\common\modules\world\models\domain\CultivationEnvironment::forSowing($db,(int)$bed->id,9001,true);
+        $assert($env['grow_duration_bps']===8000,'employer greenhouse keeps growth protection');
+        HiredExtraction::configure($glass,$owner,false,'0.0000');
+        $assert(HiredExtraction::rates($glass)['base_reward_cr']==='1.2000','greenhouse preserves disabled wage');
         $at = static fn($name) => Node::requireOne(['code'=>'npc-bot-'.$name]);
         $bot = (int)$at('water')->owner_user_id;
         foreach (['mine','forest','meadow','clay','water','sand','stone','trap-1','trap-2'] as $name) {

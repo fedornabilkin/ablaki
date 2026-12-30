@@ -25,6 +25,8 @@ final class ObjectCare
         $query=(new Query())->select(['n.id','n.revision','n.max_condition','n.condition','n.settings_json','n.exposure_class',
             'n.node_type','t.materials_json'])->from(['n'=>'world_node'])->leftJoin(['t'=>'world_template'],'t.id=n.template_id')
             ->where(['n.root_id'=>$root,'n.status'=>'active','n.node_type'=>['PLOT','BUILDING','CHEST','BED','ROOM','PLACE']])
+            ->andWhere(['not exists',(new Query())->select('c.descendant_id')->from(['c'=>'world_node_closure'])
+                ->innerJoin(['a'=>'world_node'],'a.id=c.ancestor_id')->where('c.descendant_id=n.id')->andWhere(['<>','a.status','active'])])
             ->andWhere(['>','n.owner_user_id',0])->andWhere(['>','n.max_condition',1])
             ->andWhere(['not in','n.id',(new Query())->select('node_id')->from('world_build')->where(['status'=>'building'])])
             ->andWhere("COALESCE(CAST(($at) AS BIGINT),0)<=:cutoff",[':cutoff'=>$now-self::DAY])

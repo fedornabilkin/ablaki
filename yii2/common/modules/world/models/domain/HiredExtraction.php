@@ -23,7 +23,7 @@ final class HiredExtraction
         if ($npc->managed($node->getAttributes(), ['source'])) {
             $rule = ['enabled' => true, 'reward_cr' => $npc->policy((int)$node->root_id)['reward_cr']];
         }
-        $multiplier = $node->plot_kind === 'garden' ? 1 : DrillingRig::bonus($node)['reward_multiplier'] ?? 1;
+        $multiplier = GardenEmployment::supports($node->plot_kind,$node->template?->code) ? 1 : DrillingRig::bonus($node)['reward_multiplier'] ?? 1;
         try { $base = Money::parse((string)($rule['reward_cr'] ?? '1.0000')); $amount = $base->multiply($multiplier); }
         catch (\InvalidArgumentException | \OverflowException $error) { throw new GameError('INVALID_WAGE', 'Проверьте базовую оплату и коэффициент буровой.', 422); }
         return ['places' => (int)($rule['places'] ?? EconomyRuntime::current(Node::getDb())['profile']['automation']['source_places'] ?? 1), 'enabled' => ($rule['enabled'] ?? false) === true, 'base_reward_cr' => $base->decimal(), 'reward_multiplier' => $multiplier, 'reward_cr' => $amount->decimal()];
@@ -43,7 +43,7 @@ final class HiredExtraction
     public static function configure(Node $node, int $user, bool $enabled, string $reward, ?int $storage = null, ?int $places = null): array
     {
         $node->requireOwner($user);
-        $garden = $node->plot_kind === 'garden';
+        $garden = GardenEmployment::supports($node->plot_kind,$node->template?->code);
         if ((!$garden && !self::supports($node)) || $node->status !== 'active' || !NodeAvailability::activePath(Node::getDb(), (int)$node->id)) throw new GameError('HIRED_MINE_REQUIRED', 'Выберите действующий источник или огород.', 422);
         if ((new NpcInfrastructure(Node::getDb()))->managed($node->getAttributes(), ['source', 'garden'])) throw new GameError('NPC_WORK_POLICY', 'Работа в стартовых объектах NPC всегда открыта. Оплата задаётся общей политикой мира.', 409);
         $settings = json_decode($node->settings_json ?: '{}', true) ?: [];
@@ -65,7 +65,7 @@ final class HiredExtraction
     public static function context(Node $node, int $user, bool $accepted = false, ?array $definition = null): array
     {
         $db = Node::getDb(); $rule = self::configuration($node);
-        if (($node->plot_kind !== 'garden' && !self::supports($node)) || (!$accepted && !$rule['enabled'])) throw new GameError('HIRED_WORK_CLOSED', 'Владелец объекта пока не разрешил оплачиваемую работу.', 403);
+        if ((!GardenEmployment::supports($node->plot_kind,$node->template?->code) && !self::supports($node)) || (!$accepted && !$rule['enabled'])) throw new GameError('HIRED_WORK_CLOSED', 'Владелец объекта пока не разрешил оплачиваемую работу.', 403);
         if ((int)$node->max_condition < 1 || (int)$node->condition * 2 < (int)$node->max_condition) throw new GameError('MINE_REPAIR_REQUIRED', 'Для работы прочность объекта должна быть не ниже 50%.');
         if (!$accepted && WorldFood::state($db, $user)['hp'] < 60) throw new GameError('WORKER_HEALTH_REQUIRED', 'Для начала оплачиваемой работы нужно не менее 60% здоровья.');
         $storages = self::storages($node, $accepted); $target = null;

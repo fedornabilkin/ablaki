@@ -201,7 +201,8 @@ class WorldCultivation
             $rules = $this->one('world_crop_revision', ['id' => $cycle['crop_revision_id']]);
         }
         if (!$rules) throw new GameError('CROP_UNAVAILABLE', 'Культура недоступна.', 404);
-        $environment = $cycle ? CultivationEnvironment::accepted($cycle) : CultivationEnvironment::snapshot($this->db, $input['bed_id'], $user);
+        $environment = $cycle ? CultivationEnvironment::accepted($cycle) : CultivationEnvironment::forSowing(
+            $this->db, (int)$input['bed_id'], $user, $c['foreign'] && $c['contract']);
         $rules = CultivationEnvironment::rules($rules, $environment);
         $rules = $this->timedRules($rules, $cycle);
         $weather = $cycle ? CultivationEnvironment::damage($this->db, $cycle, $environment, time()) : ['loss_bps' => 0, 'effects' => []];

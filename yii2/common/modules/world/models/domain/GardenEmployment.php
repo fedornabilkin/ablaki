@@ -11,6 +11,12 @@ final class GardenEmployment
 {
     public function __construct(private readonly Connection $db) {}
 
+    /** Parents of garden-bed in the published catalogue. Legacy plots may have no template. */
+    public static function supports(?string $plotKind, ?string $template): bool
+    {
+        return $plotKind === 'garden' || in_array($template,['garden','small-greenhouse'],true);
+    }
+
     public function quote(int $garden, string $code, int $quantity, ?array $cycle): array
     {
         $revision = EconomyRuntime::current($this->db) ?? [];

@@ -146,19 +146,26 @@ class WorldQuery
 
     public function mapKinds(array $visibleRows): array
     {
+        $kinds = self::templateMapKinds();
+        return array_map(static fn(string $code): string => $kinds[$code], $this->templateCodes($visibleRows));
+    }
+
+    private function templateCodes(array $visibleRows): array
+    {
         $templates = array_values(array_unique(array_filter(array_column($visibleRows, 'template_id'))));
         if (!$templates) return [];
         $kinds = self::templateMapKinds();
         $codes = (new Query())->select(['code', 'id'])->from('world_template')
             ->where(['id' => $templates, 'code' => array_keys($kinds)])->indexBy('id')->column($this->db);
-        return array_map(static fn(string $code): string => $kinds[$code], $codes);
+        return $codes;
     }
 
     private function present(array $rows): array
     {
         if (!$rows) return [];
         $ids = array_column($rows, 'id');
-        $mapKinds = $this->mapKinds($rows);
+        $templateCodes = $this->templateCodes($rows);
+        $mapKinds = self::templateMapKinds();
         $marketNodes = $this->db->schema->getTableSchema('world_npc_market') && isset(EconomyRuntime::current($this->db)['profile']['market']) ? NpcMarket::locations(true)->select('n.id')->andWhere(['n.id' => $ids])->column($this->db) : [];
         $owners = \common\services\user\PublicProfile::identities($this->db, array_column($rows, 'owner_user_id'));
         $lodging = null;
@@ -245,8 +252,9 @@ class WorldQuery
             $settings = json_decode($row['settings_json'] ?? '{}', true);
             if (!is_array($settings)) $settings = [];
             $publicInn = ($settings['npc_role'] ?? null) === 'inn' && (new NpcInfrastructure($this->db))->managed($row, ['inn']);
-            $detail = $view->forNode($row, $details[$row['id']] ?? [], $owned, $settings, $publicInn);
-            $kind = $mapKinds[$row['template_id'] ?? 0] ?? null;
+            $template = $templateCodes[$row['template_id'] ?? 0] ?? null;
+            $detail = $view->forNode($row, $details[$row['id']] ?? [], $owned, $settings, $publicInn, $template);
+            $kind = $mapKinds[$template] ?? null;
             if (isset($shelters[$row['id']]) || ($detail['building_kind'] ?? null) === 'shelter') $kind = 'shelter';
             if ($kind !== null) $detail['map_kind'] = $kind;
             $dto = [
@@ -269,6 +277,7 @@ class WorldQuery
                     $row['node_type'], ($detail['building_kind'] ?? '') === 'warehouse', isset($shelters[$row['id']])
                 )->hasBudget();
             }
+            if ($commonModel && $template === 'small-greenhouse') $dto['extensions'][] = 'farm_work';
             if ($row['code'] === Casino::CODE && ($settings['npc_role'] ?? null) === 'casino') $dto['extensions'][] = 'casino';
             if (($settings['npc_role'] ?? null) === 'workshop' && (new NpcInfrastructure($this->db))->managed($row, ['workshop'])) $dto['extensions'][] = 'public_workspace';
             if (($settings['npc_role'] ?? null) === 'source' && (new NpcInfrastructure($this->db))->managed($row, ['source'])) $dto['extensions'][] = 'public_work';

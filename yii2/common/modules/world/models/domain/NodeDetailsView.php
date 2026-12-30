@@ -34,7 +34,7 @@ final readonly class NodeDetailsView
         return array_intersect_key($row, array_flip([...self::MANAGED_FIELDS, 'ordinal', 'garden_node_id']));
     }
 
-    public function forNode(array $row, array $detail, bool $canManage, array $settings, bool $publicInn): array
+    public function forNode(array $row, array $detail, bool $canManage, array $settings, bool $publicInn, ?string $template = null): array
     {
         $id = (int)$row['id'];
         if ($canManage) {
@@ -50,7 +50,7 @@ final readonly class NodeDetailsView
             $detail['inn_price_cr'] = PublicInn::PRICE;
         }
         $detail['production_enabled'] = ($settings['production_enabled'] ?? false) === true;
-        if (($row['plot_kind'] ?? null) === 'garden' && ($settings['npc_role'] ?? null) !== 'garden') {
+        if (GardenEmployment::supports($row['plot_kind'] ?? null,$template) && ($settings['npc_role'] ?? null) !== 'garden') {
             $offer = $settings['hired_extraction'] ?? [];
             if ($canManage || !empty($offer['enabled'])) {
                 $detail['garden_hire'] = !empty($offer['enabled']);
