@@ -125,7 +125,10 @@ $fixture(static function () use ($db, $policy, $npcUser) {
     (new NpcMaintenance($db))->perform(['world_id' => $policy['world_id']], ['owner_user_id' => $npcUser]);
     return [];
 });
-$display = $service->showcase($building);
+$guest = new \common\modules\world\models\domain\PublicAtlas($db);
+$publicMap = $guest->page($building);
+economyCheck(end($publicMap['path'])['map_kind'] === 'market', 'guest atlas recognises the public market even without a template');
+$display = $guest->page($building, true);
 $shown = array_column($display['items'], null, 'item_code')['classic-stone'];
 economyCheck($shown['category'] === 'classic-stone' && $shown['quantity'] === $stock($oldStorage)
     && array_keys($shown) === ['category','item_code','name','quantity'] && array_keys($display) === ['items','categories'],

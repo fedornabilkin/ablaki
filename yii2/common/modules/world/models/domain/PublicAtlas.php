@@ -85,7 +85,14 @@ final class PublicAtlas
                 ->groupBy('d.name')->orderBy('d.name')->limit(20)->all($this->db);
             return ['items'=>array_map(static fn($row) => ['name'=>$row['name'],'quantity'=>(int)$row['quantity']], $rows)];
         }
-        if ($stalls) return (new NpcMarket($this->db))->showcase($id);
+        if ($stalls) {
+            foreach ($path as $ancestor) {
+                if ($ancestor['visibility'] !== 'public' || $ancestor['status'] !== 'active') {
+                    throw new GameError('NODE_NOT_FOUND', 'Карта недоступна.', 404);
+                }
+            }
+            return (new NpcMarket($this->db))->showcase($id);
+        }
         $items = (clone $visible)->andWhere(['n.parent_id' => $id])->orderBy('n.id')->limit(501)->all($this->db);
         $cells = (new Query())->select(['x', 'y', 'state'])->from('world_map_cell')
             ->where(['parent_id' => $id, 'state' => 'open'])->orderBy(['x'=>SORT_ASC, 'y'=>SORT_ASC])->limit(2501)->all($this->db);
@@ -118,7 +125,10 @@ final class PublicAtlas
         $card = static function (array $row) use ($aliases, $kinds, $counts, $work) {
             $id = $row['id'];
             if (isset($aliases[$id])) $row['label'] = $aliases[$id]['name'] ?: 'Объект';
-            return self::card($row, $kinds[$row['template_id']] ?? null,
+            $kind = $kinds[$row['template_id']] ?? null;
+            // The original public market has a building kind but no template.
+            if (!isset($aliases[$id]) && ($row['building_kind'] ?? null) === 'market') $kind = 'market';
+            return self::card($row, $kind,
                 (int)($counts[$id]['count'] ?? 0), in_array($id, $work));
         };
         return ['path' => array_map($card, $path), 'items' => array_map($card, $items),
