@@ -53,6 +53,10 @@ function checkWorldListPages(Connection $db, string $token, int $site): void
                 $ordered = array_map('intval', (new Query())->select('id')->from('achievement')
                     ->where(['code' => $codes])->orderBy(['id' => SORT_DESC])->column($db));
                 economyCheck($total === 21 && $ids === $ordered, 'the last achievement keeps its place across the page boundary');
+            } elseif ($path === 'crops' && $total > 0) {
+                $crop = $first->items[0];
+                $code = (new Query())->select('code')->from('craft_item')->where(['id' => $crop->yield_item_id])->scalar($db);
+                economyCheck($crop->item_code === $code, 'crop card depicts the harvest rather than the seeds');
             } elseif ($path === 'professions') {
                 economyCheck($total === 1 && $first->items[0]->code === 'explorer' && !$first->items[0]->enrolled,
                     'profession search preserves the unenrolled result');
