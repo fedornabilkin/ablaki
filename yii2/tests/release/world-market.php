@@ -125,6 +125,11 @@ $fixture(static function () use ($db, $policy, $npcUser) {
     (new NpcMaintenance($db))->perform(['world_id' => $policy['world_id']], ['owner_user_id' => $npcUser]);
     return [];
 });
+$display = $service->showcase($building);
+$shown = array_column($display['items'], null, 'item_code')['classic-stone'];
+economyCheck($shown['category'] === 'classic-stone' && $shown['quantity'] === $stock($oldStorage)
+    && array_keys($shown) === ['category','item_code','name','quantity'] && array_keys($display) === ['items','categories'],
+    'two stalls share actual stock without private IDs, purse, prices or backpack');
 $mainStock = $stock($warehouse['id']);
 economyCheck($stock($waterStorage['id']) === 1 && $mainStock >= 20 && $stock($oldStorage) === $beforeMarket,
     'a maintenance tick before departure keeps the unsold singleton on its mini-store shelf');

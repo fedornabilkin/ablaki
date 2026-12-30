@@ -57,7 +57,7 @@ final class PublicAtlas
             ->andWhere(['n.id'=>array_unique($ids)])->column($this->db), true);
     }
 
-    public function page(?int $id): array
+    public function page(?int $id, bool $stalls = false): array
     {
         $root = Registry::worldId();
         $empty = ['path' => [], 'items' => [], 'cells' => []];
@@ -72,6 +72,7 @@ final class PublicAtlas
         if (!$path || (int)$path[0]['id'] !== $root || (int)end($path)['id'] !== $id) {
             throw new GameError('NODE_NOT_FOUND', 'Карта недоступна.', 404);
         }
+        if ($stalls) return (new NpcMarket($this->db))->showcase($id);
         $items = (clone $visible)->andWhere(['n.parent_id' => $id])->orderBy('n.id')->limit(501)->all($this->db);
         $cells = (new Query())->select(['x', 'y', 'state'])->from('world_map_cell')
             ->where(['parent_id' => $id, 'state' => 'open'])->orderBy(['x'=>SORT_ASC, 'y'=>SORT_ASC])->limit(2501)->all($this->db);
