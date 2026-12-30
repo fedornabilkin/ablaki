@@ -47,6 +47,14 @@ try {
         $source = $insert((int)$backpack['id'], $capacity + 10, $stone, 50);
         $insert($stock['id'], 2, $stone, 90);
         $insert($stock['id'], 4, $stone, 95);
+        $combined = $api->reachable($freshUser, $stock['id']);
+        $direct = $api->view($freshUser, $stock['id']);
+        unset($combined['included']['server_time'], $direct['server_time']);
+        economyCheck($combined['included'] === $direct && $combined['items'] === $headers
+            && !array_key_exists('included', $api->reachable($freshUser)), 'warehouse switch includes only the checked first page, legacy headers unchanged');
+        economyCheck($api->reachable($freshUser, (int)$backpack['id'])['included'] === null
+            && $api->reachable(9002, $stock['id'])['included'] === null
+            && $api->reachable($freshUser, 2147483647)['included'] === null, 'unreachable, foreign and backpack IDs cannot request embedded inventory');
         $counts = static fn() => array_map('intval', array_column($inventory->rows($stock['id']), 'item_quantity', 'slot'));
         $one = ['mode' => 'stack', 'inventory_id' => $source, 'source_storage_id' => (int)$backpack['id'], 'destination_storage_id' => $stock['id']];
         $all = ['mode' => 'all', 'source_storage_id' => $stock['id'], 'destination_storage_id' => (int)$backpack['id']];

@@ -25,6 +25,10 @@ try {
     checkObjectRenameApiCases($db, 'craft-test');
     checkNotificationApiCases($db, 'craft-test');
     (new m261202_050000_unified_object_budget(['db' => $db, 'compact' => true]))->up();
+    [$status, , $headers] = fixtureApiRequest('GET', 'v1/world/storages', 'fresh-member', ['scope' => 'reachable', 'include_storage_id' => '2147483647']);
+    economyCheck($status === 200 && property_exists($headers, 'included') && $headers->included === null, 'absent store returns no embedded contents');
+    [$status] = fixtureApiRequest('GET', 'v1/world/storages', 'fresh-member', ['scope' => 'reachable', 'include_storage_id' => '0']);
+    economyCheck($status === 422, 'warehouse selection validates ID');
     (new WorldCommandCases($db, $siteId, $forestId))->run(106);
     checkWorldNodeViews('craft-test', $siteId, $forestId, false);
     checkLegacyObjects('craft-test', 'fresh-member', $siteId);
