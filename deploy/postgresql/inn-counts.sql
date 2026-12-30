@@ -22,7 +22,7 @@ WITH cfg AS (
  LEFT JOIN LATERAL (SELECT ns FROM jsonb_array_elements(settings->'world_night_segments') WITH ORDINALITY q(ns,k)
  WHERE (ns->>'started_at')::bigint<=:t ORDER BY k DESC LIMIT 1) a ON true
 ), actors AS (
- SELECT m.user_id, u.username='bot' bot, m.starter_site_id IS NOT NULL has_site,
+ SELECT m.user_id, m.starter_site_id, u.username='bot' bot, m.starter_site_id IS NOT NULL has_site,
  greatest(m.joined_at,extract(epoch from u.latest_activity::timestamp AT TIME ZONE 'Europe/Moscow'))+
  (rules->>'absence_seconds')::int > :t recent,
  coalesce(p.walk_arrives_at>:t,false) moving,coalesce(n.code='npc-bot-inn',false) inn,
@@ -55,6 +55,12 @@ WITH cfg AS (
  UNION ALL SELECT 'walking',count(*) FROM actors WHERE moving
  UNION ALL SELECT 'inn_recent',count(*) FROM actors WHERE inn AND NOT moving AND recent
  UNION ALL SELECT 'inn_with_site',count(*) FROM actors WHERE inn AND NOT moving AND has_site
+ UNION ALL SELECT 'inn_offline_site',count(*) FROM actors a JOIN world_node z ON z.id=a.starter_site_id
+ WHERE a.inn AND NOT a.moving AND NOT a.recent AND a.eligible
+ AND z.owner_user_id=a.user_id AND z.root_id=:w AND z.node_type='PLOT' AND z.status='active'
+ AND NOT EXISTS (SELECT FROM world_node_closure c JOIN world_node p ON p.id=c.ancestor_id
+ WHERE c.descendant_id=z.id AND (p.status<>'active' OR p.condition<1 OR (p.visibility='private' AND p.owner_user_id IS DISTINCT FROM a.user_id)))
+ UNION ALL SELECT 'inn_nonrest_offline',count(*) FROM actors WHERE inn AND NOT moving AND NOT recent AND phase IN ('idle','lunch','waiting_food','waiting_materials','missing_tool','blocked','crop_growing','food_recovery')
  UNION ALL SELECT 'inn_fresh',count(*) FROM actors WHERE inn AND NOT moving AND tick_at>:t-120
  UNION ALL SELECT 'inn_target',count(*) FROM actors WHERE target_inn
  UNION ALL SELECT 'inn_arrived_1h',count(*) FROM actors WHERE inn AND walk_arrives_at BETWEEN :t-3600 AND :t
@@ -89,6 +95,10 @@ WITH cfg AS (
  UNION ALL SELECT 'shift_end',(rules->>'shift_end_hour')::int FROM clock
  UNION ALL SELECT 'lunch_minutes',(rules->>'lunch_minutes')::int FROM clock
  UNION ALL SELECT 'absence_seconds',(rules->>'absence_seconds')::int FROM clock
+ UNION ALL SELECT 'calendar_period_s',period FROM nights
+ UNION ALL SELECT 'calendar_night_s',duration FROM nights
+ UNION ALL SELECT 'calendar_until_next_s',case when first>:t then first-:t else period-(:t-first)%period end FROM nights
+ UNION ALL SELECT 'scheduled_shift',count(*) FROM clock WHERE extract(hour from to_timestamp(game))::int >= (rules->>'shift_start_hour')::int AND extract(hour from to_timestamp(game))::int < (rules->>'shift_end_hour')::int
  UNION ALL SELECT 'night',count(*) FROM nights WHERE :t>=first AND (:t-first)%period <duration
  UNION ALL SELECT 'night_left_s',coalesce(max(duration-(:t-first)%period),0) FROM nights WHERE :t>=first AND (:t-first)%period<duration
 )
