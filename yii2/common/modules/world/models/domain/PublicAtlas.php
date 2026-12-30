@@ -12,17 +12,37 @@ final class PublicAtlas
 
     private function visible(int $root): Query
     {
+        // Every physical step must have both an open anchor and its actual
+        // parent in this path. Only the active root has no parent placement.
+        // Virtual survey tiles have no world_node and are never link targets.
         $blocked = (new Query())->select('path.descendant_id')->from(['path' => 'world_node_closure'])
-            ->innerJoin(['a' => 'world_node'], 'a.id=path.ancestor_id')
+            ->leftJoin(['a' => 'world_node'], 'a.id=path.ancestor_id')
+            ->leftJoin(['up' => 'world_node_closure'],
+                'up.descendant_id=path.descendant_id AND up.ancestor_id=a.parent_id AND up.distance=path.distance+1')
             ->leftJoin(['cell' => 'world_map_cell'], 'cell.parent_id=a.parent_id AND cell.x=a.position_x AND cell.y=a.position_y')
             ->where('path.descendant_id=n.id')
-            ->andWhere(['or', ['<>', 'a.visibility', 'public'], ['a.status' => 'archived'],
-                ['a.node_type' => ['CHEST', 'BED']], ['a.code' => Casino::CODE], ['<>', 'cell.state', 'open']]);
+            ->andWhere(['or', ['a.id'=>null], ['a.root_id'=>null], ['<>','a.root_id',$root],
+                ['a.visibility'=>null], ['<>','a.visibility','public'], ['a.status'=>null], ['a.status'=>'archived'],
+                ['a.node_type'=>['CHEST','BED']], ['a.code'=>Casino::CODE],
+                ['and', ['a.id'=>$root], ['or', ['<>','a.node_type','WORLD'], ['not', ['a.parent_id'=>null]]]],
+                ['and', ['<>','a.id',$root], ['or', ['up.ancestor_id'=>null], ['cell.state'=>null], ['<>','cell.state','open']]]]);
         return (new WorldAccessPolicy(0))->filter((new Query())->from(['n' => 'world_node']))
             ->andWhere(['n.root_id' => $root, 'n.visibility' => 'public'])
             ->andWhere(['not exists', $blocked])
+            ->andWhere(['exists', (new Query())->select('ancestor_id')->from('world_node_closure')
+                ->where('ancestor_id=n.id AND descendant_id=n.id AND distance=0')])
             ->andWhere(['exists', (new Query())->select('descendant_id')->from('world_node_closure')
                 ->where(['ancestor_id' => $root])->andWhere('descendant_id=n.id')]);
+    }
+
+    /** Re-evaluate a page of public stories at read time, including socket replay. */
+    public function storyTargets(int $root, array $ids): array
+    {
+        // An older journal-only schema may still serve text, never map links.
+        if (!$ids || !$this->db->getTableSchema('world_map_cell')
+            || !isset($this->db->getTableSchema('world_node')->columns['position_x'])) return [];
+        return array_fill_keys($this->visible($root)->select('n.id')
+            ->andWhere(['n.id'=>array_unique($ids)])->column($this->db), true);
     }
 
     public function page(?int $id): array

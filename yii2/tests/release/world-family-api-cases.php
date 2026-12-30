@@ -216,8 +216,12 @@ function checkAbsenceApi(Connection $db, int $site, int $user): void
     economyCheck(fixtureApiRequest('GET', 'v1/world/chronicle', null, ['cursor' => 'bad'])[0] === 422,
         'the public chronicle rejects an invalid cursor');
     $chronicle = worldRead('chronicle', null);
+    $publicItem = array_column($chronicle->items, null, 'id')[$event->id];
+    economyCheck($publicItem->map_node_id === $site && !property_exists($item, 'map_node_id'),
+        'only the public projection adds a verified atlas target');
+    unset($publicItem->map_node_id);
     economyCheck($event->id === $source . ':object' && $summary->total === 1
-        && array_column($chronicle->items, null, 'id')[$event->id] == $item,
+        && $publicItem == $item,
         'redelivery creates a single event and the public chronicle agrees with object history');
     checkNotificationPages($db, $user, $member, $site, $source);
     $emit($start + 20, bin2hex(random_bytes(16)));

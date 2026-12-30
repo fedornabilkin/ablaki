@@ -266,6 +266,7 @@ class ReleaseApi(unittest.TestCase):
         new, previous = page()['items']
         self.assertEqual(previous, old)
         self.assertEqual((new['version'], new['display_mode'], new['node_id']), (1, 'force', 1))
+        self.assertIsNone(new['map_node_id'])  # The pre-map root is public text only.
         self.assertGreater(new['cursor'], old['cursor'])
         self.cli('migrate', 'm261202_020000_activity_display_mode')
         self.assertEqual(json.loads(self.cli('worker')), {'dispatched': 0, 'completed': 0, 'failed': 0})

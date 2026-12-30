@@ -85,6 +85,8 @@ function checkWorldNodeViews(string $token, int $site, int $forest, bool $owner,
         $homeNodes = FixtureNavigationVisitor::rows($home->world);
         economyCheck($homeNodes[$home->focus_id]->children_loaded && isset($homeNodes[$home->focus_id]->map->cells),
             'the home focus is reachable and includes a loaded map');
+        require_once __DIR__ . "/public-atlas-visibility.php";
+        checkPublicPlacement($site, $forest);
         $public = worldRead('atlas', null);
         economyCheck(count($public->path) === 1 && $public->path[0]->id === $home->world->id
             && $public == worldRead('atlas', $token), 'atlas audience is independent of session');
