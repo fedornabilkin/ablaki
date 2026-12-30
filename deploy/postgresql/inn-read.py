@@ -21,6 +21,19 @@ def worker(target):
             failed += row['failed']
     return dict(worker_running=int(running==b'true'), worker_cycles_5m=cycles, worker_failures_5m=failed)
 
+def guest_test(psql, container, db):
+    # Resolve this public building locally. Only counts may leave the test host.
+    key = psql(container, db, "BEGIN READ ONLY; SELECT min(id) FROM world_node WHERE root_id=(SELECT active_world_id FROM world_registry WHERE id=1) AND code='npc-bot-inn' AND status='active' AND visibility='public' HAVING count(*)=1; ROLLBACK;").strip()
+    if not re.fullmatch('[1-9][0-9]{0,15}', key):
+        return {'guest_inn_visible': 0}
+    sys.path.insert(0, 'deploy/tests')
+    from http_fixture import request
+    port = subprocess.check_output(['docker-compose','port','nginx','80'], timeout=8).decode().strip().rsplit(':',1)[1]
+    info = request(int(port), 'GET', '/v1/world/atlas?id=' + key, 200)['path'][-1]
+    if info['id'] != int(key) or type(info['presence_count']) is not int:
+        raise ValueError()
+    return dict(guest_inn_visible=1, guest_inn_occupancy=info['presence_count'])
+
 def audit(target):
     if target not in ('test','production'):
         raise ValueError()
@@ -37,10 +50,16 @@ def audit(target):
         value = psql(PRIMARY,'ablaki_production',SQL)
     else:
         from test_cluster import context, env, verify_cluster
-        value = psql(TEST,env(verify_cluster(context()))['POSTGRES_DB'],SQL)
+        db = env(verify_cluster(context()))['POSTGRES_DB']
+        value = psql(TEST,db,SQL)
     data = json.loads(value)
     if data.get('pg16') != 1 or data.get('readonly') != 1:
         raise ValueError()
+    if not live:
+        try:
+            data.update(guest_test(psql, TEST, db))
+        except Exception:
+            data['guest_inn_unverified'] = 1
     try:
         data.update(worker(target))
     except Exception:

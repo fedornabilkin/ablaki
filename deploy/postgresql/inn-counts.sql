@@ -26,7 +26,7 @@ WITH cfg AS (
  greatest(m.joined_at,extract(epoch from u.latest_activity::timestamp AT TIME ZONE 'Europe/Moscow'))+
  (rules->>'absence_seconds')::int > :t recent,
  coalesce(p.walk_arrives_at>:t,false) moving,coalesce(n.code='npc-bot-inn',false) inn,
- p.walk_started_at, p.walk_arrives_at, s.phase,s.tick_at,s.due_at,s.step_id,
+ p.node_id=m.starter_site_id own_site, p.walk_started_at, p.walk_arrives_at, s.phase,s.tick_at,s.due_at,s.step_id,
  s.until_at, j.status,j.attempts,j.last_error_code, coalesce(tn.code='npc-bot-inn',false) target_inn,
  coalesce(u.blocked_at,0)=0 AND a.id IS NOT NULL eligible
  FROM world_membership m JOIN "user" u ON u.id=m.user_id CROSS JOIN cfg
@@ -81,6 +81,11 @@ WITH cfg AS (
  UNION ALL SELECT 'moved_1h',count(distinct user_id) FROM history WHERE kind IN ('travel','supply_travel','food_travel') AND created_at>:t-3600
  UNION ALL SELECT 'inn_checkins_24h',count(*) FROM history WHERE kind='inn_stay' AND inn
  UNION ALL SELECT 'inn_day_wait_24h',count(*) FROM history WHERE inn AND kind IN ('idle','lunch','blocked','waiting_food','waiting_materials','missing_tool','crop_growing')
+ UNION ALL SELECT 'inn_left_10m',count(*) FROM acts WHERE event_type='world.character.departed' AND occurred_at>:t-600
+ UNION ALL SELECT 'own_site_arrived_10m',count(*) FROM actors WHERE own_site AND walk_arrives_at BETWEEN :t-600 AND :t
+ UNION ALL SELECT 'own_site_en_route',count(*) FROM actors WHERE own_site AND moving
+ UNION ALL SELECT 'own_site_blocked',count(*) FROM actors WHERE own_site AND NOT moving AND phase IN ('blocked','missing_tool')
+ UNION ALL SELECT 'inn_booking_10m',count(*) FROM history WHERE inn AND kind='inn_stay' AND created_at>:t-600
  UNION ALL SELECT 'inn_left_24h',count(*) FROM acts WHERE event_type='world.character.departed'
  UNION ALL SELECT 'inn_came_24h',count(*) FROM acts WHERE event_type='world.character.arrived'
  UNION ALL SELECT 'jobs_done_10m',count(*) FROM game_job WHERE type='world.automation.tick' AND status='done' AND finished_at>:t-600
