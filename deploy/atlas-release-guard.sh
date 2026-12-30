@@ -47,6 +47,7 @@ print("operations=%d wal_archive=%d" % (int(count),int(archive)))
 PYSQL
 )
 curl -fsS --max-time 10 http://127.0.0.1:2180/v1/stat >/dev/null
+[[ $(df -Pk . | awk 'END{print $4}') -gt 2097152 ]]
 if [[ "$phase" == RELEASE ]]; then
   echo "RELEASE verified php cron worker socket migrations=0 $stats"
   exit 0
@@ -59,7 +60,7 @@ memory() { [[ $(awk '/MemAvailable:/{print $2}' /proc/meminfo) -gt 184320 ]]; }
 memory
 free=$(docker exec "$db" df -Pk /var/lib/postgresql/data | awk 'END{print $4}')
 used=$(docker exec "$db" du -sk /var/lib/postgresql/data | awk 'END{print $1}')
-# Keep 2 GiB free even during a full restore. Cap the compressed file before writing.
+# Keep 2 GiB free before writing the release. Limit the archive while streaming it.
 [[ "$used" =~ ^[0-9]+$ && "$used" -gt 0 ]]
 # pg_basebackup includes WAL needed for the copy, not all recycled WAL in PGDATA.
 # Limit the stream and measure the actual expanded tar before creating a recovery directory.
@@ -88,7 +89,9 @@ stage=verify
 free=$(docker exec "$db" df -Pk /var/lib/postgresql/data | awk 'END{print $4}')
 expanded=$("${save[@]}" 'gzip -dc "$PGDATA/backup.tar.gz" | wc -c')
 [[ "$expanded" =~ ^[0-9]+$ && "$expanded" -gt 0 ]]
-if [[ "$free" -le $((expanded / 1024 + 2097152 + 131072)) ]]; then
+# Only the disposable container needs the expanded copy. Leave 1.5 GiB plus
+# 128 MiB of headroom for WAL replay. The live release requires 2 GiB below.
+if [[ "$free" -le $((expanded / 1024 + 1572864 + 131072)) ]]; then
   echo "SPACE available_mib=$((free/1024)) cluster_mib=$(((expanded+1048575)/1048576))"
   exit 1
 fi
@@ -98,6 +101,7 @@ stage=restore
   umask 077
   mkdir -m700 /tmp/recovery
   tar -xzf "$PGDATA/backup.tar.gz" -C /tmp/recovery
+  test "$(df -Pk /tmp/recovery | tail -1 | tr -s " " | cut -d" " -f4)" -gt 1638400
   test ! -e /tmp/recovery/standby.signal
   test ! -e /tmp/recovery/recovery.signal
   pg_verifybackup -e /tmp/recovery >/dev/null
@@ -105,8 +109,12 @@ stage=restore
   pg_ctl -D "$PGDATA" -o "-c data_directory=/tmp/recovery -k /tmp -c listen_addresses= -c ssl=off -c archive_mode=off -c autovacuum=off -c shared_preload_libraries= -c shared_buffers=8MB -c max_worker_processes=8 -c default_transaction_read_only=on" -l /tmp/start.log -w -t 90 start >/dev/null
   test "$(psql -XwAtq -v ON_ERROR_STOP=1 -d ablaki_production -c "select (completed IS NOT NULL)::integer from ablaki_cutover.receipt where id=1")" = 1
   test "$(psql -XwAtq -v ON_ERROR_STOP=1 -d ablaki_production -c "select (count(*)>0)::integer from world_map_cell")" = 1
-  pg_ctl -D "$PGDATA" -m fast -w stop >/dev/null'
+  pg_ctl -D "$PGDATA" -m fast -w stop >/dev/null
+  test "$(df -Pk /tmp/recovery | tail -1 | tr -s " " | cut -d" " -f4)" -gt 1572864'
 stage=live
+[[ -z "$(docker ps -aq --filter volume="$vol")" ]]
+[[ $(df -Pk . | awk 'END{print $4}') -gt 2097152 ]]
+memory
 python3 -B deploy/postgresql/environment.py verify-live "$base" >/dev/null </dev/null
 curl -fsS --max-time 10 http://127.0.0.1:2180/v1/stat >/dev/null
 "${save[@]}" 'umask 077; test -f "$PGDATA/verified" || date +%s > "$PGDATA/verified"'
