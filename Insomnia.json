@@ -13077,6 +13077,38 @@
       "_type": "request"
     },
     {
+      "_id": "req_telegram_channel_check",
+      "parentId": "fld_telegram_auth_20261104",
+      "name": "Check channel membership",
+      "url": "{{ baseUrl }}/auth/telegram/channel-check",
+      "method": "POST",
+      "description": "Explicit authenticated check. Use version and revision from identity. Never submit Telegram IDs.",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"version\": 1,\n  \"revision\": 1\n}"
+      },
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        }
+      ],
+      "parameters": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.bearer }}"
+      },
+      "metaSortKey": -606,
+      "isPrivate": false,
+      "settingStoreCookies": false,
+      "settingSendCookies": false,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
+    },
+    {
       "_id": "req_telegram_start_login",
       "parentId": "fld_telegram_auth_20261104",
       "name": "Start login",

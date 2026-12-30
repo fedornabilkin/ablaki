@@ -3,6 +3,7 @@
 *	auth/telegram/bot/prepare	telegram-auth/bot-prepare	POST	telegram
 *	auth/telegram/bot/register	telegram-auth/bot-register	POST	telegram
 *	auth/telegram/cancel	telegram-auth/cancel	POST	telegram
+*	auth/telegram/channel-check	telegram-auth/channel-check	POST	telegram
 *	auth/telegram/complete	telegram-auth/complete	POST	telegram
 *	auth/telegram/config	telegram-auth/config	GET	telegram
 *	auth/telegram/identity	telegram-auth/identity	GET	telegram
