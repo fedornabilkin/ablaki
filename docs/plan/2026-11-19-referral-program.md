@@ -1,10 +1,12 @@
 # Приглашения через стену и реферальные награды
 
+**Сверка 30 декабря 2026.** A–E входят в production. Проверка F1 и допуск F2 остаются разными задачами. Наличие переключателя не подтверждает включение конкурсов. См. D в очереди. [Очередь разработки](2026-12-30-release-backlog.md).
+
 ## Цель и контекст
 
 Посетитель открывает стену игрока, видит автора приглашения и условия бонуса. После регистрации и первых игровых действий он и его пригласивший могут получить награду. Источник требований — [ТЗ о стене и приглашениях, версия 1.1](../tz/referal.md).
 
-Уже существуют стена `/wall/:login`, список «Мои рефералы» и `GET v1/users/referrals`, ограниченный участниками с `persone.refovod` текущего владельца. В старом серверном frontend стена записывает cookie, а модель читает её при создании пользователя в `app-frontend`. Отдельное поле `referrer` хранит источник перехода. Ветка feature/12-referral-program связывает приглашение с созданием аккаунта через SPA, пароль и Telegram. Правила версии 1 и команды оператора описаны в [контракте программы](../architecture/referral-program.md). [Стена прежнего frontend](../../yii2/frontend/controllers/user/WallController.php) · [Модель пользователя](../../yii2/common/models/user/User.php) · [API участников](../../yii2/api/modules/v1/controllers/UserController.php) · [Список в SPA](https://github.com/fedornabilkin/ablaki-front/blob/master/project/src/components/pages/user/Referrals.vue)
+Уже существуют стена `/wall/:login`, список «Мои рефералы» и `GET v1/users/referrals`, ограниченный участниками с `persone.refovod` текущего владельца. В старом серверном frontend стена записывает cookie, а модель читает её при создании пользователя в `app-frontend`. Отдельное поле `referrer` хранит источник перехода. Реализация связывает приглашение с созданием аккаунта через SPA, пароль и Telegram. Правила версии 1 и команды оператора описаны в [контракте программы](../architecture/referral-program.md). [Стена прежнего frontend](../../yii2/frontend/controllers/user/WallController.php) · [Модель пользователя](../../yii2/common/models/user/User.php) · [API участников](../../yii2/api/modules/v1/controllers/UserController.php) · [Список в SPA](https://github.com/fedornabilkin/ablaki-front/blob/master/project/src/components/pages/user/Referrals.vue)
 
 ## Группа A: Стена и выбор пригласившего
 
