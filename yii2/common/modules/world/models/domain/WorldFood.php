@@ -7,6 +7,7 @@ use common\modules\world\modules\craft\models\domain\CraftStorage;
 use common\modules\world\modules\craft\models\domain\CanonicalInventory;
 use common\modules\world\support\GameError;
 use yii\db\Connection;
+use common\modules\world\modules\craft\models\domain\ItemDescription;
 use yii\db\Query;
 
 /** HP 0..100 is separate from night illness; food never erases an unprotected night. */
@@ -80,14 +81,18 @@ final class WorldFood
             } else $stock = $store->quantities($user);
             $clockSettings = $revision['clock_settings']; $gameNow = WorldTime::gameAt($db, time(), null, $clockSettings);
             $events = self::events($db, $user)->andWhere(['like', 'kind', 'food:%', false])->andWhere(['>', 'created_at', WorldTime::realAt($db, $gameNow - 86400, null, $clockSettings)])->all($db);
-            foreach ($revision['profile']['items'] as $code => $item) if (isset($item['restore_health'])) {
-                $id = (int)(new Query())->select('id')->from('craft_item')->where(['code' => $code, 'active' => 1])->scalar($db);
+            $foodItems = array_filter($revision['profile']['items'], static fn($item) => isset($item['restore_health']));
+            $definitions = $foodItems ? (new Query())->select(['id', 'code', 'description'])->from('craft_item')
+                ->where(['code' => array_keys($foodItems), 'active' => 1])->indexBy('code')->all($db) : [];
+            foreach ($foodItems as $code => $item) {
+                $definition = $definitions[$code] ?? [];
+                $id = (int)($definition['id'] ?? 0);
                 $worldRule = self::rules($code, $revision['raw_profile']['items'][$code]); $rule = self::rules($code, $item); $times = [];
                 $cutoff = WorldTime::realAt($db, $gameNow - $worldRule['repeat_seconds'], null, $clockSettings);
                 foreach ($events as $event) if (in_array($event['kind'], ['food:' . $code, 'food:disorder:' . $code], true) && (int)$event['created_at'] > $cutoff) $times[] = (int)$event['created_at'];
                 sort($times); $used = count($times); $remaining = max(0, $rule['repeat_limit'] - $used);
                 $restoreAt = $used >= $rule['repeat_limit'] ? WorldTime::realAt($db, WorldTime::gameAt($db, $times[$used - $rule['repeat_limit']], null, $clockSettings) + $worldRule['repeat_seconds'], null, $clockSettings) : null;
-                $foods[] = ['code' => $code, 'name' => $item['name'], 'quantity' => $stock[$id] ?? 0, 'kitchen_restore_hp' => (int)$item['restore_health'],
+                $foods[] = ['code' => $code, 'description' => ItemDescription::text($definition), 'name' => $item['name'], 'quantity' => $stock[$id] ?? 0, 'kitchen_restore_hp' => (int)$item['restore_health'],
                     'repeat_remaining' => $remaining, 'restores_at' => $restoreAt, 'can_eat' => $remaining > 0 && ($stock[$id] ?? 0) > 0] + $rule;
             }
         }
