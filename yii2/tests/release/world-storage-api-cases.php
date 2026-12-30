@@ -15,7 +15,9 @@ final class FixtureStorageVisitor implements WorldVisitor
         $children = [];
         foreach ($storage->children() as $child) $children[$child->record()['storage']->id] = $child;
         $stock = [];
+        $codes = (new Query())->select(['code', 'id'])->from('craft_item')->indexBy('id')->column();
         foreach ($view['items'] as $item) {
+            economyCheck($item->item_code === $codes[$item->item_id], 'storage art follows definition, not inventory lot');
             if (isset($this->lots[$item->id])) throw new RuntimeException('Repeated inventory batch');
             $this->lots[$item->id] = [$view['storage']->id, $item->position, $view['location']?->node_id];
             $stock[$item->item_id] = ($stock[$item->item_id] ?? 0) + $item->quantity;
