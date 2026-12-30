@@ -356,7 +356,9 @@ final class CharacterAutomation
                     if (isset($foodTask[2])) $next = min($next,$foodTask[2]);
                 }
                 else {
-                    [$phase,$node,$step] = $this->chooseWork($user,(int)$member['starter_site_id'],$state,$op,$production);
+                    $cleanup = $schedule === 'shift' && empty($state['step_id']) && empty($state['job_node']) && empty($state['hire_id'])
+                        ? (new GroundCleanup($db))->step($user,(int)$member['starter_site_id'],$op,$member['username'] === 'bot',$seen) : null;
+                    [$phase,$node,$step] = $cleanup ?? $this->chooseWork($user,(int)$member['starter_site_id'],$state,$op,$production);
                     if (in_array($phase,self::WITHOUT_TASK,true) && !$food['can_eat']) {
                         $foodTask = (new AutomationFood($db,$user,$op,$production))->plan((int)$member['starter_site_id'],$food);
                         if ($foodTask) {
