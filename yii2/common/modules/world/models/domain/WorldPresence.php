@@ -105,6 +105,27 @@ final class WorldPresence
         return ['node_id' => $node, 'items' => $items, '_meta' => (new ListPage($page))->metadata($total)];
     }
 
+    /** Only the viewer's own live snapshot carries the visible branch. Never a receipt or another player's route. */
+    private function mapLocation(WorldAccessPolicy $policy, array $current): array
+    {
+        $node = $current['node_id'];
+        if (!$node) return $this->withNames($policy->userId(), $current) + ['map_path' => []];
+
+        // One filtered query replaces the name lookup. A gap must not disclose even a partial branch.
+        $rows = $policy->filter((new Query())->from(['n' => 'world_node']))
+            ->select(['n.id', 'n.name', 'n.parent_id'])
+            ->innerJoin(['path' => 'world_node_closure'], 'path.ancestor_id=n.id')
+            ->andWhere(['path.descendant_id' => $node])->orderBy(['path.distance' => SORT_DESC])->all($this->db);
+        $ids = [];
+        $parent = 0;
+        foreach ($rows as $row) {
+            if ((int)$row['parent_id'] !== $parent) break;
+            $ids[] = $parent = (int)$row['id'];
+        }
+        if ($parent !== $node) return $current + ['node_name' => null, 'map_path' => []];
+        return $current + ['node_name' => $row['name'], 'map_path' => $ids];
+    }
+
     public function state(int $user, int $node): array
     {
         $now = time();
@@ -115,7 +136,7 @@ final class WorldPresence
         $counts = $this->counts($ids, $policy);
         $items = [];
         foreach ($ids as $id) $items[] = ['node_id' => (int)$id, 'count' => $counts[$id] ?? 0];
-        $current = $this->withNames($user,$this->current($user, $now));
+        $current = $this->mapLocation($policy, $this->current($user, $now));
         $state = ['enabled' => $this->ready(), 'ground_enabled' => $this->db->getTableSchema('world_ground_item') !== null, 'current' => $current, 'items' => $items, 'ttl' => self::TTL, 'server_time' => $now];
         if ($this->timed() && $place['status'] === 'active') {
             $sameJourney = ($current['journey']['target_node_id'] ?? null) === $node;

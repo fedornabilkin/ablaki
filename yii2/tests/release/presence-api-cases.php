@@ -86,6 +86,8 @@ function checkPresenceReplay(Connection $db, string $token, int $site, int $fore
         economyCheck($status === 200 && $first->changed_node_ids === [$site] && $first->current->revision === 2
             && $first->current->node_id === null && $first->current->journey->target_node_id === $site
             && $first->current->journey->target_node_name !== null, 'departure identifies its destination and the new revision');
+        [$status, , $walking] = fixtureApiRequest('GET', "v1/world/nodes/$site/presence", $token);
+        economyCheck($status === 200 && $walking->current->map_path === [], 'a journey is not arrival at its target');
         $stored = $receipt->scalar($db);
         $snapshot = json_decode($stored, false, 512, JSON_THROW_ON_ERROR);
         $snapshot->current->node_name = null;
@@ -116,6 +118,10 @@ function checkPresenceReplay(Connection $db, string $token, int $site, int $fore
         [$status, , $now] = fixtureApiRequest('GET', "v1/world/nodes/$site/presence", $token);
         economyCheck($status === 200 && $now->current->node_id === $site && $now->current->journey === null
             && $now->current->revision === 2, 'reading the current location after replay still shows arrival');
+        $path = array_map('intval', (new Query())->select('ancestor_id')->from('world_node_closure')
+            ->where(['descendant_id' => $site])->orderBy(['distance' => SORT_DESC])->column($db));
+        economyCheck(count($path) > 1 && $now->current->map_path === $path && end($path) === $site
+            && $now->current->node_name === 'Новая стоянка', 'own visible branch is ordered from world to current site');
         $pulse = ['request_key' => 'fixture-retry-pulse', 'revision' => 2, 'heartbeat' => true];
         [$status, , $here] = $post($site, $pulse);
         [$repeatStatus, , $repeat] = $post($site, $pulse);
@@ -124,6 +130,9 @@ function checkPresenceReplay(Connection $db, string $token, int $site, int $fore
             && (new Query())->select('event_type')->from('game_outbox')->where(['operation_id' => $here->operation_id])
                 ->column($db) === ['world.node.changed'], 'a repeated heartbeat preserves the revision and never starts another trip');
         $db->createCommand()->update('world_node', ['visibility' => 'private', 'owner_user_id' => 9002], ['id' => $site])->execute();
+        [$status, , $private] = fixtureApiRequest('GET', "v1/world/nodes/$path[0]/presence", $token);
+        economyCheck($status === 200 && $private->current->map_path === [] && $private->current->node_name === null,
+            'a newly private location reveals neither name nor partial ancestry on the world map');
         [$status, , $hidden] = $post($site, $body);
         $first->current->journey->target_node_name = null;
         economyCheck($status === 200 && json_encode($hidden) === json_encode($first) && $receipt->scalar($db) === $stored,
