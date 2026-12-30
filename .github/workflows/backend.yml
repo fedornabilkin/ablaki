@@ -45,6 +45,6 @@ jobs:
             < deploy/atlas-release-guard.sh 2>/dev/null | python3 -c '
           import json,re,sys
           line=sys.stdin.read().strip()
-          assert re.fullmatch(r"(?:SNAPSHOT_FAILED [a-z]+ [0-9]+|(?:BASE|RELEASE) verified php cron worker socket migrations=0 operations=[0-9]+ wal_archive=[01](?: pg16 wal verified restored isolated live)?)",line)
+          assert re.fullmatch(r"(?:SPACE available_mib=[0-9]+ cluster_mib=[0-9]+|SNAPSHOT_FAILED [a-z]+ [0-9]+|(?:BASE|RELEASE) verified php cron worker socket migrations=0 operations=[0-9]+ wal_archive=[01](?: pg16 wal verified restored isolated live)?)",line)
           print(line)
           if line.startswith("SNAPSHOT_FAILED"): sys.exit(1)'

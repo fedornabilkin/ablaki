@@ -59,7 +59,11 @@ memory() { [[ $(awk '/MemAvailable:/{print $2}' /proc/meminfo) -gt 184320 ]]; }
 memory
 free=$(docker exec "$db" df -Pk /var/lib/postgresql/data | awk 'END{print $4}')
 used=$(docker exec "$db" du -sk /var/lib/postgresql/data | awk 'END{print $1}')
-[[ "$used" =~ ^[0-9]+$ && "$used" -gt 0 && "$free" -gt $((2 * used + 2097152)) ]]
+[[ "$used" =~ ^[0-9]+$ && "$used" -gt 0 && "$free" =~ ^[0-9]+$ ]]
+if [[ "$free" -le $((2 * used + 2097152)) ]]; then
+  echo "SPACE available_mib=$((free/1024)) cluster_mib=$(((used+1023)/1024))"
+  exit 1
+fi
 stage=volume
 if docker volume inspect "$vol" >/dev/null 2>&1; then
   [[ "$(docker volume inspect --format '{{index .Labels "ru.ablaki.storage-release"}}' "$vol")" == "$base" ]]
