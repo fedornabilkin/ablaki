@@ -88,6 +88,13 @@ function checkWorldNodeViews(string $token, int $site, int $forest, bool $owner,
         $public = worldRead('atlas', null);
         economyCheck(count($public->path) === 1 && $public->path[0]->id === $home->world->id
             && $public == worldRead('atlas', $token), 'atlas audience is independent of session');
+        $first = $public->items[0];
+        $next = worldRead('atlas', null, ['id' => $first->id]);
+        economyCheck(end($next->path)->id === $first->id
+            && $public->path[0]->presence_count >= array_sum(array_column($public->items, 'presence_count')),
+            'visible children open directly and counts include visible branches');
+        echo 'Public atlas JSON bytes (root, child): ' . strlen(json_encode($public, JSON_UNESCAPED_UNICODE))
+            . ', ' . strlen(json_encode($next, JSON_UNESCAPED_UNICODE)) . "\n";
         foreach ([...$public->path, ...$public->items] as $entry) {
             economyCheck(!array_diff(array_keys((array)$entry), ['id','type','label','status','coordinates',
                 'map','footprint','plot_kind','map_kind','presence_count','working']), 'public fields only');

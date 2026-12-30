@@ -49,7 +49,14 @@ final class PublicAtlas
         $rows = [...$path, ...$items];
         $ids = array_column($rows, 'id');
         $presence = new WorldPresence($this->db);
-        $counts = $presence->ready() ? $presence->occupancy()->where(['node_id' => $ids])->indexBy('node_id')->all($this->db) : [];
+        // Aggregate occupied public destinations in SQL. Never materialise the
+        // world's node tree or the identities of residents in the controller.
+        $counts = $presence->ready() ? (clone $visible)
+            ->innerJoin(['occupied' => $presence->occupancy()], 'occupied.node_id=n.id')
+            ->innerJoin(['branch' => 'world_node_closure'], 'branch.descendant_id=n.id')
+            ->andWhere(['branch.ancestor_id' => $ids])
+            ->select(['branch.ancestor_id', 'count' => new \yii\db\Expression('SUM([[occupied.count]])')])
+            ->groupBy('branch.ancestor_id')->indexBy('ancestor_id')->all($this->db) : [];
         $work = (new Query())->select('b.node_id')->from(['b' => 'world_build'])
             ->innerJoin(['w' => 'world_build_work'], 'w.build_id=b.id')
             ->where(['b.node_id' => $ids, 'b.status' => 'building', 'w.ended_at' => null])
