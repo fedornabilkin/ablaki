@@ -1,6 +1,8 @@
 <?php
 namespace common\modules\world\models\domain;
 
+use common\modules\world\modules\craft\models\domain\ItemDescription;
+
 use yii\db\Connection;
 use yii\db\Query;
 
@@ -40,7 +42,7 @@ class PlacementProvisioner
                 $traits = $properties[$item['id']];
                 if (isset($durability[$row['id']])) $traits[] = ['label' => 'Прочность', 'value' => $durability[$row['id']]['durability'] . ' / ' . $durability[$row['id']]['max_durability']];
                 if (isset($containers[$row['id']])) $traits[] = ['label' => 'Прочность', 'value' => $containers[$row['id']]['durability'] . ' / ' . $containers[$row['id']]['max_durability']];
-                $cell += ['item_id' => (int)$item['id'], 'lodging' => $profiles[$item['id']]->lodging, 'name' => trim($item['name']), 'icon' => trim($item['icon']), 'description' => mb_substr(trim($item['description'] ?? ''), 0, 2000), 'quantity' => (int)$row['item_quantity'], 'characteristics' => $traits,
+                $cell += ['item_id' => (int)$item['id'], 'lodging' => $profiles[$item['id']]->lodging, 'name' => trim($item['name']), 'icon' => trim($item['icon']), 'description' => mb_substr(ItemDescription::text($item), 0, 2000), 'quantity' => (int)$row['item_quantity'], 'characteristics' => $traits,
                     'inventory_id' => $user > 0 && (int)$row['owner_user_id'] === $user ? (int)$row['id'] : null,
                     'storage_id' => $user > 0 && (int)$row['owner_user_id'] === $user ? (int)$row['storage_id'] : null];
             }

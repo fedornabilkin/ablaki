@@ -43,7 +43,7 @@ class TemplateApiController extends CoreController
             $defaults = $template->defaults(); $parts = [];
             foreach ($template->materials() + ($defaults['build_tools'] ?? []) + ($defaults['build_stations'] ?? []) as $code => $quantity) $parts[] = ($names[$code]['name'] ?? $code) . ': ' . $quantity;
             $item = $template->catalogAttributes() + ['economy' => \common\modules\world\models\domain\EconomyConstruction::catalogTerms($template, $economy),
-                'map_kind' => $art[$template->code] ?? null, 'description' => $defaults['description'] ?? '',
+                'map_kind' => $art[$template->code] ?? null, 'description' => $template->catalogDescription($defaults),
                 'world_time_rate' => $rate, 'world_build_seconds' => $worldSeconds, 'builder_elixir_used' => $boosted, 'material_summary' => implode(', ', $parts)];
             $item['build_seconds'] = \common\modules\world\models\WorldTime::realSeconds($worldSeconds, $rate);
             $item['minimum_labor_budget'] = $template->minimumLaborBudget((int)$node->hierarchy_level + 1);

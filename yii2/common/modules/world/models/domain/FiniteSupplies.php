@@ -1,6 +1,8 @@
 <?php
 namespace common\modules\world\models\domain;
 
+use common\modules\world\modules\craft\models\domain\ItemDescription;
+
 use common\modules\world\models\WorldTime;
 use yii\db\Connection;
 use yii\db\Query;
@@ -53,7 +55,7 @@ final class FiniteSupplies
             if (isset($fixed[$code])) { $quantity = $fixed[$code]; $reduced = false; }
             if ((!$left && !$minimum) || $quantity < 1) continue;
             $remaining = max($remaining, $left); $future = true;
-            $display[] = ['item_id' => $id, 'code' => $code, 'icon' => $item['icon'] ?? 'cube']
+            $display[] = ['item_id' => $id, 'code' => $code, 'icon' => $item['icon'] ?? 'cube', 'description' => ItemDescription::text($item)]
                 + ResourceView::lot(trim($item['name']), $quantity)
                 + ['production_reduction_bps' => $reduced ? 5000 : 0, 'remaining' => $left, 'limit' => $cap, 'minimum_only' => $left === 0];
             if (isset($today[$id])) continue;

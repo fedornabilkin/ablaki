@@ -150,6 +150,18 @@ class NodeTemplate extends LockedRecord
     }
     public function beforeDelete() { $this->addError('id', 'Отключите шаблон вместо удаления.'); return false; }
     public function materials(): array { return Json::decode($this->materials_json); }
+    public function catalogDescription(array $defaults): string
+    {
+        $text = trim((string)($defaults['description'] ?? ''));
+        if ($text !== '') return $text;
+        static $texts;
+        $texts ??= require dirname(__DIR__) . '/data/template-descriptions.php';
+        if (preg_match('/^mini-storage-level-[2-7]$/D', (string)$this->code)) {
+            return 'Небольшое хранилище для вещей и материалов на участке.';
+        }
+        return $texts[$this->code] ?? '';
+    }
+
     public function defaults(): array { return Json::decode($this->defaults_json ?: '{}') ?: []; }
     public function worldWorkSeconds(?int $level = null, bool $campDose = false): int
     {
@@ -162,7 +174,7 @@ class NodeTemplate extends LockedRecord
     }
     public function fields(): array
     {
-        return array_merge(parent::fields(), ['build_seconds' => function () { return $this->realWorkSeconds(); }, 'minimum_labor_budget' => function () { return $this->minimumLaborBudget(); }, 'description' => function () { return $this->defaults()['description'] ?? ''; },
+        return array_merge(parent::fields(), ['build_seconds' => function () { return $this->realWorkSeconds(); }, 'minimum_labor_budget' => function () { return $this->minimumLaborBudget(); }, 'description' => function () { return $this->catalogDescription($this->defaults()); },
             'economy' => function () { return domain\EconomyConstruction::terms($this); }, 'world_time_rate' => function () { return WorldTime::rate(); },
             'world_build_seconds' => function () { return $this->worldWorkSeconds(); }, 'material_summary' => function () {
             $defaults = $this->defaults();
