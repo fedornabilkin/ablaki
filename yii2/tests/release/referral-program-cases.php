@@ -41,6 +41,26 @@ foreach ([48101,48102,48103,48104] as $id) {
     $db->createCommand()->insert('world_membership',['user_id'=>$id,'joined_at'=>$now,'grace_until'=>$now,'world_id'=>$membership['world_id'],'starter_site_id'=>$membership['starter_site_id']])->execute();
     $activity($id,'world.join',$now-5);
 }
+// Real receipts from world-economy-runtime.php, including the legacy craft endpoint and mining resumes.
+$proof = $db->beginTransaction();
+try {
+    $count = static fn(string $type) => (int)$invites->actions(9004)->andWhere(['type'=>$type])->count('*',$db);
+    $cityId = (int)(new Query())->select('parent_id')->from('world_node')->where(['id'=>
+        (new Query())->select('starter_site_id')->from('world_membership')->where(['user_id'=>9004])])->scalar($db);
+    $again = \common\modules\world\models\Command::run(9004, bin2hex(random_bytes(16)), 'world.start', ['city_id'=>$cityId],
+        static fn($op)=>\common\modules\world\models\StarterPack::enter(9004,$cityId,$op));
+    economyCheck(!isset($again['build']) && $count('world.start')===1, 'real Atlas activation counts once across replay and new-key reopening');
+    $activity(9004,'craft.craft',time());
+    $activity(9004,'world.automation.step',time());
+    economyCheck($count('craft.craft')===4 && $count('world.automation.step')===0,
+        'only actual craft outputs count, not an empty operation or automatic step');
+    economyCheck($count('world.source.complete')===4,'four deliveries, regardless of resume receipts');
+    $work = (new Query())->from('world_source_work')->where(['user_id'=>9004,'status'=>'completed'])->one($db);
+    $db->createCommand()->update('world_source_work',['definition_json'=>'{"automatic_progress":true}'],['id'=>$work['id']])->execute();
+    economyCheck($count('world.source.complete')===3,'automated finish of a manually started batch does not count');
+    $db->createCommand()->delete('game_command',['user_id'=>9004,'command_type'=>'world.mining.start'])->execute();
+    economyCheck($count('world.source.complete')===0,'automatic deliveries without a player receipt do not qualify');
+} finally { $proof->rollBack(); }
 $wall = new \common\services\referral\PublicWall($db);
 $wall->rename(48101,'Camp_One',$now);
 $wall->rename(48101,'Camp_Two',$now+30*86400);
@@ -52,6 +72,8 @@ $visit = $invites->visit('Reward48101',null,false);
 economyCheck($invites->visit('Reward48102',$visit['token'],false)['token']===$visit['token'],'first wall retained');
 $choice = $invites->visit('Reward48102',$visit['token'],true);
 economyCheck($choice['username']==='Reward48102','explicit invitation overrides first wall');
+$db->transaction(fn()=>$invites->attach(48101,$visit['token']));
+economyCheck(!(new Query())->from('referral_link')->exists($db),'self invitation is rejected');
 $db->transaction(fn()=>$invites->attach(48102,$visit['token']));
 $db->transaction(fn()=>$invites->attach(48103,$visit['token']));
 economyCheck(!(new Query())->from('referral_link')->where(['user_id'=>48103])->exists($db),'consumed visit cannot enroll another user');
@@ -62,6 +84,19 @@ $db->transaction(fn()=>$invites->attach(48104,$visit['token']));
 economyCheck(!(new Query())->from('referral_link')->where(['user_id'=>48104])->exists($db),'expired visitor token is ignored');
 $visit = $invites->visit('Reward48103',null,false);
 $db->transaction(fn()=>$invites->attach(48104,$visit['token']));
+$chain = $db->beginTransaction();
+try {
+    $secondWall = $invites->visit('Reward48102',null,true);
+    $db->transaction(fn()=>$invites->attach(48104,$secondWall['token']));
+    $parents = (new Query())->from('referral_link')->where(['user_id'=>48104])->one($db);
+    economyCheck((int)$parents['owner_id']===48103 && (int)$parents['ancestor_id']===48102
+        && (int)(new Query())->select('refovod')->from('persone')->where(['user_id'=>48104])->scalar($db)===48103,
+        'another wall cannot move the registered account or its second level');
+    $db->createCommand()->update('persone',['refovod'=>48103],['user_id'=>48101])->execute();
+    $db->transaction(fn()=>$invites->attach(9004,$secondWall['token']));
+    economyCheck(!(new Query())->from('referral_link')->where(['user_id'=>9004])->exists($db),
+        'cyclic ancestor chain rejected');
+} finally { $chain->rollBack(); }
 $t = time()+1;
 $payout->process(48104,$t);
 economyCheck(!(new Query())->from('referral_reward')->exists($db),'signup, verification and old actions do not pay');
@@ -78,11 +113,55 @@ try {
     $payout->process(48104,$paid);
     economyCheck(!$personal(48104,'rewards')['verified'] && $personal(48103,'rewards')['totals']['released']===0,
         'unlinked Telegram suspends pending qualification and payout');
+    $bindings = new \common\services\auth\TelegramBindings($db);
+    $identity = (new Query())->from('auth_identity')->where(['subject'=>'48104','provider'=>'telegram'])->one($db);
+    $bindings->record($identity,48104,'unlinked');
+    try {
+        $bindings->bind($identity,48103);
+        throw new RuntimeException('Identity moved to another account');
+    } catch (\yii\web\ConflictHttpException $expected) {}
+    $bindings->bind($identity,48104);
+    $db->createCommand()->update('auth_identity',['user_id'=>48104],['id'=>$identity['id']])->execute();
+    $payout->process(48104,$paid);
+    economyCheck($bindings->verified(48104) && $personal(48103,'rewards')['totals']['released']===100,
+        'only the original Telegram owner can resume the same awards');
 } finally { $unlinked->rollBack(); }
+$history = static fn(string $table) => (int)(new Query())->from($table)->where(['type'=>'referral','user_id'=>[48102,48103,48104]])->count('*',$db);
+fixtureTrigger($db,'referral_abort','INSERT','history_rating','fixture rollback');
+try {
+    try { $payout->process(48104,$paid); throw new RuntimeException('Failure not injected'); }
+    catch (\yii\db\Exception $e) { if (!str_contains($e->getMessage(),'fixture rollback')) throw $e; }
+    economyCheck(!$history('history_balance') && !$history('history_rating') && $personal(48103,'rewards')['totals']['pending']===100,
+        'failed rating journal rolls back wallets, histories and release');
+} finally { dropFixtureTrigger($db,'referral_abort','history_rating'); }
+if ($db->driverName==='pgsql') {
+    $workers = [];
+    for ($i=0; $i<3; $i++) {
+        $process = proc_open([PHP_BINARY,__DIR__.'/world-telegram-reward.php','reward-worker','48104',(string)$paid,'referral'],
+            [['pipe','r'],['pipe','w'],['pipe','w']],$pipes);
+        if (!is_resource($process)) throw new RuntimeException('Cannot start referral worker');
+        $workers[] = [$process,$pipes];
+    }
+    releaseWorkers($workers);
+    foreach ($workers as [$process,$pipes]) {
+        $error=stream_get_contents($pipes[2]);
+        fclose($pipes[1]); fclose($pipes[2]);
+        if (proc_close($process)!==0) throw new RuntimeException('Referral worker: '.$error);
+    }
+}
+
 $payout->process(48104,$paid); $payout->process(48104,$paid);
 $credits = static fn(int $id)=>(int)(new Query())->select('credit')->from('persone')->where(['user_id'=>$id])->scalar($db);
 economyCheck($credits(48103)===350 && $credits(48104)===300 && $credits(48102)===275,'48-hour release updates each wallet exactly once');
-$activity(48104,'world.crop.harvest',$t+7*86400);
+economyCheck($history('history_balance')===3 && $history('history_rating')===3,
+    'concurrent release and retries post one wallet and rating entry per recipient');
+$week = (int)(new Query())->select('registered_at')->from('referral_link')->where(['user_id'=>48104])->scalar($db) + 7*86400;
+$activity(48104,'world.crop.harvest',$week-1);
+$payout->process(48104,$week);
+economyCheck($personal(48103,'rewards')['totals']['pending']===0,'elapsed week without new activity is insufficient');
+$activity(48104,'world.crop.harvest',$week);
+$payout->process(48104,$week-1);
+economyCheck($personal(48103,'rewards')['totals']['pending']===0,'a concurrent future action cannot qualify the previous cutoff');
 $payout->process(48104,$t+7*86400);
 economyCheck($personal(48103,'rewards')['totals']['pending']===25,'day-seven activity creates a distinct installment');
 // A temporary manual review freezes pending money. Published rating caps apply to actual payments.

@@ -610,6 +610,11 @@ try {
         if ((new Query())->from('world_source_work')->where(['id'=>$work['id'],'status'=>'completed'])->exists($db)) break;
     }
     economyCheck($recovered, 'the lease recovery scenario ran on a real source batch');
+    $automatic = (new Query())->from('world_source_work')->where(['id'=>$work['id']])->one($db);
+    economyCheck(!empty(json_decode($automatic['definition_json'],true)['automatic_progress'])
+        && !(new \common\services\referral\Invitations($db))->actions($freshUser)
+            ->andWhere(['id'=>$automatic['operation_id']])->exists($db),
+        'automatic extraction after worker recovery is not a manual referral action');
     $expected=$prior->add(\common\modules\world\modules\economy\value\Money::parse($terms['employment']['reward_cr']));
     economyCheck($expected->compare(\common\modules\world\modules\economy\value\Money::parse($balance()))===0,'offline source completion credits precisely the accepted wage');
     $completed = array_values(array_filter($engine->view($freshUser)['diary'],static fn($entry)=>$entry['kind']==='source_completed'));

@@ -23,7 +23,7 @@ final class ReferralRewards
             $locks->owners(array_filter([$user,$owner,$ancestor]), false);
             $program = new Invitations($this->db);
             if (!$program->eligible($user,false,$now) || !$program->eligible($owner,true,$now)) return;
-            $actions = $program->actions($user)->andWhere(['>=','created_at',(int)$link['registered_at']]);
+            $actions = $program->actions($user, $now)->andWhere(['>=','created_at',(int)$link['registered_at']]);
             if (!$link['qualified_at']) {
                 if ((clone $actions)->count('*',$this->db) < 3) return;
                 $this->db->createCommand()->update('referral_link',['qualified_at'=>$now],['user_id'=>$user])->execute();
