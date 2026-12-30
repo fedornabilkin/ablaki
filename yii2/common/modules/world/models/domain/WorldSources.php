@@ -52,7 +52,11 @@ final class WorldSources
     }
     public static function state(int $node, int $user): array
     {
-        return self::readState(self::context($node, $user), $user);
+        $place = self::context($node, $user);
+        if ((int)$place->owner_user_id !== $user && !HiredExtraction::rates($place)['enabled'] && !self::work($node,$user)) {
+            $place->requireOwner($user);
+        }
+        return self::readState($place, $user);
     }
 
     private static function readState(Node $place, int $user): array

@@ -291,6 +291,11 @@ class WorldCultivation
         $this->flags->requireFlag('world_write');
         $bus = new CommandBus($this->db, $this->flags);
         $p = $this->prepare($user, $action, $payload);
+        // A retry returns the stored receipt before reaching this point. Automated tending
+        // has its own travel transaction and never presents an interactive quote.
+        if ($terms !== null && ($p['foreign'] ?? false) && $action !== 'cancel') {
+            (new WorldPresence($this->db))->requireAt($user,(int)$payload['bed_id']);
+        }
         $diary = $terms === null ? ['diary_user' => $user] : [];
         $gardener = $diary && in_array($action, ['dig', 'sow', 'harvest'], true)
             ? ['actor' => WorldActivity::actor($this->db, $user)] : [];
