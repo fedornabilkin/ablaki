@@ -50,7 +50,7 @@ final class GroundCleanup
             return $db->transaction(function () use ($db,$user,$presence,$current,$city,$dump,$job,$key,$ground,$bot,$seen) {
                 $now = time();
                 $travel = function (int $node) use ($user,$presence,$current) {
-                    $presence->visit($user,$node,$current['revision'],false);
+                    $presence->visit($user,$node,$current['revision'], false, offline: true);
                     return ['travel',$node,null];
                 };
                 if ($job && ((int)$job['city_id'] !== $city || (!$job['cargo_json'] && $job['expires_at'] <= $now))) {

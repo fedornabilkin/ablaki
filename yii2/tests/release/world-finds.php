@@ -129,7 +129,9 @@ try {
             return (new \common\modules\world\models\domain\GroundCleanup($db))->step($other,$camp,$op,$priority,0);
         };
         $finish = static function ($id) use ($db,$presence,$other) {
-            economyCheck($presence->current($other)['journey']['target_node_id'] === $id, 'actual timed walk targets the expected node');
+            economyCheck($presence->current($other)['journey']['target_node_id'] === $id
+                && !(new Query())->from('world_presence')->select('seen_at')->where(['user_id'=>$other])->scalar($db),
+                'actual offline walk targets the expected node without faking a player visit');
             $db->createCommand()->update('world_presence',['walk_arrives_at'=>time()],['user_id'=>$other])->execute();
         };
         economyCheck(!$next(false) && $next()[0] === 'travel', 'bot gets first refusal, other cleaners defer');
