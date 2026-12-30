@@ -39,30 +39,28 @@ function checkPublicPlacement(int $site, int $child): void
         try {
             $db->createCommand()->update('world_node', ['visibility'=>'private','label'=>'NEVER_PUBLIC'], ['id'=>$site])->execute();
             $city = (int)$row['parent_id'];
-            $read = static function () use ($atlas, $city, $row, $denied, $site, $child) {
-                $view = json_decode(json_encode($atlas->page($city), JSON_THROW_ON_ERROR));
-                economyCheck($denied($site) && $denied($child) && !str_contains(json_encode($view),'NEVER_PUBLIC'),
-                    'outdoor views never authorize the private camp or a public descendant');
-                foreach ($view->exteriors as $shape) {
-                    if ($shape->x===$row['position_x'] && $shape->y===$row['position_y']) return $shape;
-                }
-                return null;
+            $db->createCommand()->update('world_node', ['label'=>'NEVER_PUBLIC'], ['id'=>$child])->execute();
+            $onMap = static function () use ($atlas, $city, $site, $child) {
+                $town = $atlas->page($city);
+                $camp = $atlas->page($site);
+                $level = $atlas->page($child);
+                $payload = json_encode([$town, $camp, $level], JSON_THROW_ON_ERROR);
+                economyCheck(!preg_match('/NEVER_PUBLIC|owner_user_id|settings_json|survey_json|inventory|finance_id|exteriors/', $payload),
+                    'private labels, contents, accounts and placeholder shapes are absent');
+                $items = array_column($camp['items'], null, 'id');
+                economyCheck(in_array($site, array_column($town['items'], 'id'), true)
+                    && $items[$child]['map_kind'] === 'forest' && $items[$child] === end($level['path'])
+                    && preg_match('/^[0-5]{25}$/D', $camp['terrain']) && strlen($level['terrain']) === 25,
+                    'public geometry preserves the physical camp, forest, terrain and direct links');
             };
-            $shape = $read();
-            economyCheck($shape && isset($shape->yard) && count((array)$shape)===3 && count((array)$shape->yard)===2,
-                'an open camp anchor exposes only an anonymous outdoor view');
-            $point = (new Query())->select(['x'=>'position_x','y'=>'position_y'])->from('world_node')->where(['id'=>$child])->one($db);
-            $find = static function () use ($read, $point) {
-                foreach ($read()->yard->items as $item) if ($item->x===$point['x'] && $item->y===$point['y']) return (array)$item;
-                return null;
-            };
-            economyCheck($find()===$point+['kind'=>'forest'], 'ordinary outdoor object uses its public template only');
-            $db->createCommand()->update('world_node', ['visibility'=>'private','label'=>'NEVER_PUBLIC'], ['id'=>$child])->execute();
-            economyCheck($find()===$point, 'a private object contributes a nameless shape only');
-            $db->createCommand()->update('world_map_cell',['state'=>'closed'],['parent_id'=>$site]+$point)->execute();
-            economyCheck(!$find(), 'closed positions have no shape');
-            $db->createCommand()->update('world_map_cell',['x'=>900000],$cell)->execute();
-            economyCheck(!$read(), 'a missing parent anchor hides the whole yard');
+            $onMap();
+            $db->createCommand()->update('world_node', ['visibility'=>'private'], ['id'=>$child])->execute();
+            $onMap();
+            $db->createCommand()->update('world_node', ['status'=>'archived'], ['id'=>$site])->execute();
+            $deny();
+            $db->createCommand()->update('world_node', ['status'=>'active'], ['id'=>$site])->execute();
+            $db->createCommand()->update('world_node', ['map_origin_x'=>900000], ['id'=>$city])->execute();
+            $deny();
         } finally {
             $outside->rollBack();
         }
@@ -77,6 +75,7 @@ function checkPublicPlacement(int $site, int $child): void
         $story = $latest();
         economyCheck($story['map_node_id'] === $child && $story['node_id'] === $child, 'public target rechecked after restoration');
         $db->createCommand()->update('world_node', ['node_type'=>'CHEST'], ['id'=>$child])->execute();
+        economyCheck(end($atlas->page($child)['path'])['type'] === 'CHEST', 'a chest has a view but no contents');
         $plain();
         $replay = $feed->history(0, 'chronicle', null, null, $story['cursor'] - 1);
         economyCheck($replay['items'] === [$latest()], 'replay and initial page agree on public targets');
