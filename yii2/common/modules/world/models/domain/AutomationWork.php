@@ -255,7 +255,15 @@ final class AutomationWork
                     $batch = (new Query())->from('world_source_work')->where(['id'=>$state['step_id'],'active_key'=>$user.':'.$node])->one($db);
                     if (!$batch) return;
                     WorldSources::start($node,$user,$op,$batch['action_code'],null,null,true);
-                    $db->createCommand()->update('world_source_work',['worked_seconds'=>new \yii\db\Expression('[[worked_seconds]] + :credit',[':credit'=>$seconds])],['id'=>$batch['id']])->execute();
+                    // A paused manual batch can be continued by automation. Keep that
+                    // provenance through blocked delivery, restarts and later manual retries.
+                    $progress = ['worked_seconds' => new \yii\db\Expression('[[worked_seconds]] + :credit', [':credit' => $seconds])];
+                    $definition = json_decode($batch['definition_json'], true, 512, JSON_THROW_ON_ERROR);
+                    if (empty($definition['automatic_progress'])) {
+                        $definition['automatic_progress'] = true;
+                        $progress['definition_json'] = \common\modules\world\support\CanonicalJson::encode($definition);
+                    }
+                    $db->createCommand()->update('world_source_work', $progress, ['id' => $batch['id']])->execute();
                     WorldSources::checkpoint($node,$op,$user);
                     PlayerDays::record($db, $user, 'automatic', 'source');
                 } elseif (in_array($state['phase'],['repair','build'],true)) {

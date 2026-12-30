@@ -16,6 +16,10 @@ if (($argv[1] ?? '') === 'reward-worker') {
     $app->params['remote_db'] = $app->db;
     $app->setModule('user', ['class' => dektrium\user\Module::class]);
     $app->db->open(); workerReady();
+    if (($argv[4] ?? '') === 'referral') {
+        (new common\services\referral\ReferralRewards($app->db))->process((int)$argv[2], (int)$argv[3]);
+        exit;
+    }
     if (($argv[4] ?? '') === 'contest') {
         $receipt = (new common\services\referral\ContestPrizes($app->db))->claim((int)$argv[2],(int)$argv[3]);
         echo $receipt['operation_id'];
