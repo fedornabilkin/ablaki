@@ -311,7 +311,7 @@ try {
     tgCheck($installer->actionInstall() === 0 && $installer->actionInstall() === 0, 'deployment migrations are repeatable');
     $versions = (new Query())->select('version')->from('migration')->where(['<>', 'version', 'm000000_000000_base'])->column();
     sort($versions);
-    tgCheck($versions === ['m261104_120000_telegram_auth', 'm261106_120000_telegram_settings', 'm261106_140000_telegram_unlink', 'm261204_110000_telegram_binding_history'], 'only the four Telegram migrations enter deployment history');
+    tgCheck($versions === ['m261104_120000_telegram_auth', 'm261106_120000_telegram_settings', 'm261106_140000_telegram_unlink', 'm261204_110000_telegram_binding_history', 'm261231_080000_telegram_channel'], 'only the five Telegram migrations enter deployment history');
     tgCheck((new Query())->from('user')->count() === $accountsBeforeInstall && !$settings->read()['enabled'], 'deployment preserves accounts and the disabled provider');
 } finally { putenv('TELEGRAM_AUTH_INSTALL'); }
 echo "Telegram authentication lifecycle passed.\n";

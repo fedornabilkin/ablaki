@@ -25,6 +25,17 @@ if (($argv[1] ?? '') === 'reward-worker') {
         echo $receipt['operation_id'];
         exit;
     }
+    if (($argv[4] ?? '') === 'channel') {
+        $db = $app->db;
+        require __DIR__.'/channel-fake.php';
+        $body = json_decode($argv[5],true,8,JSON_THROW_ON_ERROR);
+        try {
+            $grant = (new common\modules\world\models\domain\ChannelReward($db))->prepare((int)$argv[2],$body);
+            common\modules\world\models\Command::run((int)$argv[2],$argv[3],'world.goal.claim',$body,$grant);
+            echo 'ok';
+        } catch (common\modules\world\support\GameError $error) { echo $error->reason; }
+        exit;
+    }
     try {
         common\modules\world\models\Command::run((int)$argv[2], $argv[3], 'world.goal.claim', ['code' => 'telegram-link'],
             static fn($op) => (new common\modules\world\models\domain\WorldGoals($app->db))->claim((int)$argv[2], 'telegram-link', $op));
@@ -163,3 +174,4 @@ if ($db->driverName !== 'sqlite') {
 }
 echo "Telegram reward and daily carrot checks passed.\n";
 require __DIR__.'/referral-program-cases.php';
+require __DIR__.'/channel-reward-cases.php';

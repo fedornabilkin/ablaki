@@ -7,6 +7,7 @@ use common\modules\world\models\domain\WorldFood;
 use common\modules\world\models\domain\WorldGoals;
 use common\modules\world\support\GameError;
 use common\modules\world\models\domain\WorldPresence;
+use common\modules\world\models\domain\ChannelReward;
 use Yii;
 
 class EconomyApiController extends CoreController
@@ -113,6 +114,15 @@ class EconomyApiController extends CoreController
     public function actionGoal(): array
     {
         $code = $this->code();
+        if ($code === ChannelReward::CODE) {
+            $body = Yii::$app->request->bodyParams;
+            if (array_diff(array_keys($body), ['code','version','revision','proof','request_key'])) {
+                throw new GameError('CHANNEL_INVALID','Неверные параметры кампании.',422);
+            }
+            unset($body['request_key']);
+            $handler = (new ChannelReward(Yii::$app->db))->prepare((int)Yii::$app->user->id, $body);
+            return $this->command('world.goal.claim', $body, $handler);
+        }
         return $this->command('world.goal.claim', ['code' => $code], static function ($operation) use ($code) {
             return (new WorldGoals(Yii::$app->db))->claim((int)Yii::$app->user->id, $code, $operation);
         });

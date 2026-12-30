@@ -38,10 +38,12 @@ try {
         'browser proof completes login for the linked member');
     foreach ([null, 'invalid-member'] as $credential) {
         tgCheck(fixtureApiRequest('GET','auth/telegram/identity',$credential)[0] === 401, 'identity requires a current member');
+        tgCheck(fixtureApiRequest('POST','auth/telegram/channel-check',$credential)[0] === 401, 'guest cannot check membership');
         tgCheck(fixtureApiRequest('POST','auth/telegram/unlink',$credential)[0] === 401, 'unlink requires a current member');
     }
     [$status, , $json] = fixtureApiRequest('GET', 'auth/telegram/identity', $session->token);
     tgCheck($status === 200 && property_exists($json, 'telegram') && property_exists($json, 'world_reward'), 'member identity JSON');
+    tgCheck(fixtureApiRequest('POST','auth/telegram/channel-check',$session->token,[],['user_id'=>123])[0] === 400, 'no client-supplied Telegram subject');
     tgCheck(fixtureApiRequest('POST','auth/telegram/unlink',$session->token)[0] === 400, 'authorized unlink validates the submitted password');
     $db->createCommand()->update('user', ['password_hash' => \dektrium\user\helpers\Password::hash($password)], ['id' => $second['user']->id])->execute();
     [$status, , $unlinked] = fixtureApiRequest('POST', 'auth/telegram/unlink', $session->token, [], ['password' => $password]);

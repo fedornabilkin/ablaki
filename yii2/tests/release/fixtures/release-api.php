@@ -17,7 +17,7 @@ $app = new yii\console\Application([
 $db = $app->db;
 switch ($argv[1] ?? '') {
     case 'http-user':
-        $db->createCommand()->createTable('user', ['id' => 'integer PRIMARY KEY', 'auth_key' => 'text',
+        $db->createCommand()->createTable('user', ['id' => 'integer PRIMARY KEY', 'auth_key' => 'text', 'email' => 'text',
             'confirmed_at' => 'integer', 'blocked_at' => 'integer', 'latest_activity' => 'timestamp',
             'last_login_at' => 'integer'])->execute();
         $db->createCommand()->insert('user', ['id' => 1, 'auth_key' => 'http-fixture-member', 'confirmed_at' => 1])->execute();
