@@ -1,7 +1,8 @@
 <?php
 namespace common\modules\world\models\domain;
 
-use common\modules\world\models\Build;
+use common\modules\world\models\{Build, Node};
+use common\modules\world\support\GameError;
 use common\modules\world\modules\craft\models\domain\{CanonicalInventory, CraftOperationJournal, CraftStorage};
 use common\modules\world\support\JobQueue;
 use yii\db\{Connection, Query};
@@ -13,6 +14,26 @@ final class WorldFinds
     private const CITY = ['classic-rope', 'classic-plank', 'classic-bottle'];
 
     public function __construct(private readonly Connection $db) {}
+
+    public const EVENTS = ['world.item.found', 'world.item.left', 'world.item.lost'];
+
+    /** Recheck a page at read time. A personal receipt never grants access to the place. */
+    public function visiblePlaces(int $user, array $ids): array
+    {
+        if (!$ids || $user <= 0) return [];
+        $nodes = Node::visibleTo($user)->select(['id', 'name', 'code'])
+            ->andWhere(['id' => array_unique($ids), 'root_id' => EconomyRuntime::world($this->db), 'status' => 'active'])
+            ->asArray()->all($this->db);
+        $places = [];
+        foreach ($nodes as $node) {
+            if ($node['code'] === Casino::CODE) {
+                try { (new Casino($this->db))->requireNodeEntry($user, $node['code']); }
+                catch (GameError $denied) { continue; }
+            }
+            $places[(int)$node['id']] = $node['name'];
+        }
+        return $places;
+    }
 
     private function policy(): ?array
     {

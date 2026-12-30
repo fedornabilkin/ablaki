@@ -93,7 +93,9 @@ final class WorldGround
         if ($place['status'] !== 'active' || ($drop && !$dump && !$location)) throw new GameError('DUMP_REQUIRED', 'Выбросить предмет можно на общественной свалке.', 409);
         $this->inventory->initialize($user);
         $row = (new Query())->from('craft_inventory')->where(['id' => $id, 'revision' => $revision])->andWhere(['>=', 'item_quantity', $quantity])->one($this->db);
-        if (!$row || $quantity < 1) throw new GameError('GROUND_CHANGED', 'Размер стопки изменился. Обновите список.', 409);
+        if (!$row || $quantity < 1) throw new GameError('GROUND_CHANGED', $drop
+            ? 'Размер стопки изменился. Обновите список.'
+            : 'Предмет уже подобрали или его количество изменилось. Проверьте список.', 409);
         $item = $this->item((int)$row['item_id']);
         if ($drop) {
             if ($location && !$this->db->schema->getTableSchema('world_ground_item')->getColumn('voluntary')) {

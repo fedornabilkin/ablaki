@@ -147,6 +147,39 @@ try {
     economyCheck((int)$events->count('*',$db)===1 && !$digestItems(), 'empty periods and cross-owner jobs never create another digest');
     $summary->acknowledge($user, $empty['period']['id'], $empty['version']);
     economyCheck($summary->page($user)['period']['read'], 'empty report receipt survives a second browser');
+    // A single item left at arrival is worth reporting even if nothing entered the bag.
+    $when = $end + 5000;
+    $db->createCommand()->update('world_node', ['visibility' => 'public'], ['id' => $neighbour])->execute();
+    $db->createCommand()->insert('world_absence', $key + ['started_at' => $when - 900, 'ended_at' => $when + 1])->execute();
+    $period = (int)$db->getLastInsertID();
+    $before = $activity->history($user, 'personal', null)['cursor'];
+    $story = ['version' => 1, 'server_time' => $when, 'node_id' => $mine, 'world_id' => $world,
+        'node_name' => 'Старое название', 'actor' => null, 'items' => [['code' => 'ore', 'name' => 'Руда', 'quantity' => 1]]];
+    $activity->append(bin2hex(random_bytes(16)), 'personal', ['type' => 'world.item.left'] + $story, $user);
+    $summary->notify(['period' => $period], ['owner_user_id' => $user]);
+    $digest = (clone $events)->orderBy(['created_at' => SORT_DESC])->all($db);
+    $notice = array_values(array_filter($digest, static fn($e) => json_decode($e['payload_json'],true)['period_id'] === $period));
+    economyCheck(count($notice) === 1 && $summary->page($user, $period)['total'] === 1,
+        'a lone uncollected find is included in both absence report and digest');
+    $payload = json_decode($notice[0]['payload_json'], true);
+    for ($i = 0; $i < 2; $i++) $notifications->consume($payload, $notice[0]);
+    $bells = array_values(array_filter($digestItems(), static fn($v) => $v['target'] === '/notifications/absence/'.$period));
+    economyCheck(count($bells) === 1 && $bells[0]['body'] === 'Оставлено на земле из-за нехватки места — 1.',
+        'redelivery creates just one bell and never counts a left item as collected');
+    foreach (['world.item.found', 'world.item.lost'] as $type) {
+        $activity->append(bin2hex(random_bytes(16)), 'personal', ['type' => $type] + $story, $user);
+    }
+    $recent = static fn($viewer) => $activity->history($viewer, 'personal', null, null, $before)['items'];
+    $visible = $recent($user);
+    economyCheck(count($visible) === 3 && array_column($visible, 'map_node_id') === [$mine,$mine,$mine]
+        && $visible[0]['node_name'] === Node::requireOne($mine)->name && !$recent(9001),
+        'all three personal outcomes use the current accessible place, never another account');
+    $db->createCommand()->update('world_node', ['visibility' => 'private'], ['id' => $neighbour])->execute();
+    foreach ([$recent($user), array_slice($activity->history($user, 'personal', null)['items'], 0, 3)] as $hidden) {
+        economyCheck(count(array_filter($hidden, static fn($r) => array_key_exists('map_node_id', $r)
+            && $r['map_node_id'] === null && $r['node_id'] === $world && $r['node_name'] === ''
+            && $r['items'][0]['name'] === 'Руда')) === 3, 'revocation redacts location on initial and cursor reads, keeping the items');
+    }
     echo "World absence checks passed.\n";
 } finally {
     $tx->rollBack();
