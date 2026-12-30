@@ -60,6 +60,7 @@ function checkPlacementGroup(\yii\db\Connection $db, \common\modules\world\model
             $items = $storage->placementOptions(9001, $node, ['x'=>0,'y'=>1])['items'];
             $matches = array_values(array_filter($items, static fn($i)=>$i['name'] === $definition['name']));
             economyCheck(count($matches) === 1 && $matches[0]['placement_group'] === 'equipment', 'one anvil in equipment');
+            economyCheck($matches[0]['item_code'] === 'classic-anvil', 'same anvil art before and after crafting');
             return $matches[0];
         };
         $before = $read();

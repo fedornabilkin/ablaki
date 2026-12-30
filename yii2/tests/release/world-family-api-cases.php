@@ -30,9 +30,10 @@ function checkWorldFamilyReads(Connection $db, int $site, int $forest): void
     $templates = worldRead('templates', $member, ['parent_id' => $site, 'catalog' => '1', 'per-page' => 100]);
     economyCheck(count($templates->items) > 0 && array_keys((array)$templates->items[0]) === [
         'id', 'code', 'kind', 'name', 'hierarchy_level', 'build_seconds', 'enabled', 'player_buildable',
-        'materials_json', 'defaults_json', 'economy', 'description', 'world_time_rate', 'world_build_seconds',
+        'materials_json', 'defaults_json', 'economy', 'map_kind', 'description', 'world_time_rate', 'world_build_seconds',
         'builder_elixir_used', 'material_summary', 'minimum_labor_budget', 'available', 'unavailable_reason', 'compatible',
     ], 'the template catalogue has an explicit public schema');
+    economyCheck((array_column($templates->items, 'map_kind', 'code')['forest-plot'] ?? null) === 'forest', 'template uses atlas art');
     $point = (new Query())->select(['x'=>'position_x','y'=>'position_y'])->from('world_node')->where(['id'=>$forest,'parent_id'=>$site])->one($db);
     $targeted = worldRead('templates', $member, ['parent_id'=>$site, 'per-page'=>100] + $point);
     $suitable = array_filter($targeted->items, static fn($item)=>$item->compatible);

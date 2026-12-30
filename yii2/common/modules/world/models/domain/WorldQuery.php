@@ -128,10 +128,8 @@ class WorldQuery
     }
 
     /** Public visual categories only. A rename or a change of owner must not change the sprite. */
-    private function mapKinds(array $visibleRows): array
+    public static function templateMapKinds(): array
     {
-        $templates = array_values(array_unique(array_filter(array_column($visibleRows, 'template_id'))));
-        if (!$templates) return [];
         $kinds = [
             'starter-site' => 'camp', 'estate' => 'estate', 'starter-shelter' => 'shelter',
             'garden' => 'garden', 'garden-bed' => 'bed', 'mine' => 'mine', 'forge' => 'forge',
@@ -143,6 +141,14 @@ class WorldQuery
             'field-kitchen' => 'kitchen', 'bedroom' => 'room', 'workroom' => 'workshop',
         ];
         for ($level = 2; $level <= 7; $level++) $kinds['mini-storage-level-' . $level] = 'mini-storage';
+        return $kinds;
+    }
+
+    private function mapKinds(array $visibleRows): array
+    {
+        $templates = array_values(array_unique(array_filter(array_column($visibleRows, 'template_id'))));
+        if (!$templates) return [];
+        $kinds = self::templateMapKinds();
         $codes = (new Query())->select(['code', 'id'])->from('world_template')
             ->where(['id' => $templates, 'code' => array_keys($kinds)])->indexBy('id')->column($this->db);
         return array_map(static fn(string $code): string => $kinds[$code], $codes);
