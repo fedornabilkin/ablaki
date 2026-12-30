@@ -69,6 +69,28 @@ if [[ -n "$changes" ]]; then
   # Never stash away the operator's production configuration.
   git diff --quiet "$actual" "$expected_sha" -- docker-compose.yaml
 fi
+# Exactly one checked additive migration. Never fall back to the pausing installer.
+discard=yii2/console/world-migrations/m261230_191000_voluntary_discard.php
+city_base=1df11327ba03bb9350bbb328ad7abcf474d4bedd
+city_game=05d14dad4661ec2fad9fb16f8add1967f56dfd12
+if git cat-file -e "$expected_sha:$discard" 2>/dev/null && ! git cat-file -e "${base:-$actual}:$discard" 2>/dev/null; then
+  [[ "$base" = "$city_base" && ( "$actual" = "$base" || "$actual" = "$expected_sha" ) ]]
+  [[ ! -e "$control/paused" && ! -e "$control/world-release.pending" && -z "$previous_lock" ]]
+  git merge-base --is-ancestor "$city_game" "$expected_sha"
+  git diff --quiet "$city_game" "$expected_sha" -- . ':!deploy' ':!docs' ':!yii2/tests' \
+    ':!yii2/console/controllers/ReleaseController.php' ':!yii2/console/controllers/DiscardUpgrade.php'
+  [[ "$(git diff --name-only "$base" "$expected_sha" -- yii2/console/world-migrations)" = "$discard" ]]
+  python3 -B deploy/postgresql/environment.py verify-live "$actual"
+  city_compose=$(sha256sum docker-compose.yaml | cut -d' ' -f1)
+  stage=$(mktemp -d)
+  git archive "$expected_sha" yii2/common/modules/world yii2/console/controllers yii2/console/world-migrations \
+    deploy/php-drain.sh deploy/atlas-live.sh | tar -xf - -C "$stage"
+  bash "$stage/deploy/atlas-live.sh" production "$expected_sha" "$base" "$stage" discard
+  [[ "$(git rev-parse HEAD)" = "$expected_sha" && "$(sha256sum docker-compose.yaml | cut -d' ' -f1)" = "$city_compose" ]]
+  python3 -B deploy/postgresql/environment.py verify-live "$expected_sha"
+  echo "[production-release] City services verified on $expected_sha"
+  exit 0
+fi
 # A single maintenance window for the 18 occupied L6 centres. Do not initialize the world.
 yard_base=13cb7d3d296b602ba2b8d26a9ab79524d148cca4
 yard_game=9568e59d1286719365ef10728bdd6f0b49f872e8

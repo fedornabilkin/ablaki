@@ -34,7 +34,7 @@ printf 'make %s\n' "$*" >> "$FIXTURE_LOG"
 MOCK
 chmod +x "$fixture/bin/"*
 export PATH="$fixture/bin:$PATH"
-for scenario in tooling proxy app patch mixed_patch unknown_patch world world_profile world_failure world_correction world_drain_resume world_drain_changed world_no_socket world_foreign_socket stale_pending runtime_mode runtime_content paused missing changed_base changed_compose unchecked; do
+for scenario in discard discard_extra discard_error tooling proxy app patch mixed_patch unknown_patch world world_profile world_failure world_correction world_drain_resume world_drain_changed world_no_socket world_foreign_socket stale_pending runtime_mode runtime_content paused missing changed_base changed_compose unchecked; do
   repo="$fixture/$scenario"
   git init -q --bare "$repo-origin"
   git init -q -b master "$repo"
@@ -47,11 +47,29 @@ for scenario in tooling proxy app patch mixed_patch unknown_patch world world_pr
   chmod 755 yii2/api/runtime/.gitignore
   printf 'services: {}\n' > docker-compose.yaml
   printf 'echo runtime >> "$FIXTURE_LOG"\n' > deploy/php-runtime-upgrade.sh
+  if [[ "$scenario" == discard* ]]; then
+    mkdir -p deploy/postgresql yii2/console/controllers
+    echo '# git fixture' > deploy/postgresql/environment.py
+    echo 'cli' > yii2/console/controllers/ReleaseController.php
+    echo 'unchanged' > yii2/common/modules/world/app.php
+    cat > deploy/atlas-live.sh <<'LIVE'
+set -eu
+[[ "$1" = production && "$3" = "$(git rev-parse HEAD)" && "$5" = discard ]]
+[[ ! -e yii2/common/runtime/financial-maintenance/paused ]]
+[[ "$FIXTURE_SCENARIO" != discard_error ]] || exit 1
+git merge --ff-only "$2"
+echo staged >> "$FIXTURE_LOG"
+LIVE
+  fi
   echo previous > yii2/composer.lock
   git add .; git commit -qm published
   base=$(git rev-parse HEAD)
   git remote add origin "$repo-origin"; git push -q -u origin master
   case "$scenario" in
+    discard*)
+      echo migration > yii2/console/world-migrations/m261230_191000_voluntary_discard.php
+      if [[ "$scenario" = discard_extra ]]; then echo unrelated > yii2/console/world-migrations/m261231_extra.php; fi
+      ;;
     proxy) echo proxy > docker/nginx/test.conf ;;
     app) echo application > yii2/code.php ;;
     *patch)
@@ -94,9 +112,20 @@ for scenario in tooling proxy app patch mixed_patch unknown_patch world world_pr
   [[ "$scenario" != world_correction ]] || export FIXTURE_SCENARIO=world_failure
   touch "$control/writers.lock"
   sed "s@repo=/var/www/api.ablakin.ru@repo=$repo@" "$source_root/deploy/production-release.sh" > "$fixture/runner.sh"
+  if [[ "$scenario" == discard* ]]; then
+    sed -i -e "s/^city_base=.*/city_base=$base/" -e "s/^city_game=.*/city_game=$target/" "$fixture/runner.sh"
+  fi
   status=0
-  bash "$fixture/runner.sh" "$target" "$base" > "$fixture/$scenario.log" 2>&1 || status=$?
+  TMPDIR="$fixture" bash "$fixture/runner.sh" "$target" "$base" > "$fixture/$scenario.log" 2>&1 || status=$?
   case "$scenario" in
+    discard*)
+      [[ ! -e "$control/paused" && ! -e "$control/world-release.pending" ]]
+      if [[ "$scenario" = discard ]]; then
+        [[ "$status" = 0 && "$(git rev-parse HEAD)" = "$target" && "$(cat "$FIXTURE_LOG")" = staged ]]
+      else
+        [[ "$status" != 0 && "$(git rev-parse HEAD)" = "$base" && ! -e "$FIXTURE_LOG" ]]
+      fi
+      ;;
     tooling|proxy|app|patch|world|world_profile|world_drain_resume|world_no_socket|runtime_mode)
       [[ "$status" = 0 ]] || { cat "$fixture/$scenario.log"; exit 1; }
       [[ "$(git rev-parse HEAD)" = "$target" ]]

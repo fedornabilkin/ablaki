@@ -1,19 +1,26 @@
 #!/usr/bin/env bash
-# One release only. Production is invoked from production-release.sh with its operator lock held.
+# Pinned releases only. Production is invoked from production-release.sh with its operator lock held.
 set -Eeuo pipefail
 umask 022
 target=$1
 sha=$2
 base=$3
 stage=$4
+change=${5:-atlas}
+[[ "$change" = atlas || "$change" = discard ]]
 [[ "$sha" =~ ^[0-9a-f]{40}$ && "$base" =~ ^[0-9a-f]{40}$ && -d "$stage" ]]
 case "$target" in
   production)
     repo=/var/www/api.ablakin.ru; branch=master; port=2180
-    [[ "$base" = c4d3c1ea0d43e4a4c0a04cdf67d7b00217a253a5 && -e /proc/self/fd/8 ]] ;;
+    [[ -e /proc/self/fd/8 ]]
+    if [[ "$change" = discard ]]; then
+      [[ "$base" = 1df11327ba03bb9350bbb328ad7abcf474d4bedd ]]
+    else
+      [[ "$base" = c4d3c1ea0d43e4a4c0a04cdf67d7b00217a253a5 ]]
+    fi ;;
   test)
     repo=/var/code/ablaki; branch=test; port=3180
-    [[ "$sha" = "$base" ]] ;; # rehearse with the published test code only
+    [[ "$sha" = "$base" && "$change" = atlas ]] ;; # rehearse with the published test code only
   *) exit 2 ;;
 esac
 cd "$repo"
@@ -69,6 +76,7 @@ started=1
 ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$side")
 [[ "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]
 src=common/modules/world/models/domain/AtlasRollout.php
+if [[ "$change" = discard ]]; then src=console/controllers/DiscardUpgrade.php; fi
 digest=$(sha256sum "$stage/yii2/$src" | cut -d' ' -f1)
 [[ "$(docker exec "$side" sha256sum "/web/yii2/$src" | cut -d' ' -f1)" = "$digest" ]]
 docker exec "$side" php -r 'if(PHP_VERSION!=="8.3.36" || !@fsockopen("127.0.0.1",9000)) exit(1);'
@@ -95,7 +103,20 @@ paid_proof() {
     psql -XwAtq -v ON_ERROR_STOP=1 -d ablaki_production \
     -c "SELECT count(*),md5(string_agg(jsonb_build_array(id,parent_id,x,y,state,price,operation_id,created_at)::text,',' ORDER BY id)) FROM world_map_cell WHERE price>0 AND state='open'" 2>/dev/null
 }
-if [[ "$target" = production ]]; then
+if [[ "$change" = discard ]]; then
+  [[ "$target" = production ]]
+  prepare() {
+    docker exec -e "CITY_PACKAGE_SHA=$sha" -e "CITY_SCHEMA_APPROVAL=production-discard-$sha" "$side" \
+      php /web/yii2/yii release/prepare-discard 2>/dev/null | python3 -c '
+import json,sys
+d=json.load(sys.stdin)
+assert d.get("discard_schema") is True and type(d.get("applied")) is bool
+if sys.argv[1]=="verify": assert not d["applied"]
+print("DISCARD schema ready, applied="+str(d["applied"]),flush=True)' "$1"
+  }
+  prepare apply
+  prepare verify
+elif [[ "$target" = production ]]; then
   before=$(paid_proof)
   [[ "$before" =~ ^45[|][0-9a-f]{32}$ ]]
   atlas prepare
@@ -147,16 +168,20 @@ if [[ "$target" = production ]]; then
   docker start "$worker" >/dev/null
   stopped=0
   docker-compose exec -T php sh < "$stage/deploy/php-drain.sh"
-  atlas prepare
-  atlas preview
-  if ! atlas apply 5/73/178/82; then atlas verify; fi
-  atlas verify
-  atlas preview-interiors
-  if ! atlas apply-interiors 18/18/432/0; then atlas verify-interiors; fi
-  atlas verify-interiors
-  atlas verify
-  [[ "$(paid_proof)" = "$before" ]]
-  echo "ATLAS all 45 original paid cells matched"
+  if [[ "$change" = discard ]]; then
+    prepare verify
+  else
+    atlas prepare
+    atlas preview
+    if ! atlas apply 5/73/178/82; then atlas verify; fi
+    atlas verify
+    atlas preview-interiors
+    if ! atlas apply-interiors 18/18/432/0; then atlas verify-interiors; fi
+    atlas verify-interiors
+    atlas verify
+    [[ "$(paid_proof)" = "$before" ]]
+    echo "ATLAS all 45 original paid cells matched"
+  fi
 fi
 back
 git diff --quiet HEAD -- "$conf"

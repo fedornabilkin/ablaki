@@ -70,6 +70,25 @@ class ReleaseController extends \yii\console\Controller
         return 0;
     }
 
+    /** Called only by the pinned city release on the staged console image. */
+    public function actionPrepareDiscard(): int
+    {
+        $sha = (string)getenv('CITY_PACKAGE_SHA');
+        $db = Yii::$app->db;
+        if (!preg_match('/^[a-f0-9]{40}$/D', $sha) || getenv('CITY_SCHEMA_APPROVAL') !== "production-discard-$sha"
+            || PHP_SAPI !== 'cli' || getenv('WORLD_TEST_MODE') || realpath(Yii::getAlias('@app')) !== '/web/yii2/console'
+            || $db->driverName !== 'pgsql' || !$db->createCommand("SELECT current_database()='ablaki_production'
+                AND current_user='ablaki_app' AND current_setting('server_version_num')::int/10000=16
+                AND NOT pg_is_in_recovery() AND EXISTS (SELECT 1 FROM ablaki_cutover.receipt WHERE id=1 AND completed IS NOT NULL AND release_sha='868d8aff5bdfc404f716141291f13ebaf09d942e')")->queryScalar()) {
+            throw new \RuntimeException('Invalid discard deployment context.');
+        }
+        require_once __DIR__ . '/DiscardUpgrade.php';
+        $applied = DiscardUpgrade::run($db, $this->pending());
+        if ($this->pending()) throw new \RuntimeException('Unexpected pending migrations.');
+        $this->output(['discard_schema' => true, 'applied' => $applied]);
+        return 0;
+    }
+
     /** Not part of world-update. Only run from a separately approved, pinned release. */
     public function actionAtlas(string $mode = 'preview', string $expected = ''): int
     {

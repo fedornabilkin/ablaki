@@ -27,6 +27,41 @@ switch ($argv[1] ?? '') {
             $db->createCommand()->createTable('user', ['id' => 'integer NOT NULL PRIMARY KEY'])->execute();
         }
         break;
+    case 'ground-release':
+        require_once $root . '/console/controllers/DiscardUpgrade.php';
+        $guard = \console\controllers\DiscardUpgrade::class;
+        $run = fn() => $guard::run($db, [$guard::VERSION]);
+        $before = fn() => !$db->schema->getTableSchema('world_cleanup', true)
+            && !$db->schema->getTableSchema('world_ground_item', true)->getColumn('voluntary')
+            && !(new yii\db\Query())->from('migration')->exists($db);
+        $lock = Yii::createObject(fixtureDatabase());
+        $open = $lock->beginTransaction();
+        $lock->createCommand('SELECT * FROM world_ground_item')->queryAll();
+        try {
+            $run();
+            throw new RuntimeException('Contended upgrade proceeded.');
+        } catch (yii\db\Exception $e) {
+            if ($e->getCode() !== '55P03' && ($e->errorInfo[0] ?? '') !== '55P03') throw $e;
+        } finally {
+            $open->rollBack();
+        }
+        if (!$before()) throw new RuntimeException('Lock timeout left changes.');
+        fixtureTrigger($db, 'no_new_version', 'INSERT', 'migration', null);
+        try {
+            $run();
+            throw new RuntimeException('Skipped history accepted.');
+        } catch (RuntimeException $e) {
+            if ($e->getMessage() !== 'History update failed.') throw $e;
+        } finally {
+            dropFixtureTrigger($db, 'no_new_version', 'migration');
+        }
+        if (!$before() || !$run()) throw new RuntimeException('Atomic DDL retry failed.');
+        // An open tab can still use the old column list. Native drops opt in explicitly.
+        $db->createCommand()->insert('world_ground_item',['inventory_id'=>18,'node_id'=>1])->execute();
+        $db->createCommand()->insert('world_ground_item',['inventory_id'=>19,'node_id'=>1,'voluntary'=>1])->execute();
+        if ($guard::run($db, [])) throw new RuntimeException('Repeated DDL.');
+        echo json_encode((new yii\db\Query())->select('voluntary')->from('world_ground_item')->orderBy('inventory_id')->column($db));
+        break;
     case 'old-ground':
         $db->createCommand('CREATE TABLE world_ground_item (inventory_id INTEGER PRIMARY KEY, node_id INTEGER NOT NULL)')->execute();
         $db->createCommand()->insert('world_ground_item', ['inventory_id'=>17, 'node_id'=>1])->execute();

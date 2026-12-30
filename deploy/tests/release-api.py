@@ -93,6 +93,13 @@ class ReleaseApi(unittest.TestCase):
         self.cli('migrate', 'm261106_120000_telegram_settings')
         self.assertEqual(config(), {'telegram': {'enabled': True}})
 
+    @unittest.skipUnless(os.environ.get('ABL_TEST_DSN'), 'requires isolated PostgreSQL locks')
+    def test_ground_live_upgrade(self):
+        self.cli('old-ground')
+        self.cli('history')
+        self.assertEqual(json.loads(self.cli('ground-release')), [None, None, 1])
+        self.http('GET', '/v1/world/ground', 401, error_code='WORLD_REQUEST_REJECTED')
+
     def test_m261230_191000_voluntary_discard(self):
         self.cli('old-ground')
         address = '/v1/world/ground'
