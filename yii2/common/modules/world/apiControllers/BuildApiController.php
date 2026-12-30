@@ -45,8 +45,11 @@ class BuildApiController extends CoreController
     public function actionRepair($id): array
     {
         $nodeId = $this->id($id);
-        return $this->command('world.repair.create', ['node_id'=>$nodeId], function ($operation) use ($nodeId) {
-            $build = Build::repair((int)Yii::$app->user->id, $nodeId, $operation);
+        $cost = Yii::$app->request->post('materials');
+        if ($cost !== null && !is_array($cost)) throw new \common\modules\world\support\GameError('INVALID_MATERIAL','Проверьте материалы.',422);
+        $payload = ['node_id'=>$nodeId] + ($cost ? ['materials'=>$cost] : []);
+        return $this->command('world.repair.create', $payload, function ($operation) use ($nodeId,$cost) {
+            $build = Build::repair((int)Yii::$app->user->id, $nodeId, $operation,$cost);
             return BuildReceipt::project($build);
         });
     }

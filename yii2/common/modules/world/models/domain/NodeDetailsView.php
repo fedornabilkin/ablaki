@@ -57,6 +57,11 @@ final readonly class NodeDetailsView
                 $detail['garden_rate'] = (string)($offer['reward_cr'] ?? '1.0000');
             }
         }
+        if ($canManage && isset($settings['care_v1']) && !isset($this->builds[$id])) {
+            $parts=ObjectCare::terms($row,$settings);
+            if ($parts) $detail['repair_materials']=array_map(static fn($p)=>$p['name'].' × '.$p['qty'],$parts);
+            if ($parts) $detail['repair_cost']=array_map(static fn($p)=>$p['qty'],$parts);
+        }
         $detail['field_kitchen'] = ($settings['field_kitchen'] ?? false) === true;
         $detail['storage_capacity'] = (int)($settings['storage_capacity'] ?? 0);
 

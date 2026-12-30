@@ -182,12 +182,14 @@ final class AutomationWork
                 $options[] = array_merge($base, ['kind'=>$build->isRepair()?'repair':'build','build'=>(int)$build->id,
                     'paid'=>!$own,'wage'=>$own?0:self::units((string)$build->labor_budget),'seconds'=>max(1,(int)$build->required_seconds),
                     'slots'=>$build->builderLimit() === null ? PHP_INT_MAX : self::buildSlots($build, $user),'since'=>(int)$build->created_at]);
-            } elseif ($own && $node->status === 'active' && $node->condition < $node->max_condition) {
+            } elseif ($own && $node->status === 'active' && $node->condition < $node->max_condition
+                && (!isset(json_decode($node->settings_json ?: '{}',true)['care_v1']) || (int)$node->condition * 4 <= (int)$node->max_condition * 3)) {
                 $options[] = $base + ['kind'=>'repair','paid'=>false];
             }
             if ($node->status !== 'active' || (!isset($accepted[$id]) && !isset($sourceTypes[$node->template->code ?? ''])) || (!$own && !HiredExtraction::supports($node))) continue;
             $rates = $own ? null : HiredExtraction::rates($node);
-            if ($rates && (!$rates['enabled'] || !($slots = self::freePlaces($node, $user)))) continue;
+            $slots = 1; // An accepted batch can resume after the employer closes new hiring.
+            if ($rates && !isset($accepted[$id]) && (!$rates['enabled'] || !($slots = self::freePlaces($node, $user)))) continue;
             $batch = $accepted[$id] ?? null;
             $actions = $batch ? [$batch['action_code']=>json_decode($batch['definition_json'],true)] : WorldSources::options($node);
             foreach ($actions as $action=>$definition) {
@@ -318,7 +320,7 @@ final class AutomationWork
                                 return ['blocked',$node,null];
                         }
                     } else {
-                        $build = $option['build'] ? Build::requireOne($option['build']) : Build::repair($user,$node,$op);
+                        $build = $option['build'] ? Build::requireOne($option['build']) : Build::repair($user,$node,$op,null,true);
                         $build->assertOpen();
                         if (!NodeAvailability::activePath($db,(int)$build->parent_id)) throw new GameError('BUILD_UNAVAILABLE','Площадка недоступна.');
                         $step = (int)$build->id;

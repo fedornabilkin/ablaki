@@ -3,6 +3,7 @@
 require __DIR__ . '/world-character-automation.php';
 require __DIR__ . '/work-care-cases.php';
 require __DIR__ . '/tool-service-cases.php';
+require __DIR__ . '/object-care-cases.php';
 
 use common\modules\world\models\{Build, Command, Node};
 use common\modules\world\models\domain\{WorldFinds, WorldGround, WorldPresence, WorldWalk};
