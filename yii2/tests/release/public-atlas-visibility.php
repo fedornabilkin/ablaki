@@ -35,6 +35,37 @@ function checkPublicPlacement(int $site, int $child): void
             economyCheck($denied($site) && $denied($child), 'incomplete placement is not an access grant');
             economyCheck(!in_array($site, array_column($atlas->page((int)$row['parent_id'])['items'], 'id')), 'invalid placement absent from parent');
         };
+        $outside = $db->beginTransaction();
+        try {
+            $db->createCommand()->update('world_node', ['visibility'=>'private','label'=>'NEVER_PUBLIC'], ['id'=>$site])->execute();
+            $city = (int)$row['parent_id'];
+            $read = static function () use ($atlas, $city, $row, $denied, $site, $child) {
+                $view = json_decode(json_encode($atlas->page($city), JSON_THROW_ON_ERROR));
+                economyCheck($denied($site) && $denied($child) && !str_contains(json_encode($view),'NEVER_PUBLIC'),
+                    'outdoor views never authorize the private camp or a public descendant');
+                foreach ($view->exteriors as $shape) {
+                    if ($shape->x===$row['position_x'] && $shape->y===$row['position_y']) return $shape;
+                }
+                return null;
+            };
+            $shape = $read();
+            economyCheck($shape && isset($shape->yard) && count((array)$shape)===3 && count((array)$shape->yard)===2,
+                'an open camp anchor exposes only an anonymous outdoor view');
+            $point = (new Query())->select(['x'=>'position_x','y'=>'position_y'])->from('world_node')->where(['id'=>$child])->one($db);
+            $find = static function () use ($read, $point) {
+                foreach ($read()->yard->items as $item) if ($item->x===$point['x'] && $item->y===$point['y']) return (array)$item;
+                return null;
+            };
+            economyCheck($find()===$point+['kind'=>'forest'], 'ordinary outdoor object uses its public template only');
+            $db->createCommand()->update('world_node', ['visibility'=>'private','label'=>'NEVER_PUBLIC'], ['id'=>$child])->execute();
+            economyCheck($find()===$point, 'a private object contributes a nameless shape only');
+            $db->createCommand()->update('world_map_cell',['state'=>'closed'],['parent_id'=>$site]+$point)->execute();
+            economyCheck(!$find(), 'closed positions have no shape');
+            $db->createCommand()->update('world_map_cell',['x'=>900000],$cell)->execute();
+            economyCheck(!$read(), 'a missing parent anchor hides the whole yard');
+        } finally {
+            $outside->rollBack();
+        }
         foreach (['closed','discovered'] as $state) {
             $db->createCommand()->update('world_map_cell', ['state'=>$state], $cell)->execute();
             $deny();

@@ -85,7 +85,8 @@ final class PublicAtlas
         $card = static fn(array $row) => self::card($row, $kinds[$row['template_id']] ?? null,
             (int)($counts[$row['id']]['count'] ?? 0), in_array($row['id'], $work));
         return ['path' => array_map($card, $path), 'items' => array_map($card, $items),
-            'cells' => array_map(NodeCardView::cell(...), $cells)];
+            'cells' => array_map(NodeCardView::cell(...), $cells),
+            'exteriors' => (new PublicExteriors($this->db))->at(end($path))];
     }
 
     public static function card(array $row, ?string $kind, int $count, bool $working): array
