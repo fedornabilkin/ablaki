@@ -20,6 +20,8 @@ if (ReportAmount::decimal('900000000000000.0001') !== '900000000000000.0001') {
     throw new RuntimeException('Report totals must exceed the single-account limit without rounding.');
 }
 if (ResourceView::price('0.0001') !== '0.0001'
+    || ResourceView::stock(['code' => 'classic-ore', 'name' => 'Ore', 'icon' => null, 'storage_id' => 3], 12)
+        !== ['name' => 'Ore', 'icon' => null, 'quantity' => 12, 'item_code' => 'classic-ore']
     || ResourceView::stock(['name' => 'Ore', 'icon' => null, 'storage_id' => 3, 'item_quantity' => 15], 0)
         !== ['name' => 'Ore', 'icon' => null, 'quantity' => 0]) {
     throw new RuntimeException('A public stock entry must preserve the available quantity and minimum price.');
