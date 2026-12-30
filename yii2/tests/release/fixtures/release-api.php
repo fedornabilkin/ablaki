@@ -27,6 +27,13 @@ switch ($argv[1] ?? '') {
             $db->createCommand()->createTable('user', ['id' => 'integer NOT NULL PRIMARY KEY'])->execute();
         }
         break;
+    case 'old-ground':
+        $db->createCommand('CREATE TABLE world_ground_item (inventory_id INTEGER PRIMARY KEY, node_id INTEGER NOT NULL)')->execute();
+        $db->createCommand()->insert('world_ground_item', ['inventory_id'=>17, 'node_id'=>1])->execute();
+        break;
+    case 'read-ground':
+        echo json_encode((new yii\db\Query())->from('world_ground_item')->one($db));
+        break;
     case 'square-world':
         require __DIR__ . '/city-square.php';
         break;

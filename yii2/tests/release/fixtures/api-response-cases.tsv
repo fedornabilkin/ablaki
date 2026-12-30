@@ -230,6 +230,7 @@ world	POST	v1/world/nodes/<id:\d+>/garden-publish	422	object code:string message
 world	POST	v1/world/nodes/<id:\d+>/garden-publish-preview	422	object code:string message:string details:object	INVALID_GARDEN
 world	POST	v1/world/nodes/<id:\d+>/garden-withdraw	422	object code:string message:string details:object	INVALID_COMMAND
 world	POST	v1/world/nodes/<id:\d+>/garden-withdraw-preview	403	object code:string message:string details:object	GARDEN_SITE_REQUIRED
+world	GET	v1/world/ground	200	object node_id:integer name:string presence_revision:integer position:object backpack:list	-
 world	GET	v1/world/nodes/<id:\d+>/ground	409	object code:string message:string details:object	TRAVEL_REQUIRED
 world	POST	v1/world/nodes/<id:\d+>/ground-drop	422	object code:string message:string details:object	INVALID_COMMAND
 world	POST	v1/world/nodes/<id:\d+>/ground-pick	422	object code:string message:string details:object	INVALID_COMMAND

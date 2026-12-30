@@ -25,9 +25,16 @@ class NodeController extends LegacyController
         return ['node_id' => (int)$node['id']];
     }
 
-    public function actionGround($id): array
+    public function actionGround($id = null): array
     {
         $this->flags()->requireFlag('world_read');
+        if ($id === null) {
+            $this->flags()->requireFlag('storage_v2');
+            Yii::$app->response->headers->set('Cache-Control', 'private, no-store');
+            $db = Yii::$app->db;
+            return (new \common\modules\world\modules\economy\models\domain\FinanceReadSnapshot($db))->run(
+                fn() => (new \common\modules\world\models\domain\WorldGround($db))->here((int)Yii::$app->user->id));
+        }
         $after = Yii::$app->request->get('after');
         return (new \common\modules\world\models\domain\WorldGround(Yii::$app->db))->state(
             (int)Yii::$app->user->id, $this->id($id), $after === null ? 0 : $this->id($after));
@@ -48,9 +55,20 @@ class NodeController extends LegacyController
         foreach (['inventory_id', 'revision', 'quantity'] as $field)
             if (!is_int($input[$field] ?? null) || $input[$field] < 1) throw new GameError('INVALID_COMMAND', 'Выберите предмет и количество.', 422);
         $payload = ['node_id' => $node] + array_intersect_key($input, array_flip(['inventory_id', 'revision', 'quantity']));
+        $location = null;
+        if ($drop && array_key_exists('location', $input)) {
+            $location = $input['location'];
+            $position = $location['position'] ?? null;
+            if (!is_int($location['presence_revision'] ?? null) || !is_int($position['world_id'] ?? null)
+                || !is_int($position['x_mm'] ?? null) || !is_int($position['y_mm'] ?? null)) {
+                throw new GameError('INVALID_LOCATION', 'Сначала уточните место выброса.', 422);
+            }
+            $payload['location'] = $location = ['presence_revision'=>$location['presence_revision'],
+                'position'=>array_intersect_key($position, array_flip(['world_id','x_mm','y_mm']))];
+        }
         return \common\modules\world\models\Command::run($user, $key, $drop ? 'world.ground.drop' : 'world.ground.pick', $payload,
             fn($operation) => (new \common\modules\world\models\domain\WorldGround(Yii::$app->db, $operation))->interact(
-                $user, $node, $input['inventory_id'], $input['revision'], $input['quantity'], $drop));
+                $user, $node, $input['inventory_id'], $input['revision'], $input['quantity'], $drop, $location));
     }
 
     public function actionPresence($id): array

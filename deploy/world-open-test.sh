@@ -81,6 +81,16 @@ fi
 # This test transition adds exactly one nullable field to an already installed world.
 # Reject other installer changes and never fall through to a full installation on failure.
 camp_upgrade=false
+# On an existing test installation only the reviewed additive DDL may run.
+discard_upgrade=false
+if [[ "${3:-}" = 50314e2961d5b53a2b30988a7e319fe76e749962 ]]; then
+  [[ "$world" = true && -f "$deploy_root/postgresql16/active" && ! -e "$pending" && -f "$marker" && -z "${TEST_PREVIOUS_LOCK:-}" ]]
+  grep -Fxq 'WORLD_SOCKET_WAKE_HOST=world-socket' .env
+  previous=$(printf '%s\n' "$inputs" | grep -vF '  yii2/console/world-migrations/m261230_191000_voluntary_discard.php' | sha256sum | cut -d' ' -f1)
+  [[ "$(cat "$marker")" = "$previous" || "$(cat "$marker")" = "$fingerprint" ]]
+  discard_upgrade=true
+  cli release/test-discard
+fi
 if [[ "${3:-}" = 249897ff20f1f0cbff928d3edce3347629126ee8 ]]; then
   [[ "$world" = true && -f "$deploy_root/postgresql16/active" && ! -e "$pending" && -f "$marker" && -z "${TEST_PREVIOUS_LOCK:-}" ]]
   grep -Fxq 'WORLD_SOCKET_WAKE_HOST=world-socket' .env
@@ -92,6 +102,10 @@ fi
 if [[ ! -e "$pending" && -f "$marker" && ( "$(cat "$marker")" = "$fingerprint" || "$(cat "$marker")" = "$previous" ) ]] && readiness_probe=true cli release/test-state; then
   setup=false
   printf '[test-release] Installation already current; no seed, backfill or application stop\n'
+fi
+if [[ "$discard_upgrade" = true && "$setup" != false ]]; then
+  echo '::error::Ground upgrade requires a healthy test installation'
+  exit 1
 fi
 if [[ "$camp_upgrade" = true && "$setup" != false ]]; then
   echo '::error::Updated camp maps require a healthy installation' >&2

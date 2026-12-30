@@ -86,6 +86,27 @@ try {
     $act = static fn($user, $key, $id, $rev, $drop, $node) => Command::run($user, $key, $drop ? 'world.ground.drop' : 'world.ground.pick',
         ['node_id' => $node, 'inventory_id' => $id, 'revision' => $rev, 'quantity' => 1],
         static fn($op) => (new WorldGround($db, $op))->interact($user, $node, $id, $rev, 1, $drop));
+    $trial = $db->beginTransaction();
+    try {
+        $arrive($freshUser, $camp);
+        $current = $ground->here($freshUser);
+        $place = array_intersect_key($current, array_flip(['position','presence_revision']));
+        $leave = static fn() => $ground->interact($freshUser,$camp,$tool['id'],$tool['revision'],1,true,$place);
+        $db->createCommand()->update('world_presence', ['revision'=>101], ['user_id'=>$freshUser])->execute();
+        economyReject($leave, 'GROUND_MOVED');
+        $arrive($freshUser,$camp);
+        $leave();
+        $dropped = $q('world_ground_item')->where(['node_id'=>$camp,'voluntary'=>1])->one($db);
+        economyCheck($dropped && (int)$dropped['x_mm'] === $place['position']['x_mm'], 'only explicit confirmed discard has intent at actual position');
+        $arrive($other, $camp);
+        $pile = $ground->state($other, $camp)['items'][0];
+        $db->createCommand()->update('world_presence',['walk_to_x_mm'=>$place['position']['x_mm']+10000],['user_id'=>$other])->execute();
+        economyReject(static fn() => $ground->interact($other,$camp,$pile['id'],$pile['revision'],1,false), 'GROUND_CHANGED');
+        $arrive($other,$camp);
+        $ground->interact($other,$camp,$pile['id'],$pile['revision'],1,false);
+        $wear = $q('craft_equipment_instance')->where(['id'=>$unit['id']])->one($db);
+        economyCheck($wear['durability'] == 37 && $wear['inventory_id'] != $tool['id'], 'discard and pickup preserve the exact worn instance');
+    } finally { $trial->rollBack(); }
     $drop = bin2hex(random_bytes(16));
     economyCheck($act($freshUser,$drop,$tool['id'],$tool['revision'],true,$dump) === $act($freshUser,$drop,$tool['id'],$tool['revision'],true,$dump), 'discard is an idempotent transfer');
     $pile = $ground->state($freshUser, $dump)['items'][0];

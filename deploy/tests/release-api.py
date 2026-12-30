@@ -93,6 +93,16 @@ class ReleaseApi(unittest.TestCase):
         self.cli('migrate', 'm261106_120000_telegram_settings')
         self.assertEqual(config(), {'telegram': {'enabled': True}})
 
+    def test_m261230_191000_voluntary_discard(self):
+        self.cli('old-ground')
+        address = '/v1/world/ground'
+        self.http('GET', address, 401)
+        original = json.loads(self.cli('read-ground'))
+        for _ in range(2):
+            self.cli('migrate', 'm261230_191000_voluntary_discard')
+            self.http('GET', address, 401)
+            self.assertEqual(json.loads(self.cli('read-ground')), dict(original, voluntary=None))
+
     def test_m261229_080000_camp_survey(self):
         self.cli('migrate', 'm260927_100000_world_foundation', 'm260927_101000_game_commands',
                  'm260928_004000_world_map_cells')

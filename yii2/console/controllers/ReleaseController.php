@@ -36,6 +36,34 @@ class ReleaseController extends \yii\console\Controller
         return 0;
     }
 
+    public function actionTestDiscard(): int
+    {
+        $this->testGeographyContext();
+        $db = Yii::$app->db;
+        $version = 'm261230_191000_voluntary_discard';
+        $pending = $this->pending();
+        if ($db->driverName !== 'pgsql' || ($pending && $pending !== [$version])) {
+            throw new \RuntimeException('Unexpected migration list for ground upgrade.');
+        }
+        require_once dirname(__DIR__).'/world-migrations/'.$version.'.php';
+        $db->transaction(function () use ($db, $pending, $version) {
+            $db->createCommand("SET LOCAL lock_timeout='2s'")->execute();
+            $db->createCommand("SET LOCAL statement_timeout='5s'")->execute();
+            if ($pending) {
+                $db->createCommand('LOCK TABLE world_ground_item IN ACCESS EXCLUSIVE MODE')->execute();
+                $migration = new \m261230_191000_voluntary_discard(['db'=>$db, 'compact'=>true]);
+                $migration->safeUp();
+                $db->createCommand()->insert('{{%migration}}', ['version'=>$version,'apply_time'=>time()])->execute();
+            }
+            if (!$db->schema->getTableSchema('world_ground_item',true)->getColumn('voluntary')?->allowNull
+                || !$db->schema->getTableSchema('world_cleanup',true)?->getColumn('cargo_json')) {
+                throw new \RuntimeException('Unexpected ground schema.');
+            }
+        });
+        $this->output(['discard_schema'=>true, 'applied'=>(bool)$pending]);
+        return 0;
+    }
+
     public function actionTestCampSurvey(): int
     {
         $this->testGeographyContext();

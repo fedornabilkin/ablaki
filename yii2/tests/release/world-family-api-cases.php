@@ -97,6 +97,8 @@ function checkWorldFamilyReads(Connection $db, int $site, int $forest): void
     [$status, , $denied] = fixtureApiRequest('GET', "v1/world/objects/$forest/mining", 'craft-test');
     economyCheck($status === 403 && $denied->code === 'OWNER_REQUIRED' && !property_exists($denied, 'output_storages'),
         'a visitor cannot inspect the owner-only mining state or its destinations');
+    $local = worldRead("ground", $member);
+    economyCheck($local->node_id === $site && isset($local->position->x_mm) && is_array($local->backpack), 'discard preview knows only the current location');
     $ground = worldRead("nodes/$site/ground", $member);
     economyCheck($ground->items === [] && $ground->next_after === null
         && fixtureApiRequest('GET', "v1/world/nodes/$site/ground", 'craft-test')[0] === 409,
