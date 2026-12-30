@@ -108,6 +108,7 @@ try {
     $offer = array_column($byNode->buy->items, null, 'inventory_id')[$marketStone['inventory_id']];
     $lot = array_column($local->items, null, 'inventory_id')[$localStone['inventory_id']];
     economyCheck($byCity->buy->items == $byNode->buy->items && $byCity->market->city_id === $city
+        && $offer->item_code === 'classic-stone' && $lot->item_code === $offer->item_code
         && $offer->name === $lot->name && $offer->icon === $lot->icon && $lot->price === $localStone['price']
         && $offer->prices->buy_cr === $marketStone['prices']['buy_cr'] && $local->destinations === [],
         'city and market links agree and the visitor sees the local offer without private destinations');
