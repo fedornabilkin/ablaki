@@ -20,7 +20,10 @@ class StorageController extends LegacyController
     public function actionStorages(): array
     {
         if (Yii::$app->request->get('scope') === 'reachable') {
-            return (new WorldStorage(Yii::$app->db, $this->flags()))->reachable((int)Yii::$app->user->id);
+            $include = Yii::$app->request->get('include_storage_id');
+            return (new WorldStorage(Yii::$app->db, $this->flags()))->reachable(
+                (int)Yii::$app->user->id, $include === null ? null : $this->id($include)
+            );
         }
         $node = Yii::$app->request->get('node_id');
         return (new WorldStorage(Yii::$app->db, $this->flags()))->list((int)Yii::$app->user->id, $node === null ? null : $this->id($node));

@@ -32,9 +32,9 @@ class WorldStorage
     {
         return $this->read(function () use ($user, $node) { return $this->readList($user, $node); });
     }
-    public function reachable(int $user): array
+    public function reachable(int $user, ?int $includeStorageId = null): array
     {
-        return $this->read(function () use ($user) {
+        return $this->read(function () use ($user, $includeStorageId) {
             $this->available();
             $nodes = AutomaticTransfer::nodes($this->db, $user);
             $rows = (new Query())->select(['s.id', 'n.name', 'n.node_type'])->from(['s' => 'craft_storage'])
@@ -52,7 +52,18 @@ class WorldStorage
                 }
                 $items[] = self::header($storage, $row['name']) + ['mini' => $row['node_type'] === 'CHEST'];
             }
-            return ['scope' => 'reachable', 'items' => $items, 'server_time' => time()];
+            $result = ['scope' => 'reachable', 'items' => $items, 'server_time' => time()];
+            if ($includeStorageId !== null) {
+                // Resolve strictly against the authorised list. A direct view alone does not check proximity.
+                $result['included'] = null;
+                foreach ($items as $header) {
+                    if ($header['kind'] === 'stockpile' && $header['id'] === $includeStorageId) {
+                        $result['included'] = $this->readView($user, $includeStorageId, 1);
+                        break;
+                    }
+                }
+            }
+            return $result;
         });
     }
     private function readList(int $user, ?int $node): array

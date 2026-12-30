@@ -6124,10 +6124,20 @@
       "created": 1791009594237,
       "url": "{{ _.baseUrl }}/v1/world/storages",
       "name": "GET /world/storages",
-      "description": "\n\n2026-10-09: карта возвращает названия, иконки и characteristics размещённых предметов в equipment_cells; inventory_id/storage_id доступны владельцу. Возврат в рюкзак использует transfer-preview + transfer. Хранилища подписаны названием объекта; закрытые ячейки карты недоступны для размещения. Денежный контракт сохраняет точность четырёх знаков, интерфейс округляет до десятых.\n2026-10-29: public work/purchases grant no map expansion rights. Hide exploration/purchase controls when node is not owned or can_expand is false; the server still rechecks ownership.",
+      "description": "Панель переноса. Включите scope=reachable для списка доступных складов и include_storage_id для первой страницы выбранного склада. Без доступа included равен null.\n\n2026-10-09: карта возвращает названия, иконки и characteristics размещённых предметов в equipment_cells; inventory_id/storage_id доступны владельцу. Возврат в рюкзак использует transfer-preview + transfer. Хранилища подписаны названием объекта; закрытые ячейки карты недоступны для размещения. Денежный контракт сохраняет точность четырёх знаков, интерфейс округляет до десятых.\n2026-10-29: public work/purchases grant no map expansion rights. Hide exploration/purchase controls when node is not owned or can_expand is false; the server still rechecks ownership.",
       "method": "GET",
       "body": {},
       "parameters": [
+        {
+          "name": "scope",
+          "value": "reachable",
+          "disabled": true
+        },
+        {
+          "name": "include_storage_id",
+          "value": "{{ _.world_storage_id }}",
+          "disabled": true
+        },
         {
           "name": "node_id",
           "value": "{{ _.world_node_id }}",
