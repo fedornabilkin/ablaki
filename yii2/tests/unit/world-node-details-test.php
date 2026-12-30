@@ -3,6 +3,7 @@ use common\modules\world\models\domain\{NodeDetailsView, PublicInn};
 
 $domain = dirname(__DIR__, 2) . '/common/modules/world/models/domain';
 require $domain . '/NodeDetailsView.php';
+require $domain . '/GardenEmployment.php';
 require $domain . '/PublicInn.php';
 
 $row = [
@@ -40,3 +41,16 @@ if ($private['area'] !== 18 || $private['level'] !== 3 || $private['is_lodging']
 $inn = $view->forNode(['id' => 9], [], false, $settings, true);
 if ($inn['inn_capacity'] !== PublicInn::CAPACITY || $inn['inn_price_cr'] !== PublicInn::PRICE
     || array_key_exists('last_build_id', $inn)) throw new RuntimeException('Public offers and project links belong to their own node.');
+
+$greenhouse = ['id' => 10, 'node_type' => 'BUILDING'];
+$offer = ['hired_extraction' => ['enabled' => true, 'reward_cr' => '1.2500']];
+$shown = $view->forNode($greenhouse, [], false, $offer, false, 'small-greenhouse');
+$other = $view->forNode($greenhouse, [], false, $offer, false, 'warehouse');
+$offer['hired_extraction']['enabled'] = false;
+$closed = $view->forNode($greenhouse, [], false, $offer, false, 'small-greenhouse');
+$saved = $view->forNode($greenhouse, [], true, $offer, false, 'small-greenhouse');
+if ($shown['garden_hire'] !== true || $shown['garden_rate'] !== '1.2500'
+    || array_key_exists('garden_rate', $other) || array_key_exists('garden_rate', $closed)
+    || $saved['garden_hire'] !== false || $saved['garden_rate'] !== '1.2500') {
+    throw new RuntimeException('Only the owner retains visibility of the disabled greenhouse offer.');
+}
