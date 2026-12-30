@@ -1,0 +1,96 @@
+BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+SET LOCAL statement_timeout='8s';
+SET LOCAL lock_timeout='1s';
+SET LOCAL TIME ZONE 'Europe/Moscow';
+SELECT active_world_id AS w, floor(extract(epoch FROM now()))::bigint AS t FROM world_registry WHERE id=1
+\gset
+WITH cfg AS (
+ SELECT n.settings_json::jsonb AS settings, p.config_json::jsonb->'automation' AS rules
+ FROM world_node n JOIN world_economy_current c ON c.id=1
+ JOIN world_economy_profile p ON p.id=c.profile_id WHERE n.id=:w
+), clock AS (
+ SELECT coalesce((seg->>'game_at')::bigint+(:t-(seg->>'real_at')::bigint)*(seg->>'rate')::int,:t) AS game,
+ coalesce((seg->>'rate')::int,1) speed, rules,settings FROM cfg LEFT JOIN LATERAL (
+ SELECT seg FROM jsonb_array_elements(settings->'world_clock_segments') WITH ORDINALITY q(seg,k)
+ WHERE (seg->>'real_at')::bigint<=:t ORDER BY k DESC LIMIT 1
+ ) a ON true
+), nights AS (
+ SELECT coalesce((ns->>'started_at')::bigint,np.activated_at+np.night_offset) AS first,
+ coalesce((ns->>'night_seconds')::int,np.night_seconds) AS duration,
+ coalesce((ns->>'day_seconds')::int,np.day_seconds) AS period
+ FROM clock JOIN world_night_policy np ON np.world_id=:w AND np.version=1
+ LEFT JOIN LATERAL (SELECT ns FROM jsonb_array_elements(settings->'world_night_segments') WITH ORDINALITY q(ns,k)
+ WHERE (ns->>'started_at')::bigint<=:t ORDER BY k DESC LIMIT 1) a ON true
+), actors AS (
+ SELECT m.user_id, u.username='bot' bot, m.starter_site_id IS NOT NULL has_site,
+ greatest(m.joined_at,extract(epoch from u.latest_activity::timestamp AT TIME ZONE 'Europe/Moscow'))+
+ (rules->>'absence_seconds')::int > :t recent,
+ coalesce(p.walk_arrives_at>:t,false) moving,coalesce(n.code='npc-bot-inn',false) inn,
+ p.walk_started_at, p.walk_arrives_at, s.phase,s.tick_at,s.due_at,s.step_id,
+ s.until_at, j.status,j.attempts,j.last_error_code, coalesce(tn.code='npc-bot-inn',false) target_inn,
+ coalesce(u.blocked_at,0)=0 AND a.id IS NOT NULL eligible
+ FROM world_membership m JOIN "user" u ON u.id=m.user_id CROSS JOIN cfg
+ LEFT JOIN game_actor a ON a.user_id=m.user_id AND a.kind='player'
+ LEFT JOIN world_automation s ON s.user_id=m.user_id AND s.world_id=m.world_id
+ LEFT JOIN world_presence p ON p.user_id=m.user_id
+ LEFT JOIN world_node n ON n.id=p.node_id AND n.root_id=:w
+ LEFT JOIN world_node tn ON tn.id=s.target_id AND tn.root_id=:w
+ LEFT JOIN game_job j ON j.type='world.automation.tick'
+   AND j.business_key=concat_ws(':',:w,u.id,'due',coalesce(s.tick_at,:t/30),coalesce(s.due_at,0))
+ WHERE m.world_id=:w
+), history AS (
+ SELECT l.kind,l.user_id,l.created_at,l.facts_json::jsonb->>'reason' reason,n.code='npc-bot-inn' inn
+ FROM world_automation_log l LEFT JOIN world_node n ON n.id=l.node_id
+ WHERE l.world_id=:w AND l.created_at BETWEEN :t-86400 AND :t
+), acts AS (
+ SELECT event_type,occurred_at FROM world_activity a JOIN world_node n ON a.node_id=n.id
+ WHERE a.world_id=:w AND a.scope='object' AND n.code='npc-bot-inn' AND occurred_at BETWEEN :t-86400 AND :t
+), metrics AS (
+ SELECT 'players' k,count(*) v FROM actors WHERE NOT bot
+ UNION ALL SELECT 'inn_players',count(*) FROM actors WHERE inn AND NOT moving AND NOT bot
+ UNION ALL SELECT 'inn_bot',count(*) FROM actors WHERE inn AND NOT moving AND bot
+ UNION ALL SELECT 'inn_nonmembers',count(*) FROM world_presence p JOIN world_node n ON n.id=p.node_id
+ WHERE n.root_id=:w AND n.code='npc-bot-inn' AND coalesce(p.walk_arrives_at,0)<=:t AND NOT EXISTS (SELECT FROM actors a WHERE a.user_id=p.user_id)
+ UNION ALL SELECT 'inn_walking',count(*) FROM actors WHERE inn AND moving
+ UNION ALL SELECT 'walking',count(*) FROM actors WHERE moving
+ UNION ALL SELECT 'inn_recent',count(*) FROM actors WHERE inn AND NOT moving AND recent
+ UNION ALL SELECT 'inn_with_site',count(*) FROM actors WHERE inn AND NOT moving AND has_site
+ UNION ALL SELECT 'inn_fresh',count(*) FROM actors WHERE inn AND NOT moving AND tick_at>:t-120
+ UNION ALL SELECT 'inn_target',count(*) FROM actors WHERE target_inn
+ UNION ALL SELECT 'inn_arrived_1h',count(*) FROM actors WHERE inn AND walk_arrives_at BETWEEN :t-3600 AND :t
+ UNION ALL SELECT 'inn_stationary_6h',count(*) FROM actors WHERE inn AND walk_arrives_at<:t-21600
+ UNION ALL SELECT 'inn_work',count(*) FROM actors WHERE inn AND NOT moving AND step_id IS NOT NULL
+ UNION ALL SELECT 'eligible_offline',count(*) FROM actors WHERE eligible AND NOT recent
+ UNION ALL SELECT 'offline_overdue_2m',count(*) FROM actors WHERE eligible AND NOT recent AND coalesce(due_at,0)<:t-120
+ UNION ALL SELECT 'offline_overdue_10m',count(*) FROM actors WHERE eligible AND NOT recent AND coalesce(due_at,0)<:t-600
+ UNION ALL SELECT 'offline_tick_2m',count(*) FROM actors WHERE eligible AND NOT recent AND tick_at>:t-120
+ UNION ALL SELECT 'matching_dead',count(*) FROM actors WHERE status='dead'
+ UNION ALL SELECT 'matching_done_overdue',count(*) FROM actors WHERE status='done' AND due_at<=:t AND NOT recent
+ UNION ALL SELECT 'matching_max_attempts',coalesce(max(attempts),0) FROM actors
+ UNION ALL SELECT 'error_'||lower(last_error_code),count(*) FROM actors WHERE last_error_code ~ '^[A-Z_]{2,60}$' GROUP BY last_error_code
+ UNION ALL SELECT 'phase_'||phase,count(*) FROM actors WHERE phase ~ '^[a-z_]{2,42}$' GROUP BY phase
+ UNION ALL SELECT 'inn_'||phase,count(*) FROM actors WHERE inn AND NOT moving AND phase ~ '^[a-z_]{2,42}$' GROUP BY phase
+ UNION ALL SELECT 'diary_'||kind,count(*) FROM history WHERE kind ~ '^[a-z_]{2,42}$' GROUP BY kind
+ UNION ALL SELECT 'help_'||replace(reason,'+','_'),count(*) FROM history WHERE kind='needs_help' AND reason ~ '^[a-z_+]{2,62}$' GROUP BY reason
+ UNION ALL SELECT 'moved_1h',count(distinct user_id) FROM history WHERE kind IN ('travel','supply_travel','food_travel') AND created_at>:t-3600
+ UNION ALL SELECT 'inn_checkins_24h',count(*) FROM history WHERE kind='inn_stay' AND inn
+ UNION ALL SELECT 'inn_day_wait_24h',count(*) FROM history WHERE inn AND kind IN ('idle','lunch','blocked','waiting_food','waiting_materials','missing_tool','crop_growing')
+ UNION ALL SELECT 'inn_left_24h',count(*) FROM acts WHERE event_type='world.character.departed'
+ UNION ALL SELECT 'inn_came_24h',count(*) FROM acts WHERE event_type='world.character.arrived'
+ UNION ALL SELECT 'jobs_done_10m',count(*) FROM game_job WHERE type='world.automation.tick' AND status='done' AND finished_at>:t-600
+ UNION ALL SELECT 'jobs_dead_24h',count(*) FROM game_job WHERE type='world.automation.tick' AND status='dead' AND created_at>:t-86400
+ UNION ALL SELECT 'jobs_last_hour_minutes',count(distinct finished_at/60) FROM game_job WHERE type='world.automation.tick' AND status='done' AND finished_at>:t-3600
+ UNION ALL SELECT 'readonly', (current_setting('transaction_read_only')='on')::int
+ UNION ALL SELECT 'pg16', (current_setting('server_version_num')::int/10000=16)::int
+ UNION ALL SELECT 'game_hour',extract(hour from to_timestamp(game))::int FROM clock
+ UNION ALL SELECT 'game_minute',extract(minute from to_timestamp(game))::int FROM clock
+ UNION ALL SELECT 'rate',speed FROM clock
+ UNION ALL SELECT 'shift_start',(rules->>'shift_start_hour')::int FROM clock
+ UNION ALL SELECT 'shift_end',(rules->>'shift_end_hour')::int FROM clock
+ UNION ALL SELECT 'lunch_minutes',(rules->>'lunch_minutes')::int FROM clock
+ UNION ALL SELECT 'absence_seconds',(rules->>'absence_seconds')::int FROM clock
+ UNION ALL SELECT 'night',count(*) FROM nights WHERE :t>=first AND (:t-first)%period <duration
+ UNION ALL SELECT 'night_left_s',coalesce(max(duration-(:t-first)%period),0) FROM nights WHERE :t>=first AND (:t-first)%period<duration
+)
+SELECT json_object_agg(k, v ORDER BY k) FROM metrics;
+ROLLBACK;
