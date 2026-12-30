@@ -86,8 +86,11 @@ function checkPresenceReplay(Connection $db, string $token, int $site, int $fore
         economyCheck($status === 200 && $first->changed_node_ids === [$site] && $first->current->revision === 2
             && $first->current->node_id === null && $first->current->journey->target_node_id === $site
             && $first->current->journey->target_node_name !== null, 'departure identifies its destination and the new revision');
+        // The fixture can finish in one second. Keep it in transit until the explicit arrival below.
+        $db->createCommand()->update('world_presence', ['walk_arrives_at' => time() + 300], ['user_id' => 9001])->execute();
         [$status, , $walking] = fixtureApiRequest('GET', "v1/world/nodes/$site/presence", $token);
-        economyCheck($status === 200 && $walking->current->map_path === [], 'a journey is not arrival at its target');
+        economyCheck($status === 200 && $walking->current->node_id === null && $walking->current->journey->target_node_id === $site
+            && $walking->current->map_path === [], 'a journey is not arrival at its target');
         $stored = $receipt->scalar($db);
         $snapshot = json_decode($stored, false, 512, JSON_THROW_ON_ERROR);
         $snapshot->current->node_name = null;
