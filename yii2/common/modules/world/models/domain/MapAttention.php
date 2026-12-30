@@ -23,7 +23,10 @@ final readonly class MapAttention
         if ($db->schema->getTableSchema('world_market_trade') && $db->schema->getTableSchema('world_npc_market')) {
             $sales = (new Query())->select('market_id')->from('world_market_trade')
                 ->where(['user_id'=>$user,'direction'=>'sell'])->andWhere(['between','created_at',$now-self::SALE_WINDOW,$now]);
-            $markets = NpcMarket::locations(true)->select('n.id')->andWhere(['m.id'=>$sales,'n.id'=>$branch])->andWhere(['n.id'=>$visible]);
+            // Resolve the seller's distinct, open counters before joining both visibility trees.
+            $sold = NpcMarket::locations(true)->select('n.id')->andWhere(['m.id'=>$sales])->distinct();
+            $markets = (new Query())->select('sold.id')->from(['sold'=>$sold])
+                ->where(['sold.id'=>$branch])->andWhere(['sold.id'=>$visible]);
             foreach ($markets->column($db) as $id) $own[$id]['sold'] = true;
         }
         $ids = $owned->column($db);
