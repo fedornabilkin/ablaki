@@ -144,8 +144,8 @@ final class AutomationWork
         }
         foreach ($materials as $item) {
             if (!$item['active'] || $item['kind'] !== 'material') throw new GameError('ITEM_REPAIR_UNAVAILABLE','Материалы для ремонта недоступны.');
-            $denominator = 2 * (int)$current['max_durability'] * (int)$recipe['output_quantity'];
-            $inventory->change($user, $item, -intdiv((int)$item['item_quantity'] * $damage + $denominator - 1, $denominator));
+            $inventory->change($user, $item, -\common\modules\world\modules\craft\models\domain\ToolService::portion(
+                (int)$item['item_quantity'], $damage, (int)$current['max_durability'], (int)$recipe['output_quantity']));
         }
         foreach ($equipment as $tool) $wear->use($tool['instance_id'],1,1,$tool['is_station']);
         $wear->restore((int)$unit['instance_id'], $damage, time());

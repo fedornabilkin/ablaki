@@ -365,6 +365,9 @@ GET	v1/world/square	world/api-node/square	GET	public
 GET	v1/world/storage/<id:\d+>	world/api-storage/storage	GET	bearer
 POST	v1/world/storage/chest-repair	world/api-storage/chest-repair	*	bearer
 POST	v1/world/storage/chest-repair-preview	world/api-storage/chest-repair-preview	*	bearer
+GET	v1/world/storage/tool-repairs	world/api-storage/tool-repairs	*	bearer
+POST	v1/world/storage/tool-repair-preview	world/api-storage/tool-repair-preview	*	bearer
+POST	v1/world/storage/tool-repair	world/api-storage/tool-repair	*	bearer
 POST	v1/world/storage/recover	world/api-storage/recover	*	bearer
 GET	v1/world/storage/recovery	world/api-storage/recovery	*	bearer
 POST	v1/world/storage/recovery-preview	world/api-storage/recovery-preview	*	bearer

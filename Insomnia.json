@@ -6264,6 +6264,41 @@
       "_type": "request"
     },
     {
+      "_id": "req_0afd8528815b6117841d7dcb40ce3394",
+      "parentId": "fld_6a0f4d7f3b2b693a24b6da34644c8406",
+      "modified": 1791009594237,
+      "created": 1791009594237,
+      "url": "{{ _.baseUrl }}/v1/world/storage/tool-repair-preview",
+      "name": "POST /world/storage/tool-repair-preview",
+      "description": "Ремонт в мастерской бота. Выберите свой экземпляр инструмента и проверьте материалы и стоимость до подтверждения.",
+      "method": "POST",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"node_id\": {{ _.world_node_id }},\n  \"instance_id\": 1\n}"
+      },
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.bearer }}",
+        "disabled": false
+      },
+      "metaSortKey": 195,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
+    },
+    {
       "_id": "req_fa738abab8f52fc3e02f2f951d54346b",
       "parentId": "fld_6a0f4d7f3b2b693a24b6da34644c8406",
       "modified": 1791009594237,
@@ -6289,6 +6324,41 @@
         "disabled": false
       },
       "metaSortKey": 195,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
+    },
+    {
+      "_id": "req_96d65885c7bd63bd1513c65c528048d2",
+      "parentId": "fld_6a0f4d7f3b2b693a24b6da34644c8406",
+      "modified": 1791009594237,
+      "created": 1791009594237,
+      "url": "{{ _.baseUrl }}/v1/world/storage/tool-repair",
+      "name": "POST /world/storage/tool-repair",
+      "description": "Ремонт в мастерской бота. Выберите свой экземпляр инструмента и проверьте материалы и стоимость до подтверждения.",
+      "method": "POST",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"node_id\": {{ _.world_node_id }},\n  \"instance_id\": 1,\n  \"request_key\": \"{{ _.world_request_key }}\",\n  \"quote_id\": \"{{ _.world_quote_id }}\",\n  \"expected_revisions\": {{ _.world_expected_revisions }}\n}"
+      },
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        }
+      ],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.bearer }}",
+        "disabled": false
+      },
+      "metaSortKey": 196,
       "isPrivate": false,
       "settingStoreCookies": true,
       "settingSendCookies": true,
@@ -6499,6 +6569,38 @@
         "disabled": false
       },
       "metaSortKey": 202,
+      "isPrivate": false,
+      "settingStoreCookies": true,
+      "settingSendCookies": true,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
+    },
+    {
+      "_id": "req_cab0a64cf93657f668965a5b3358e0d6",
+      "parentId": "fld_ce310f1bb1863c01c306f90572a85b6a",
+      "modified": 1791009594237,
+      "created": 1791009594237,
+      "url": "{{ _.baseUrl }}/v1/world/storage/tool-repairs",
+      "name": "GET /world/storage/tool-repairs",
+      "description": "Ремонт в мастерской бота. Выберите свой экземпляр инструмента и проверьте материалы и стоимость до подтверждения.",
+      "method": "GET",
+      "body": {},
+      "parameters": [
+        {
+          "name": "node_id",
+          "value": "{{ _.world_node_id }}"
+        }
+      ],
+      "headers": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.bearer }}",
+        "disabled": false
+      },
+      "metaSortKey": 203,
       "isPrivate": false,
       "settingStoreCookies": true,
       "settingSendCookies": true,

@@ -335,6 +335,9 @@ world	GET	v1/world/square	200	object id:integer name:string city_id:integer city
 world	GET	v1/world/storage/<id:\d+>	200	object storage:object items:list slots:list container:null location:object _meta:object server_time:integer writable:boolean	-
 world	POST	v1/world/storage/chest-repair	422	object code:string message:string details:object	INVALID_ID
 world	POST	v1/world/storage/chest-repair-preview	422	object code:string message:string details:object	INVALID_ID
+world	GET	v1/world/storage/tool-repairs	422	object code:string message:string details:object	INVALID_ID
+world	POST	v1/world/storage/tool-repair-preview	422	object code:string message:string details:object	INVALID_ID
+world	POST	v1/world/storage/tool-repair	422	object code:string message:string details:object	INVALID_ID
 world	POST	v1/world/storage/recover	422	object code:string message:string details:object	INVALID_ID
 world	GET	v1/world/storage/recovery	200	object items:list recovery_storage_id:null writable:boolean _meta:object server_time:integer	-
 world	POST	v1/world/storage/recovery-preview	422	object code:string message:string details:object	INVALID_ID
