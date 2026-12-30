@@ -8,6 +8,8 @@ return array_merge([
     'POST v1/world/activity/absence/read' => 'world/activity-api/absence-read',
     'GET v1/world/activity' => 'world/activity-api/index',
     'GET v1/world/atlas' => 'world/activity-api/atlas',
+    // A pre-atlas release cannot silently answer this URL with an unverified address.
+    'GET v1/world/atlas/chronicle' => 'world/activity-api/chronicle',
     'GET v1/world/chronicle' => 'world/activity-api/chronicle',
     'POST v1/world/objects/<id:\d+>/starter-reserve' => 'world/start-api/reserve',
     'GET v1/world/economy' => 'world/economy-api/index',

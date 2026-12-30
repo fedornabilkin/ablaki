@@ -18,8 +18,9 @@ if (process.argv[2] === 'realtime/serve') {
     if (request.action === 'auth') data = { user: Number(request.token) };
     if (request.action === 'chronicle') {
       const items = [];
-      if (request.after < 5) items.push({ id: 'public:object' });
-      if (high === 6 && request.after < 6) items.push({ id: 'new:object' });
+      if (request.after === 2) items.push({ id: 'legacy:object', node_id: 52, world_id: 1 });
+      if (request.after < 5) items.push({ id: 'public:object', node_id: 1, world_id: 1, map_node_id: null });
+      if (high === 6 && request.after < 6) items.push({ id: 'new:object', node_id: 4, world_id: 1, map_node_id: 4 });
       data = { items, cursor: high, reset: false };
     }
     if (request.action === 'object') {
@@ -59,7 +60,9 @@ if (process.argv[2] === 'realtime/serve') {
     const read = async () => JSON.parse((await messages.next()).value[0]);
     await once(ws, 'open');
     ws.send(JSON.stringify(token ? { op: 'auth', token } : { op: 'guest' }));
-    assert.equal((await read()).ready, true);
+    const greeting = await read();
+    assert.equal(greeting.ready, true);
+    assert.equal(greeting.public_chronicle, 2);
     return { ws, read };
   }
   const observer = await connect();
@@ -77,24 +80,26 @@ if (process.argv[2] === 'realtime/serve') {
   assert.equal(await count(), 1);
   secondTab.ws.close();
   assert.equal(await count(), 0);
+  observer.ws.send(JSON.stringify({ op: 'sub', key: 12, channel: 'chronicle', after: 2 }));
+  assert.deepEqual(await observer.read(), { key: 12, revoked: true });
   observer.ws.send(JSON.stringify({ op: 'sub', key: 2, channel: 'chronicle', after: 3 }));
   const story = await observer.read();
   assert.equal(story.key, 2);
-  assert.deepEqual(story.data.items, [{ id: 'public:object' }]);
+  assert.deepEqual(story.data.items, [{ id: 'public:object', node_id: 1, world_id: 1, map_node_id: null }]);
   observer.ws.send(JSON.stringify({ op: 'unsub', key: 2 }));
   observer.ws.send(JSON.stringify({ op: 'sub', key: 3, channel: 'chronicle', after: 5 }));
   assert.deepEqual((await observer.read()).data.items, []);
   const hint = dgram.createSocket('udp4');
   try {
     hint.send('changed', port, '127.0.0.1');
-    assert.deepEqual((await observer.read()).data.items, [{ id: 'new:object' }]);
+    assert.deepEqual((await observer.read()).data.items, [{ id: 'new:object', node_id: 4, world_id: 1, map_node_id: 4 }]);
   } finally { hint.close(); }
   const resumed = await connect();
   resumed.ws.send(JSON.stringify({ op: 'sub', key: 1, channel: 'chronicle', after: 6 }));
   assert.deepEqual((await resumed.read()).data.items, []);
   const missed = await connect();
   missed.ws.send(JSON.stringify({ op: 'sub', key: 1, channel: 'chronicle', after: story.data.cursor }));
-  assert.deepEqual((await missed.read()).data.items, [{ id: 'new:object' }]);
+  assert.deepEqual((await missed.read()).data.items, [{ id: 'new:object', node_id: 4, world_id: 1, map_node_id: 4 }]);
   const player = await connect('3');
   player.ws.send(JSON.stringify({ op: 'sub', key: 1, channel: 'object', node: 3, after: 6 }));
   assert.deepEqual((await player.read()).data.items, []);

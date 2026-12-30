@@ -161,6 +161,7 @@ world	POST	v1/world/builds/<id:\d+>/stop	422	object code:string message:string d
 world	GET	v1/world/builds/active	200	object build:null	-
 world	GET	v1/world/casino	404	object code:string message:string details:object	CASINO_UNAVAILABLE
 world	GET	v1/world/atlas	200	object path:list items:list cells:list	-
+world	GET	v1/world/atlas/chronicle	200	object items:list spotlight:null next_cursor:null cursor:integer reset:boolean stream_enabled:boolean server_time:integer	-
 world	GET	v1/world/chronicle	200	object items:list spotlight:null next_cursor:null cursor:integer reset:boolean stream_enabled:boolean server_time:integer	-
 world	GET	v1/world/crops	200	object items:list _meta:object	-
 world	POST	v1/world/crops/publish	422	object code:string message:string details:object	INVALID_CROP

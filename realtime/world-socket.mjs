@@ -115,7 +115,13 @@ const publicReads = new Map();
 function readChronicle(after) {
   let page = publicReads.get(after);
   if (!page) {
-    page = rpc('chronicle', { after }).finally(() => publicReads.delete(after));
+    page = rpc('chronicle', { after }).then(data => {
+      // A gateway restarted against an older PHP bridge must not forward
+      // unprojected source IDs, even on replay. Other channels stay online.
+      if (data.items.some(item => !Number.isSafeInteger(item.node_id) || item.node_id < 1
+        || (item.map_node_id === null ? item.node_id !== item.world_id : item.node_id !== item.map_node_id))) throw 403;
+      return data;
+    }).finally(() => publicReads.delete(after));
     publicReads.set(after, page);
   }
   return page;
@@ -172,14 +178,14 @@ sockets.on('connection', ws => {
       const m = JSON.parse(raw.toString());
       if (!c.user && !c.guest) {
         if (m.op === 'guest' && !c.authenticating) {
-          c.guest = true; clearTimeout(deadline); send(c, { ready: true }); return;
+          c.guest = true; clearTimeout(deadline); send(c, { ready: true, public_chronicle: 2 }); return;
         }
         if (m.op !== 'auth' || c.authenticating || typeof m.token !== 'string' || !m.token.length || m.token.length > 4096) { ws.close(1008); return; }
         c.authenticating = true;
         const identity = await rpc('auth', { token: m.token });
         if (!clients.has(c)) return;
         if ([...clients].filter(other => other.user === identity.user).length >= 12) { ws.close(1013); return; }
-        c.token = m.token; c.user = identity.user; clearTimeout(deadline); send(c, { ready: true }); void publishOnline(); return;
+        c.token = m.token; c.user = identity.user; clearTimeout(deadline); send(c, { ready: true, public_chronicle: 2 }); void publishOnline(); return;
       }
       if (c.guest && !(m.op === 'unsub' || (m.op === 'sub' && publicChannels.has(m.channel)))) { ws.close(1008); return; }
       if (m.op === 'pulse') {

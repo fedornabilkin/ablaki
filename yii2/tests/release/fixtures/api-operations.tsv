@@ -191,6 +191,7 @@ POST	v1/world/builds/<id:\d+>/stop	world/build-api/stop	POST	bearer
 GET	v1/world/builds/active	world/build-api/active	GET	bearer
 GET	v1/world/casino	world/api-node/casino	GET	bearer
 GET	v1/world/atlas	world/activity-api/atlas	GET	public
+GET	v1/world/atlas/chronicle	world/activity-api/chronicle	GET	public
 GET	v1/world/chronicle	world/activity-api/chronicle	GET	public
 GET	v1/world/crops	world/api-cultivation/crops	*	bearer
 POST	v1/world/crops/publish	world/api-cultivation/crop-publish	*	bearer

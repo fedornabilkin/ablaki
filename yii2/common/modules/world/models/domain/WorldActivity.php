@@ -291,11 +291,10 @@ class WorldActivity
                 // A public fact is not a grant to navigate to its source.
                 $allowed = isset($targets[$origin]) && ($story['node_id'] ?? null) === $origin;
                 $items[$index]['map_node_id'] = $allowed ? $origin : null;
-                // Before the map migration the readable active world is already
-                // identified by world_id. Preserve that root fact, not a link.
-                if (!$allowed && ($origin !== $world || ($story['node_id'] ?? null) !== $world)) {
-                    unset($items[$index]['node_id']);
-                }
+                // Released tabs require a positive node_id even for plain text.
+                // Scope it to the readable world, never the hidden origin.
+                // Only map_node_id grants a link. Stored events are untouched.
+                if (!$allowed) $items[$index]['node_id'] = $world;
             }
         }
         $last = $rows ? (int)end($rows)['id'] : $high;

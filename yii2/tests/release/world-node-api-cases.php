@@ -104,6 +104,8 @@ function checkWorldNodeViews(string $token, int $site, int $forest, bool $owner,
         foreach (['POST', 'PATCH', 'DELETE'] as $method) {
             economyCheck(in_array(fixtureApiRequest($method, 'v1/world/atlas', null)[0], [404, 405], true),
                 "public map rejects $method");
+            economyCheck(in_array(fixtureApiRequest($method, 'v1/world/atlas/chronicle', null)[0], [404, 405], true),
+                "public chronicle rejects $method");
         }
         economyCheck(fixtureApiRequest('POST', "v1/world/nodes/$site/presence", null)[0] === 401
             && fixtureApiRequest('GET', "v1/world/nodes/$site/navigation", null)[0] === 401,

@@ -24,7 +24,7 @@ function checkPublicPlacement(int $site, int $child): void
         $plain = static function () use ($latest) {
             $entry = $latest();
             economyCheck(array_key_exists('map_node_id', $entry) && $entry['map_node_id'] === null
-                && !isset($entry['node_id']) && $entry['node_name'] === 'Открытая площадка', 'unmapped story is text only');
+                && $entry['node_id'] === $entry['world_id'] && $entry['node_id'] > 0 && $entry['node_name'] === 'Открытая площадка', 'unmapped story is text only');
         };
         $denied = static function ($id) use ($atlas) {
             try { $atlas->page($id); }

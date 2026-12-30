@@ -216,6 +216,8 @@ function checkAbsenceApi(Connection $db, int $site, int $user): void
     economyCheck(fixtureApiRequest('GET', 'v1/world/chronicle', null, ['cursor' => 'bad'])[0] === 422,
         'the public chronicle rejects an invalid cursor');
     $chronicle = worldRead('chronicle', null);
+    $atlasFeed = worldRead('atlas/chronicle', null);
+    economyCheck(worldFields($atlasFeed) == worldFields($chronicle), 'new and legacy public feeds share safe data and cursors');
     $publicItem = array_column($chronicle->items, null, 'id')[$event->id];
     economyCheck($publicItem->map_node_id === $site && !property_exists($item, 'map_node_id'),
         'only the public projection adds a verified atlas target');

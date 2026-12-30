@@ -53,7 +53,7 @@ try {
             'the garden action still refers to the exact bed reached by the bot');
         economyCheck(count($story) === 1 && $story[0]['actor'] === ['id'=>$bot,'name'=>'bot']
             && $story[0]['node_name'] === $payload['node_name'], 'visitors see the bot named on its public garden action');
-        economyCheck(!array_key_exists('node_id', $story[0]) && $story[0]['map_node_id'] === null,
+        economyCheck($story[0]['node_id'] === $world && $story[0]['node_id'] !== $payload['node_id'] && $story[0]['map_node_id'] === null,
             'a garden bed is not a public atlas target and exposes no bed ID');
     } finally { $emptyWorld->rollBack(); Clock::$at=$start; }
     $engine->discover();
