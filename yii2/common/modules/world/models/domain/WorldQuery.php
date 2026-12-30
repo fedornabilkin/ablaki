@@ -166,7 +166,6 @@ class WorldQuery
         $ids = array_column($rows, 'id');
         $templateCodes = $this->templateCodes($rows);
         $mapKinds = self::templateMapKinds();
-        $marketNodes = $this->db->schema->getTableSchema('world_npc_market') && isset(EconomyRuntime::current($this->db)['profile']['market']) ? NpcMarket::locations(true)->select('n.id')->andWhere(['n.id' => $ids])->column($this->db) : [];
         $owners = \common\services\user\PublicProfile::identities($this->db, array_column($rows, 'owner_user_id'));
         $lodging = null;
         if ($this->db->schema->getTableSchema('world_lodging_interval') && $this->db->schema->getTableSchema('world_housing_interval')) {
@@ -175,11 +174,21 @@ class WorldQuery
         }
         $commonModel = isset($this->db->schema->getTableSchema('world_node')->columns['hierarchy_level']);
         $purchasedRooms = [];
+        $roles = (new NpcInfrastructure($this->db))->managedRoles($rows, ['inn', 'workshop', 'source']);
+        // Cheap filter only. The authoritative checks on the live counter still run below.
+        $counters = [];
+        $hasDepot = false;
         $byType = $plotTemplates = [];
         foreach ($rows as $row) {
             $byType[$row['node_type']][] = $row['id'];
             if ($row['node_type'] === 'PLOT' && !empty($row['template_id'])) $plotTemplates[$row['id']] = $row['template_id'];
+            if ($row['node_type'] === 'BUILDING' && ($row['building_kind'] ?? null) === 'market') $counters[] = $row['id'];
+            if ($row['code'] === 'npc-bot-warehouse') $hasDepot = true;
         }
+        $trade = ($counters || $hasDepot) && $this->db->schema->getTableSchema('world_npc_market')
+            && isset(EconomyRuntime::current($this->db)['profile']['market']);
+        $marketNodes = $trade && $counters
+            ? NpcMarket::locations(true)->select('n.id')->andWhere(['n.id' => $counters])->column($this->db) : [];
         if (!$commonModel && !empty($byType['ROOM']) && $this->db->schema->getTableSchema('world_premises_purchase')) {
             $purchasedRooms = (new Query())->select(['room_id' => 'p.room_id', 'building_name' => 'b.name'])->from(['p' => 'world_premises_purchase'])
                 ->innerJoin(['b' => 'world_node'], '[[b.id]]=[[p.building_id]]')->where(['p.room_id' => $byType['ROOM']])->indexBy('room_id')->all($this->db);
@@ -251,9 +260,9 @@ class WorldQuery
             $owned = $this->policy->owns($row);
             $settings = json_decode($row['settings_json'] ?? '{}', true);
             if (!is_array($settings)) $settings = [];
-            $publicInn = ($settings['npc_role'] ?? null) === 'inn' && (new NpcInfrastructure($this->db))->managed($row, ['inn']);
+            $role = $roles[$row['id']] ?? null;
             $template = $templateCodes[$row['template_id'] ?? 0] ?? null;
-            $detail = $view->forNode($row, $details[$row['id']] ?? [], $owned, $settings, $publicInn, $template);
+            $detail = $view->forNode($row, $details[$row['id']] ?? [], $owned, $settings, $role === 'inn', $template);
             $kind = $mapKinds[$template] ?? null;
             if (isset($shelters[$row['id']]) || ($detail['building_kind'] ?? null) === 'shelter') $kind = 'shelter';
             if ($kind !== null) $detail['map_kind'] = $kind;
@@ -279,10 +288,9 @@ class WorldQuery
             }
             if ($commonModel && $template === 'small-greenhouse') $dto['extensions'][] = 'farm_work';
             if ($row['code'] === Casino::CODE && ($settings['npc_role'] ?? null) === 'casino') $dto['extensions'][] = 'casino';
-            if (($settings['npc_role'] ?? null) === 'workshop' && (new NpcInfrastructure($this->db))->managed($row, ['workshop'])) $dto['extensions'][] = 'public_workspace';
-            if (($settings['npc_role'] ?? null) === 'source' && (new NpcInfrastructure($this->db))->managed($row, ['source'])) $dto['extensions'][] = 'public_work';
-            if ($row['code'] === 'npc-bot-warehouse' && $this->db->schema->getTableSchema('world_npc_market')
-                && isset(EconomyRuntime::current($this->db)['profile']['market']) && NpcMarket::depot($this->db, (int)$row['id'])) {
+            if ($role === 'workshop') $dto['extensions'][] = 'public_workspace';
+            if ($role === 'source') $dto['extensions'][] = 'public_work';
+            if ($trade && $row['code'] === 'npc-bot-warehouse' && NpcMarket::depot($this->db, (int)$row['id'])) {
                 $dto['extensions'][] = 'depot_trade';
             }
             if (in_array($row['id'], $marketNodes)) $dto['extensions'][] = 'market';

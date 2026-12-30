@@ -175,6 +175,7 @@ require_once $yiiRoot . '/console/world-migrations/m261201_150000_world_travel.p
 (new m261201_150000_world_travel(['db' => $db]))->up();
 $view = new WorldQuery($db, new WorldAccessPolicy(35001));
 require_once __DIR__ . '/fixtures/world-tree.php';
+require __DIR__ . '/navigation-batch.php';
 $onMap = FixtureNavigationVisitor::rows($view->snapshot($city));
 economyCheck(in_array($building, $onMap[$city]->childIds, true) && in_array('market', $onMap[$building]->extensions, true)
     && !in_array('market', $view->node($city)['extensions'], true), 'the market is a public child of the city with its own trade panel');
@@ -220,6 +221,19 @@ $state = $service->listing($city, 35001); $sell = $state['sell']['items'][0];
 $sellInput = array_replace($input, ['direction' => 'sell', 'inventory_id' => $sell['inventory_id'], 'unit_price_cr' => $sell['prices']['sell_cr']]);
 $beforeFunds = $npcTotal(); $result = $trade(35001, $sellInput);
 economyCheck(Money::parse($beforeFunds)->subtract(Money::parse($npcTotal()))->decimal() === $sell['prices']['sell_burn_cr'], 'buyback burns only the disclosed fee, funded by the bot');
+(static function ($db, $city, $building) {
+    $lights = new \common\modules\world\models\domain\MapAttention($db);
+    $sold = static fn($user, $now) => in_array('sold',
+        array_column($lights->read($city, $user, $now), 'own', 'id')[$building] ?? [], true);
+    $now = time();
+    economyCheck($sold(35001, $now) && !$sold(35002, $now) && !$sold(35001, $now + 86401),
+        'only the seller has a current market signal, which expires after a day');
+    $tx = $db->beginTransaction();
+    try {
+        $db->createCommand()->update('world_node', ['visibility'=>'private'], ['id'=>$building])->execute();
+        economyCheck(!$sold(35001, $now), 'a sale cannot reveal a hidden counter');
+    } finally { $tx->rollBack(); }
+})($db, $city, $building);
 require_once $yiiRoot . '/console/world-migrations/m261130_120000_world_activity.php';
 (new m261130_120000_world_activity(['db' => $db]))->up();
 $journal = new WorldActivity($db);
