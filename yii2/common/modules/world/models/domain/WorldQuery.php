@@ -144,7 +144,7 @@ class WorldQuery
         return $kinds;
     }
 
-    private function mapKinds(array $visibleRows): array
+    public function mapKinds(array $visibleRows): array
     {
         $templates = array_values(array_unique(array_filter(array_column($visibleRows, 'template_id'))));
         if (!$templates) return [];
