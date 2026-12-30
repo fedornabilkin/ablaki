@@ -24,6 +24,10 @@ final class MarketController extends CoreController
         }
         $input = ['city_id' => $this->id($id), 'direction' => $body['direction'], 'quantity' => $body['quantity'],
             'inventory_id' => $this->id($body['inventory_id'] ?? null), 'profile_version' => $body['profile_version'], 'unit_price_cr' => $body['unit_price_cr']];
+        if (array_key_exists('stock_revision', $body) || array_key_exists('item_id', $body)) {
+            $input['stock_revision'] = $this->id($body['stock_revision'] ?? null);
+            $input['item_id'] = $this->id($body['item_id'] ?? null);
+        }
         return $this->command('world.market.trade', $input, fn(string $operation): array => (new NpcMarket(Yii::$app->db))->trade((int)Yii::$app->user->id, $input, $operation));
     }
 }

@@ -274,4 +274,36 @@ if ($db->driverName !== 'sqlite') {
     economyCheck(count(array_filter($results, static fn($r) => $r === 'ok')) === 1 && (int)(new Query())->from('world_market_trade')->count('*', $db) === $receipts + 1, 'two simultaneous buyers: only one gets the last item and one receipt');
     economyCheck(Money::parse($before)->subtract(Money::parse($npcTotal()))->decimal() === $offer['prices']['delivery_cr'], 'race loser pays nothing; one delivery fee is burned');
 }
+
+$newBuyer(35003);
+$beforeFunds = $npcTotal();
+$depot = (int)$warehouse['node_id'];
+$seedStone([$warehouse['id']=>2]);
+$direct = $service->listing($depot, 35003);
+$lot = array_column($direct['buy']['items'], null, 'item_code')['classic-stone'];
+economyCheck($direct['market']['direct'] && in_array('depot_trade', $view->node($depot)['extensions'])
+    && $lot['prices']['delivery_cr'] === '0.0000'
+    && Money::parse($lot['prices']['buy_cr'])->add(Money::parse($offer['prices']['delivery_cr']))->decimal() === $offer['prices']['buy_cr']
+    && $lot['prices']['sell_cr'] === $offer['prices']['sell_cr']
+    && Money::parse($lot['prices']['buy_cr'])->compare(Money::parse($lot['prices']['sell_cr'])) > 0,
+    'direct warehouse removes delivery only, no round-trip profit');
+$order = array_replace($input, ['city_id'=>$depot, 'inventory_id'=>$lot['inventory_id'], 'stock_revision'=>$lot['revision'],
+    'item_id'=>$lot['item_id'], 'unit_price_cr'=>$lot['prices']['buy_cr']]);
+economyReject(static fn() => $trade(35003, $order), 'MARKET_VISIT_REQUIRED');
+Command::run(35003, bin2hex(random_bytes(16)), 'world.presence.visit', ['node_id'=>$depot],
+    static fn($op) => $presence->visit(35003, $depot, 0, false, operation: $op));
+$db->createCommand()->update('world_presence', ['walk_arrives_at'=>time()], ['user_id'=>35003])->execute();
+economyReject(static fn() => $trade(35003, array_replace($order, ['unit_price_cr'=>$offer['prices']['buy_cr']])), 'MARKET_PRICE_CHANGED');
+$key = bin2hex(random_bytes(16));
+$receipt = $trade(35003, $order, $key);
+economyCheck($receipt === $trade(35003, $order, $key) && $stock($warehouse['id']) === 1 && $npcTotal() === $beforeFunds, 'direct pickup debits once with no delivery burn');
+economyReject(static fn() => $trade(35003, $order), 'MARKET_STOCK_CHANGED');
+$sell = array_column($service->listing($depot,35003)['sell']['items'],null,'item_code')['classic-stone'];
+$trade(35003, array_replace($order, ['direction'=>'sell','inventory_id'=>$sell['inventory_id'], 'stock_revision'=>$sell['revision'],'unit_price_cr'=>$sell['prices']['sell_cr']]));
+economyCheck($stock($warehouse['id']) === 2, 'buyback goes into the real warehouse');
+$tx = $db->beginTransaction();
+$db->createCommand()->update('world_node', ['settings_json'=>'{"allow_sales":false}'], ['id'=>$depot])->execute();
+economyCheck(NpcMarket::depot($db,$depot) === null, 'disabled local sales revoke the deal');
+$tx->rollBack();
+
 echo "NPC market checks passed.\n";
