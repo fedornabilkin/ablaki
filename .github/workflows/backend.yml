@@ -11,7 +11,7 @@ name: Atlas guest smoke
 permissions: {}
 jobs:
   guest:
-    if: github.ref == 'refs/heads/audit/12-atlas-public-smoke'
+    if: github.ref == 'refs/heads/audit/19-atlas-public-smoke'
     name: Verify published SPA, atlas, archive, API and socket route
     runs-on: ubuntu-22.04
     timeout-minutes: 3
@@ -39,22 +39,35 @@ jobs:
           page,mime=fetch('/world/camp')
           assert mime=='text/html'
           entry=re.search(rb'src="(/assets/index-[0-9a-zA-Z_-]+\.js)"',page)[1].decode()
-          for url in ['/','/world/nodes/1','/world/atlas/1']:
+          for url in ['/','/world/nodes/1','/world/atlas/1','/world/character','/world/workspace/inventory','/world/workspace/recipes','/archive']:
               assert entry.encode() in fetch(url)[0]
           bundle,mime=fetch(entry)
           assert 'javascript' in mime
           print('ATLAS_PUBLIC',version,entry,hashlib.sha256(bundle).hexdigest())
-          for name in ['WorldAtlas','WorldPage']:
-              asset=re.search(name+r'-[a-zA-Z0-9_-]{8}\.js',bundle.decode())
+          sources=bundle.decode()
+          for name in ['WorldAtlas','WorldPage','PageArchive','PlayerPage','WorldHeroFinances','AtlasStorageDialog','AtlasBudgetDialog']:
+              asset=re.search(name+r'-[a-zA-Z0-9_-]{8}\.js',sources)
               assert asset
               data,mime=fetch('/assets/'+asset[0])
               assert 'javascript' in mime and len(data)>100
+              sources+=' '+data.decode()
+              if name=='AtlasStorageDialog':
+                  assert 'Перенос вещей' in data.decode()
               print('ATLAS_CHUNK',asset[0],len(data))
+          for name in ['WorldAtlas','PlayerPage','AtlasStorageDialog']:
+              asset=re.search(name+r'-[a-zA-Z0-9_-]{8}\.css',sources)
+              assert asset
+              data,mime=fetch('/assets/'+asset[0])
+              assert mime=='text/css' and len(data)>100
+              print('ATLAS_CSS',asset[0],len(data))
           if os.environ.get('PREVIOUS'):
               path,digest=os.environ['PREVIOUS'].split(',')
               assert re.fullmatch('/assets/index-[a-zA-Z0-9_-]{8}\\.js',path)
               assert hashlib.sha256(fetch(path)[0]).hexdigest()==digest
-              print('ATLAS_OLD_ENTRY matched')
+              for chunk in ('WorldAtlas-LS37HKKY.js','WorldPage-CvpeB4k1.js'):
+                  data,mime=fetch('/assets/'+chunk)
+                  assert 'javascript' in mime and len(data)>100
+              print('ATLAS_OLD_ENTRY matched; prior atlas and node available')
           assert 'users' in json.loads(fetch('/v1/stat',True)[0])
           assert isinstance(json.loads(fetch('/v1/world/chronicle',True)[0])['items'],list)
           fetch('/world-socket',status=426)
