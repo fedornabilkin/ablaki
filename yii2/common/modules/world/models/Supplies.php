@@ -25,9 +25,10 @@ final class Supplies
             if ($finite['gather_available']) {
                 try {
                     $plan = (new SupplyGrant(Node::getDb()))->plan($user, 'gather');
-                    $icons = array_column($finite['gather_items'], 'icon', 'item_id');
-                    $finite['gather_items'] = array_map(static function ($item) use ($icons) {
-                        return $item + ['icon' => $icons[$item['item_id']] ?? 'cube'];
+                    $details = array_column($finite['gather_items'], null, 'item_id');
+                    $finite['gather_items'] = array_map(static function ($item) use ($details) {
+                        $info = $details[$item['item_id']] ?? [];
+                        return $item + ['icon' => $info['icon'] ?? 'cube', 'description' => $info['description'] ?? ''];
                     }, $plan['items']);
                     $finite['gather_can_claim'] = true;
                 }

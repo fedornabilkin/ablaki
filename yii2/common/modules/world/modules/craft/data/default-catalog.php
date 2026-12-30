@@ -2,9 +2,10 @@
 // Versioned initial content. Import uses stable codes and never replaces inventories.
 $data=['version'=>1,'categories'=>[],'items'=>[],'stations'=>[],'recipes'=>[]];
 foreach (['wood'=>'Деревообработка','stone'=>'Каменное дело','metal'=>'Кузнечное дело','textile'=>'Ткачество','alchemy'=>'Алхимия'] as $code=>$name) $data['categories'][]=['code'=>'classic-'.$code,'name'=>$name,'description'=>'Классический крафт: '.$name];
-$item=function($code,$name,$category,$kind='material',$gather=0,$xp=0) use(&$data) {
+$descriptions = require __DIR__ . '/item-descriptions.php';
+$item=function($code,$name,$category,$kind='material',$gather=0,$xp=0) use(&$data,$descriptions) {
     $icons=['material'=>'cubes','tool'=>'hammer','station'=>'industry','equipment'=>'shield-halved','consumable'=>'flask','product'=>'cube'];
-    $data['items'][]=['code'=>'classic-'.$code,'name'=>$name,'description'=>$kind==='consumable'?'При использовании: +'.$xp.' опыта категории.':'Материал или изделие мастерской.','category'=>'classic-'.$category,'kind'=>$kind,'rarity'=>in_array($kind,['equipment','consumable'],true)?'uncommon':'common','icon'=>$icons[$kind],'stack_size'=>in_array($kind,['station','tool','equipment'],true)?10:100,'destroyable'=>1,'use_xp'=>$xp,'gather_quantity'=>$gather,'active'=>1];
+    $data['items'][]=['code'=>'classic-'.$code,'name'=>$name,'description'=>$kind==='consumable'?'При использовании: +'.$xp.' опыта категории.':$descriptions['classic-'.$code],'category'=>'classic-'.$category,'kind'=>$kind,'rarity'=>in_array($kind,['equipment','consumable'],true)?'uncommon':'common','icon'=>$icons[$kind],'stack_size'=>in_array($kind,['station','tool','equipment'],true)?10:100,'destroyable'=>1,'use_xp'=>$xp,'gather_quantity'=>$gather,'active'=>1];
 };
 foreach ([['log','Бревно','wood',20],['stone','Камень','stone',20],['clay','Глина','stone',10],['sand','Песок','stone',10],['ore','Железная руда','metal',12],['coal','Уголь','metal',12],['fibre','Волокно','textile',20],['hide','Шкура','textile',8],['herb','Лечебная трава','alchemy',12],['water','Вода','alchemy',12]] as $r) $item($r[0],$r[1],$r[2],'material',$r[3]);
 $recipe=function($code,$name,$category,$kind,$ingredients,$requires=[],$station=null,$tools=[],$cost=0,$level=1,$out=1,$xp=20,$useXp=0) use(&$data,$item) {

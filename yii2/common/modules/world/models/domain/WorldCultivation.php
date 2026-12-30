@@ -1,6 +1,8 @@
 <?php
 namespace common\modules\world\models\domain;
 
+use common\modules\world\modules\craft\models\domain\ItemDescription;
+
 use common\modules\world\models\Node;
 use common\modules\world\modules\craft\models\domain\CanonicalInventory;
 use common\modules\world\modules\craft\models\domain\CraftStorage;
@@ -96,7 +98,7 @@ class WorldCultivation
         if ($page < 1 || $page > 1000000 || mb_strlen($search, 'UTF-8') > 120) throw new GameError('INVALID_FILTER', 'Некорректный фильтр культур.', 422);
         return (new FinanceReadSnapshot($this->db))->run(function () use ($page, $search, $user) {
             $this->flags->requireFlag('world_read');
-            $query = (new Query())->select(['r.*', 'c.code', 'c.name', 'item_code' => 'i.code'])->from(['r' => 'world_crop_revision'])
+            $query = (new Query())->select(['r.*', 'c.code', 'c.name', 'item_code' => 'i.code', 'item_description' => 'i.description'])->from(['r' => 'world_crop_revision'])
                 ->innerJoin(['c' => 'world_crop'], '[[c.id]]=[[r.crop_id]]')
                 ->leftJoin(['i' => 'craft_item'], '[[i.id]]=[[r.yield_item_id]]')->where(['r.status' => 'published']);
             if ($user > 0 && IntroCropPolicy::used($this->db, $user) >= (EconomyRuntime::current($this->db)['profile']['intro_crop']['sow_limit'] ?? PHP_INT_MAX)) $query->andWhere(['<>', 'c.code', 'starter-carrot']);
@@ -104,7 +106,8 @@ class WorldCultivation
             $pagination = new ListPage($page);
             $total = (int)(clone $query)->count('*', $this->db); $items = [];
             foreach ($query->orderBy(['r.id' => SORT_DESC])->offset($pagination->offset())->limit(ListPage::SIZE)->all($this->db) as $row) {
-                $item = ['code' => $row['code'], 'name' => $row['name'], 'item_code' => $row['item_code']];
+                $item = ['code' => $row['code'], 'name' => $row['name'], 'item_code' => $row['item_code'],
+                    'description' => ItemDescription::text(['code' => $row['item_code'], 'description' => $row['item_description']])];
                 foreach (['id', 'crop_id', 'version', 'seed_item_id', 'yield_item_id', 'water_item_id', 'seed_quantity', 'yield_quantity', 'grow_seconds', 'water_quantity', 'water_interval_seconds', 'water_window_seconds', 'harvest_window_seconds'] as $key) $item[$key] = $row[$key] === null ? null : (int)$row[$key];
                 $items[] = $item;
             }

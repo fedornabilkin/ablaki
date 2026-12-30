@@ -1,6 +1,8 @@
 <?php
 namespace common\modules\world\models\domain;
 
+use common\modules\world\modules\craft\models\domain\ItemDescription;
+
 use common\modules\world\modules\economy\value\Money;
 
 /** Display fields only. Stock, reservations, spoilage and access are resolved by the caller. */
@@ -19,6 +21,7 @@ final class ResourceView
     public static function stock(array $item, int $available): array
     {
         return ['name' => $item['name'], 'icon' => $item['icon'], 'quantity' => $available]
+            + (array_key_exists('description', $item) ? ['description' => ItemDescription::text($item)] : [])
             + (isset($item['code']) ? ['item_code' => $item['code']] : []);
     }
 

@@ -1,6 +1,8 @@
 <?php
 namespace common\modules\world\models\domain;
 
+use common\modules\world\modules\craft\models\domain\ItemDescription;
+
 use common\modules\world\modules\craft\models\domain\CanonicalInventory;
 use common\modules\world\modules\craft\models\domain\CraftStorage;
 use common\modules\world\modules\craft\models\domain\StorageAccessPolicy;
@@ -72,7 +74,7 @@ class GardenHarvest
             $c = $this->context($garden, $user); $owner = (int)$c['node']['owner_user_id'] === $user; $now = time(); $items = [];
             $npc = $c['npc'];
             $profile = $npc ? EconomyRuntime::current($this->db) : null;
-            $rows = (new Query())->select(['i.*', 'l.harvested_at', 'l.spoiled_at', 'l.price', 'name' => 'd.name', 'icon' => 'd.icon', 'd.code', 'd.kind', 'd.storage_kind', 'd.active'])->from(['i' => 'craft_inventory'])
+            $rows = (new Query())->select(['i.*', 'l.harvested_at', 'l.spoiled_at', 'l.price', 'name' => 'd.name', 'icon' => 'd.icon', 'd.code', 'd.description', 'd.kind', 'd.storage_kind', 'd.active'])->from(['i' => 'craft_inventory'])
                 ->leftJoin(['l' => 'world_harvest_lot'], '[[l.inventory_id]]=[[i.id]]')->innerJoin(['d' => 'craft_item'], '[[d.id]]=[[i.item_id]]')
                 ->where(['i.storage_id' => $c['storage']['id']])->andWhere(['>', 'i.item_quantity', 0])->orderBy(['i.slot' => SORT_ASC])->all($this->db);
             foreach ($rows as $row) {
