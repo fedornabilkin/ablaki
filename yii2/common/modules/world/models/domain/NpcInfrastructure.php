@@ -30,12 +30,30 @@ final class NpcInfrastructure
     }
     public function managed(array $node, ?array $roles = null): bool
     {
-        $role = self::role($node);
-        if (!$role || ($roles !== null && !in_array($role, $roles, true))) return false;
-        $policy = $this->policy((int)$node['root_id']);
-        if (!$policy || (int)$policy['bot_user_id'] !== (int)$node['owner_user_id']) return false;
-        return (new Query())->from('user')->where(['id' => $policy['bot_user_id'], 'username' => 'bot'])->exists($this->db)
-            && (new Query())->from('world_node_closure')->where(['ancestor_id' => $policy['site_node_id'], 'descendant_id' => $node['id']])->exists($this->db);
+        return (bool)$this->managedRoles([$node], $roles);
+    }
+
+    /** @return array<int,string> Verified NPC roles keyed by visible node, scoped to this read only. */
+    public function managedRoles(array $nodes, ?array $roles = null): array
+    {
+        $worlds = [];
+        foreach ($nodes as $node) {
+            $role = self::role($node);
+            if (!$role || !isset($node['root_id'], $node['id'], $node['owner_user_id'])) continue;
+            if ($roles !== null && !in_array($role, $roles, true)) continue;
+            $worlds[(int)$node['root_id']][(int)$node['owner_user_id']][(int)$node['id']] = $role;
+        }
+        $result = [];
+        foreach ($worlds as $world => $candidates) {
+            $policy = $this->policy($world);
+            if (!$policy) continue;
+            $owned = $candidates[(int)$policy['bot_user_id']] ?? [];
+            if (!$owned || !(new Query())->from('user')->where(['id' => $policy['bot_user_id'], 'username' => 'bot'])->exists($this->db)) continue;
+            $ids = (new Query())->select('descendant_id')->from('world_node_closure')
+                ->where(['ancestor_id' => $policy['site_node_id'], 'descendant_id' => array_keys($owned)])->column($this->db);
+            foreach ($ids as $id) $result[$id] = $owned[$id];
+        }
+        return $result;
     }
     /** Standalone bot warehouses and mini-stores, including player-buildable storage outside the starter camp. */
     public static function saleStorages(): Query
