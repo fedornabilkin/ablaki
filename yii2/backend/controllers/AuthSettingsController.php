@@ -3,6 +3,8 @@ namespace backend\controllers;
 
 use common\services\auth\TelegramConfig;
 use common\services\auth\TelegramSettings;
+use common\services\auth\TelegramCampaign;
+use common\modules\world\support\GameError;
 use Yii;
 use yii\web\Controller;
 use yii\web\ForbiddenHttpException;
@@ -24,6 +26,16 @@ final class AuthSettingsController extends Controller
     public function actionIndex()
     {
         $settings = new TelegramSettings(Yii::$app->db);
+        $campaign = new TelegramCampaign(Yii::$app->db);
+        if (Yii::$app->request->isPost && Yii::$app->request->post('intent') === 'channel') {
+            try {
+                $campaign->save((int)Yii::$app->user->id, Yii::$app->request->post());
+                Yii::$app->session->setFlash('success', 'Кампания сохранена.');
+            } catch (GameError $error) {
+                Yii::$app->session->setFlash('error', $error->getMessage());
+            }
+            return $this->refresh();
+        }
         if (Yii::$app->request->isPost) {
             $enabled = Yii::$app->request->post('enabled');
             if (!in_array($enabled, ['0', '1'], true)) throw new BadRequestHttpException('Некорректное значение.');
@@ -32,6 +44,7 @@ final class AuthSettingsController extends Controller
             Yii::$app->session->setFlash('success', 'Настройки входа сохранены.');
             return $this->refresh();
         }
-        return $this->render('index', ['settings' => $settings->read(), 'available' => TelegramConfig::fromApplication()->available()]);
+        return $this->render('index', ['campaign'=>$campaign->current(), 'names'=>$campaign->names(),
+            'settings' => $settings->read(), 'available' => TelegramConfig::fromApplication()->available()]);
     }
 }

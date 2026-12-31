@@ -82,6 +82,13 @@ class ReleaseApi(unittest.TestCase):
         self.assertEqual(state, {'pending_migrations': [], 'php': cli_version, 'yii': locked_yii_version(),
                                  'postgresql_major': major})
 
+    def test_m261231_080000_telegram_channel(self):
+        self.cli('migrate', 'm261104_120000_telegram_auth')
+        for _ in range(2):
+            self.cli('migrate', 'm261231_080000_telegram_channel')
+            self.assertEqual(self.http('GET', '/auth/telegram/config', 200), {'telegram': {'enabled': False}})
+            self.http('POST', '/auth/telegram/channel-check', 401)
+
     def test_m261106_120000_telegram_settings(self):
         def config():
             return self.http('GET', '/auth/telegram/config', 200)

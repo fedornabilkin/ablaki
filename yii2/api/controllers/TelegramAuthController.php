@@ -6,6 +6,9 @@ use api\services\TelegramAccounts;
 use api\services\TelegramAuthService;
 use common\services\auth\AuthRateLimit;
 use common\services\auth\TelegramConfig;
+use common\services\auth\TelegramCampaign;
+use common\modules\world\models\domain\ChannelReward;
+use common\modules\world\support\GameError;
 use Yii;
 use yii\rest\Controller;
 use yii\web\BadRequestHttpException;
@@ -18,7 +21,7 @@ final class TelegramAuthController extends Controller
     protected function verbs()
     {
         return ['config' => ['GET'], 'identity' => ['GET'], 'start' => ['POST'], 'status' => ['POST'],
-            'complete' => ['POST'], 'cancel' => ['POST'], 'unlink' => ['POST'], 'bot-prepare' => ['POST'], 'bot-confirm' => ['POST'], 'bot-register' => ['POST']];
+            'complete' => ['POST'], 'cancel' => ['POST'], 'channel-check' => ['POST'], 'unlink' => ['POST'], 'bot-prepare' => ['POST'], 'bot-confirm' => ['POST'], 'bot-register' => ['POST']];
     }
 
     public function beforeAction($action)
@@ -29,7 +32,7 @@ final class TelegramAuthController extends Controller
         if (!parent::beforeAction($action)) return false;
         if ($action->id !== 'config') {
             if (str_starts_with($action->id, 'bot-')) $this->authenticateBot();
-            if (!in_array($action->id, ['bot-register', 'identity', 'unlink'], true) && !$this->config()->available()) throw new HttpException(503, 'Вход через Telegram пока недоступен.');
+            if (!in_array($action->id, ['bot-register', 'identity', 'unlink', 'channel-check'], true) && !$this->config()->available()) throw new HttpException(503, 'Вход через Telegram пока недоступен.');
             (new AuthRateLimit(Yii::$app->db))->hit('telegram.' . $action->id,
                 (string)Yii::$app->request->userIP, in_array($action->id, ['start', 'unlink'], true) ? 10 : 120);
         }
@@ -38,7 +41,10 @@ final class TelegramAuthController extends Controller
 
     public function actionConfig(): array
     {
-        return ['telegram' => ['enabled' => $this->config()->available()]];
+        $telegram = ['enabled' => $this->config()->available()];
+        $campaign = (new TelegramCampaign(Yii::$app->db))->active();
+        if ($campaign) $telegram['channel_url'] = $campaign['url'];
+        return ['telegram' => $telegram];
     }
 
     public function actionBotRegister(): array
@@ -56,7 +62,22 @@ final class TelegramAuthController extends Controller
         $user = $this->actor(true);
         return ['telegram' => $this->service()->identity((int)$user->id),
             'binding_history' => (new \common\services\auth\TelegramBindings(Yii::$app->db))->recentHistory((int)$user->id),
+            'channel_reward' => (new ChannelReward(Yii::$app->db))->state((int)$user->id),
             'world_reward' => (new \common\modules\world\models\domain\TelegramReward(Yii::$app->db))->state((int)$user->id)];
+    }
+
+    public function actionChannelCheck(): array
+    {
+        $user = $this->actor(true);
+        $body = Yii::$app->request->bodyParams;
+        if (!is_array($body) || array_diff(array_keys($body), ['version','revision'])) {
+            throw new BadRequestHttpException('Передайте только версию и редакцию кампании.');
+        }
+        try {
+            return (new ChannelReward(Yii::$app->db))->check((int)$user->id, $body);
+        } catch (GameError $error) {
+            throw new HttpException($error->status, $error->getMessage());
+        }
     }
 
     public function actionStart(): array

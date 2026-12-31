@@ -23,7 +23,7 @@ final class CommandTransaction implements CommandMiddleware
                 throw new GameError('SCHEMA_NOT_READY', 'Каталог ещё не подготовлен.', 503);
             }
 
-            if ($command->type === 'world.goal.claim' && ($command->payload['code'] ?? null) === 'telegram-link') {
+            if ($command->type === 'world.goal.claim' && in_array($command->payload['code'] ?? null, ['telegram-link', 'telegram-channel'], true)) {
                 (new \common\modules\world\models\domain\TelegramReward($this->db))->lockIdentity($command->userId);
             }
 
