@@ -112,9 +112,9 @@ def digest(path):
         for b in iter(lambda:f.read(131072),b''): h.update(b)
     return h.hexdigest()
 def regular(p):
-    return not p.is_symlink() and p.is_file() and p.stat().st_nlink==1 and not p.is_mount()
+    return not p.is_symlink() and p.is_file() and p.stat().st_nlink==1 and not os.path.ismount(str(p))
 def folder(p):
-    return not p.is_symlink() and p.is_dir() and not p.is_mount() and p.resolve()==p
+    return not p.is_symlink() and p.is_dir() and not os.path.ismount(str(p)) and p.resolve()==p
 def sha(p):
     require(regular(p) and p.stat().st_size<=41)
     s=p.read_text().strip()
@@ -174,7 +174,21 @@ def bundles():
     for n in range(2):keep.append(sha(r/(keep[-1]+'.previous')))
     for k in keep:require(sha(r/k/'deploy-version.txt')==k and sha(r/(k+'.ready'))==k)
     possible=sorted([p for p in r.iterdir() if re.fullmatch('[a-f0-9]{40}',p.name) and p.name not in keep])
-    plan=[]; allowed={}; skip=collections.Counter(); total=0; hashes=[]
+    plan=[]; allowed={
+        '0b627d7fb686e7602ad3c07d6c16d00a645952ae1cb70d3081be0687e47d5122',
+        '15caa843043e5d866d3a3ae9f091361e62977ff76a55a7f9179b74ce874e855d',
+        '29f296ce429f7d2941d9a8fee086fb7077660b675fc91d461e94a6859f6007ce',
+        '3cd88a6558add6780ea09bc73c3fee4e550dea0a3b4d171f9b4aac1ef0bc8f9e',
+        '539eb8d716098ddafd0f082bd87931b37bb01757d76b9efc96bf890f103444c4',
+        '53c89ec3c5eb70461ee94491759a4e005da28d53ab934307be4f572a7616d1f2',
+        '59ff8132aa18a83a066e0a644dbb2976de12a454e7b7d4684e7abcbeaa1f02b7',
+        '67427616827494c63d483bb3a8b6147ef7f54e391bd2c00de442f3f3e94db97c',
+        '7443ca4fd04acacdafc4ebaa38c52cbd5c91df8ff4a0f9712f179be7ca86cb52',
+        '77de2c403f6eca0d9282c0820c3c9af85618978781fdf9124fa244338696af90',
+        '99763c4a22ed06bb5b2b11b2b289c4d0f3d8180bff9921950495254268efc0f3',
+        '99e1124a7fe200333c81c2100d12d52ba730ba00163048e0beaf875dee61b05d',
+        'b17d256947f2209c275e013abd8a29acb9bf9ddd4b7659866aff8c7f3542d597',
+        'e3beb3664a251315b9f4ef215fe9cd92becd4e02a44b1ea6c1afd2e6ad3fe528'}; skip=collections.Counter(); total=0; hashes=[]
     for p in possible:
         k=p.name; stage='markers'
         try:
@@ -188,12 +202,12 @@ def bundles():
             require(folder(d))
             names={f.name for f in d.iterdir()}
             mt='frontend-'+k+'.tar.gz.files.sha256'
-            for name in names:skip['kind_'+(name if name in ('dist','received.files.sha256','frontend-deploy.sh') else 'ci' if name==mt else 'unknown')]+=1
-            require(names=={'dist','received.files.sha256',mt} or names=={'dist','received.files.sha256',mt,'frontend-deploy.sh'})
+            for name in names:skip['kind_'+(name if name in ('dist','received.files.sha256','frontend-deploy.sh','frontend-stage.sh') else 'ci' if name==mt else 'unknown')]+=1
+            require(names-{'frontend-deploy.sh','frontend-stage.sh'}=={'dist','received.files.sha256',mt})
             stage='manifest'
             require(all(regular(f) for f in d.iterdir() if f.name!='dist'))
             require(digest(d/mt)==digest(d/'received.files.sha256'))
-            if 'frontend-deploy.sh' in names:require(digest(d/'frontend-deploy.sh') in allowed)
+            require(all(digest(d/script) in allowed for script in names if script.endswith('.sh')))
             stage='match'
             bins=members(d/'dist')
             checks=lambda root,entries:''.join(h+'  ./'+n+'\n' for n,h in sorted((str(f.relative_to(root)),digest(f)) for f in entries))
