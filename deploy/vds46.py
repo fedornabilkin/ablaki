@@ -45,21 +45,32 @@ def main():
         if k[-1]!='rw':report('container',list(k)+[num,groups[k+('rw',)]])
     used=set(docker('ps','-aq','--no-trunc').split())
     byimage=set(x[0] for x in inspect('container',sorted(used),'{{.Image}}'))
-    imageids=sorted(set(docker('image','ls','-aq','--no-trunc').split()))
+    imageids=sorted(set(docker('image','ls','-q','--no-trunc').split()))
     counts=collections.Counter()
-    for ident,size,tags,project,service,nlayers in inspect('image',imageids,'{{.Id}}|{{.Size}}|{{json .RepoTags}}|{{index .Config.Labels "com.docker.compose.project"}}|{{index .Config.Labels "com.docker.compose.service"}}|{{len .RootFS.Layers}}'):
+    report('image_count',len(imageids))
+    form='{{.Id}}|{{.Size}}|{{json .RepoTags}}|{{if .Config}}{{.Config.WorkingDir}}|{{json .Config.Entrypoint}}{{else}}|null{{end}}|{{len .RootFS.Layers}}'
+    for ident,size,tags,wd,entry,nlayers in inspect('image',imageids,form):
         tags=json.loads(tags) or []
         safe=[s for s in tags if re.fullmatch(r'(?:ablaki|apiablakinru|postgres|nginx|php|composer)[a-z0-9_.:-]{1,65}',s)]
-        if ident in apps or project in ('ablaki','apiablakinru') or safe:
-            report('image',[ident[7:19],int(size),safe,len(tags),ident in byimage,project if project in ('ablaki','apiablakinru') else '',int(nlayers)])
-        else:counts[('untagged' if not tags else 'other')+('_used' if ident in byimage else '_free')]+=1
+        socket=wd=='/opt/ablaki-realtime' and json.loads(entry)==['/usr/local/bin/node','world-socket.mjs']
+        if ident in apps or safe:
+            report('image',[ident[7:19],int(size),safe,len(tags),ident in byimage,int(socket),int(nlayers)])
+        else:counts[('socket' if socket else 'untagged' if not tags else 'other')+('_used' if ident in byimage else '_free')]+=1
     report('unclassified',counts)
     names=docker('volume','ls','-q').split()
     report('volumes',[len(names),len([n for n in names if n.startswith('ablaki-yard-z-pg16-')])])
     for row in docker('system','df').splitlines()[1:]:
         if re.fullmatch('[a-zA-Z0-9% .()_-]+',row):report('space',' '.join(row.split()))
+    for label,p in [('test','/var/code/ablaki'),('prod','/var/www/api.ablakin.ru'),('releases','/opt/ablaki-frontend'),('releases-test','/opt/ablaki-frontend-test'),('pg16','/opt/ablaki-backend/postgresql')]:
+        try:report('dir_kib',[label,int(run('nice','-n','17','du','-skx',p).split()[0])])
+        except Exception:pass
+    for row in docker('system','df','-v').splitlines():
+        a=row.split()
+        if len(a)==3 and a[1].isdigit() and re.fullmatch('[0-9.]+[kMGT]?B',a[2]) and a[0].startswith(('ablaki','apiablakinru')):
+            label=re.sub('[a-f0-9]{8,}','hash',a[0])
+            if re.fullmatch('[a-z0-9_-]{1,80}',label):report('volume',[label,a[1],a[2]])
 try:main()
 except Exception as ex:
     import traceback
-    report('unavailable',[type(ex).__name__,traceback.extract_tb(ex.__traceback__)[-2].lineno])
+    report('unavailable',[type(ex).__name__,traceback.extract_tb(ex.__traceback__)[1].lineno])
     raise SystemExit(1)
