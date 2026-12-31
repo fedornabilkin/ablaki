@@ -1,4 +1,4 @@
-name: Verify both stages, services and schema · aggregate reads only
+name: Check two specific conflicting transactions · aggregate reads only
 'on':
   workflow_dispatch:
     inputs:
@@ -20,7 +20,7 @@ permissions:
   contents: read
 jobs:
   production_counts:
-    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/audit/46-release-state' && inputs.checks_only && inputs.target == 'production' && inputs.production_audit && inputs.economy_test == 'skip' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/audit/47-lock-order' && inputs.checks_only && inputs.target == 'production' && inputs.production_audit && inputs.economy_test == 'skip' }}
     runs-on: ubuntu-22.04
     environment: production-backend
     timeout-minutes: 4
@@ -31,7 +31,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Verify production stage without reading private data
+      - name: Classify lock cycle locally, no logs or rows
         shell: bash
         env:
           DEPLOY_HOST: ${{ secrets.BACKEND_DEPLOY_HOST }}
@@ -47,8 +47,4 @@ jobs:
           printf '%s\n' "$DEPLOY_SSH_KEY" | tr -d '\r' > "$HOME/.ssh/deploy_key"
           printf '%s\n' "$DEPLOY_KNOWN_HOSTS" | tr -d '\r' > "$HOME/.ssh/known_hosts"
           options=(-i "$HOME/.ssh/deploy_key" -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts")
-          { python3 -B deploy/postgresql/counts-source.py;
-          } | ssh "${options[@]}" -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" 'cd /var/www/api.ablakin.ru && python3 -B - production' 2>/dev/null
-
-      - name: Verify public health of production and test
-        run: bash deploy/public-check.sh production && bash deploy/public-check.sh test
+          ssh "${options[@]}" -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" 'cd /var/www/api.ablakin.ru && python3 -B -' <deploy/locks47.py 2>/dev/null
