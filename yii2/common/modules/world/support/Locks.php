@@ -14,6 +14,11 @@ class Locks
 
     public function row(string $table, array $where): ?array
     {
+        return $this->lockRow($table, $where, false);
+    }
+
+    private function lockRow(string $table, array $where, bool $owner): ?array
+    {
         if (!$this->db->getTransaction()) {
             throw new \LogicException('Transaction required for a row lock.');
         }
@@ -31,7 +36,11 @@ class Locks
             throw new \LogicException('Unsupported database.');
         }
         $command = $query->createCommand($this->db);
-        return $this->db->createCommand($command->sql . ' FOR UPDATE', $command->params)->queryOne() ?: null;
+        // A registry holder inserting game_job needs KEY SHARE on its owner (FK).
+        // Owner checks never change the user key. Still exclude all competing writes,
+        // including account blocking and deletion, without waiting on that FK check.
+        $mode = $owner && $this->db->driverName === 'pgsql' ? ' FOR NO KEY UPDATE' : ' FOR UPDATE';
+        return $this->db->createCommand($command->sql . $mode, $command->params)->queryOne() ?: null;
     }
 
     public function owners(array $ids, bool $requireActive = true): void
@@ -39,7 +48,7 @@ class Locks
         // Cleanup takes user before persone. Never lock a new user after their account.
         $ids = self::orderedIds($ids);
         foreach ($ids as $id) {
-            $user = $this->row('user', ['id' => $id]);
+            $user = $this->lockRow('user', ['id' => $id], true);
             if (!$user || ($requireActive && !empty($user['blocked_at']))) {
                 throw new GameError('ACCOUNT_UNAVAILABLE', 'Аккаунт недоступен.', 403);
             }

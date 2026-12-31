@@ -16,6 +16,8 @@ try {
     checkPresenceApiCases($db, 'craft-test', $siteId, $forestId, $freshUser);
     require_once __DIR__ . '/work-command-api-cases.php';
     require_once __DIR__ . '/mining-api-cases.php';
+    require_once __DIR__ . '/mining-locks.php';
+    checkMiningLocks($db);
     checkMiningHeartbeat($db, $forestId);
     require_once dirname(__DIR__, 2) . '/console/world-migrations/m261229_080000_camp_survey.php';
     (new m261229_080000_camp_survey(['db' => $db, 'compact' => true]))->up();
