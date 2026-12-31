@@ -6,9 +6,9 @@ use yii\db\Connection;
 /** A wake-up hint only. The gateway always reads committed, authorized state. */
 final class RealtimeWake
 {
-    public static function afterCommit(Connection $db): void
+    public static function afterCommit(Connection $db, bool $ground = false): void
     {
-        $finish = static function ($event) use ($db, &$finish) {
+        $finish = static function ($event) use ($db, &$finish, $ground) {
             $db->off(Connection::EVENT_COMMIT_TRANSACTION, $finish);
             $db->off(Connection::EVENT_ROLLBACK_TRANSACTION, $finish);
             if ($event->name !== Connection::EVENT_COMMIT_TRANSACTION) return;
@@ -16,7 +16,7 @@ final class RealtimeWake
             if ($port < 1 || $port > 65535 || !function_exists('stream_socket_client')) return;
             $host = getenv('WORLD_SOCKET_WAKE_HOST') ?: (is_file('/.dockerenv') ? 'world-socket' : '127.0.0.1');
             $socket = @stream_socket_client("udp://$host:$port", $errno, $error, 0.05);
-            if ($socket) { @fwrite($socket, 'changed'); fclose($socket); }
+            if ($socket) { @fwrite($socket, $ground ? 'ground' : 'changed'); fclose($socket); }
         };
         $db->on(Connection::EVENT_COMMIT_TRANSACTION, $finish);
         $db->on(Connection::EVENT_ROLLBACK_TRANSACTION, $finish);
