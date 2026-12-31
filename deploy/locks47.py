@@ -5,8 +5,9 @@ def out(tag,value):print('LOCK47',tag,json.dumps(value,sort_keys=True))
 def classify(line):
     names='user persone world_registry world_node world_presence craft_meta world_source_work world_job game_job game_outbox craft_inventory game_command world_activity world_mining_state world_mining_worker world_member economy_registry economy_account world_achievement user_achievement world_character world_event world_notification world_character_state world_food world_resource world_economy_usage craft_equipment_instance world_storage world_user achievement'.split()
     op=next((v for v in ['SELECT','UPDATE','DELETE','INSERT'] if v in line),'other')
-    return [op,[v for v in names if re.search(r'(?<![a-z_])'+v+r'(?![a-z_])',line)]]
-proc=subprocess.Popen(['docker','logs','--since','2026-12-31T13:46:00Z','--until','2026-12-31T14:17:00Z','--tail','15000','--timestamps','ablaki-pg-production'],stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+    jobs=('outbox.delivery','world.automation.tick','world.automation.step','world.mining','world.night.resolve','world.equipment.wear','world.construction.finish')
+    return [op,[v for v in names if re.search(r'(?<![a-z_])'+v+r'(?![a-z_])',line)], [v for v in jobs if v in line], 'owner_user_id' in line]
+proc=subprocess.Popen(['docker','logs','--since','2026-12-31T14:04:11Z','--until','2026-12-31T14:04:20Z','--tail','15000','--timestamps','ablaki-pg-production'],stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
 eligible=False
 facts=[]; found=0
 for raw in proc.stdout:
