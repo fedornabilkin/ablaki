@@ -85,6 +85,8 @@ try {
 
     $carrotLot = $deposit($warehouse,'world-carrot',12);
     $travel = new WorldPresence($db);
+    $approach = $travel->step($bot,(int)$bed->id,$travel->current($bot));
+    Clock::$at = $approach['journey']['arrives_at'] ?? Clock::$at;
     $trip = $travel->visit($bot,(int)$bed->id,$travel->current($bot)['revision'],false,true)['current'];
     Clock::$at = $trip['journey']['arrives_at'] ?? Clock::$at;
     $foodTask = static fn()=>(new AutomationFood($db,$bot,CharacterAutomation::operation($db,$bot),$forecast()))

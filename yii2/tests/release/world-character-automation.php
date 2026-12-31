@@ -156,6 +156,8 @@ try {
         } finally { $visit->rollBack(); Clock::$at = $beforeVisit; }
 
         $garden = $create('garden',$site);
+        // This fixture completes construction by hand. Materialise the same entry as a completed garden.
+        \common\modules\world\models\domain\CampSurvey::forNode($db,$garden->getAttributes())->provision();
         $bed = $create('garden-bed',$garden);
         $fire = $create('cookfire',$site);
         $mini = $create('mini-storage-level-'.((int)$garden->hierarchy_level+1),$garden);

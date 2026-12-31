@@ -31,8 +31,8 @@ final class AutomationFood
             if ($this->current['node_id'] !== $node) {
                 if ($this->presence->timed() && !empty($this->current['position'])) {
                     $tx->rollBack();
-                    $this->db->transaction(fn() => $this->presence->visit($this->user, $node, $this->current['revision'], false, true));
-                    return ['food_travel', $node];
+                    $leg = $this->db->transaction(fn() => $this->presence->step($this->user,$node,$this->current));
+                    return ['food_travel', $leg['journey']['target_node_id']];
                 }
                 $this->presence->visit($this->user, $node, $this->current['revision'], false, true);
             }
@@ -240,8 +240,7 @@ final class AutomationFood
                 $target = (new WorldWalk($this->db))->anchor($nextBed);
                 $duration = WorldWalk::route($this->current['position'], $target, $nextBed, false)['duration_seconds'];
                 if (time()+$duration >= $wake) {
-                    $this->presence->visit($this->user,$nextBed,$this->current['revision'],false,true);
-                    return ['food_travel',$nextBed];
+                    return $this->attempt('food_travel',$nextBed,static fn() => null);
                 }
                 $wake -= $duration;
             }

@@ -107,7 +107,7 @@ final class CharacterAutomation
         $presence = new WorldPresence($this->db);
         $current = $presence->current($user);
         if ($current['node_id'] === $node || ($current['journey']['target_node_id'] ?? null) === $node) return $current;
-        return $presence->visit($user,$node,$current['revision'],false,true)['current'];
+        return $presence->step($user,$node,$current);
     }
 
     private function dailySupplies(int $user,int $site): ?array
@@ -135,7 +135,7 @@ final class CharacterAutomation
             });
         } catch (GameError $error) {
             if (!in_array($error->reason,['SUPPLIES_ALREADY_CLAIMED','SUPPLIES_EXHAUSTED','BACKPACK_FULL','SUPPLIES_UNAVAILABLE',
-                'NODE_UNAVAILABLE','NODE_NOT_FOUND','OWNER_REQUIRED','NOT_A_SOURCE'],true)) throw $error;
+                'WALK_UNEXPLORED','NODE_UNAVAILABLE','NODE_NOT_FOUND','OWNER_REQUIRED','NOT_A_SOURCE'],true)) throw $error;
             return null;
         }
     }
@@ -157,8 +157,8 @@ final class CharacterAutomation
                 $location = $place && $place->status === 'constructing' ? (int)$place->parent_id : $node;
                 if ($presence->timed() && $current['position'] && $current['node_id'] !== $location) {
                     $trial->rollBack();
-                    $this->move($user,$location);
-                    return ['travel',$location,null];
+                    $leg = $this->move($user,$location);
+                    return ['travel',$leg['journey']['target_node_id'],null];
                 }
                 $this->move($user,$location);
             }
@@ -166,6 +166,7 @@ final class CharacterAutomation
             return [$phase,$node,$step];
         } catch (\Throwable $error) {
             if ($trial->level === $level) $trial->rollBack();
+            if ($error instanceof GameError && $error->reason === 'WALK_UNEXPLORED') return ['blocked',null,null];
             throw $error;
         }
     }
@@ -401,8 +402,17 @@ final class CharacterAutomation
                     $facts['ready_at'] = $foodTask[2];
                 } elseif ($lodging) {
                     $node = $lodging;
-                    $home = $this->move($user,$node);
-                    if (isset($home['journey']['arrives_at'])) {
+                    try {
+                        $home = $this->move($user,$node);
+                    } catch (GameError $error) {
+                        if ($error->reason !== 'WALK_UNEXPLORED') throw $error;
+                        $home = null;
+                    }
+                    if (!$home) {
+                        $reasons[] = 'blocked';
+                        $node = null;
+                    } elseif (isset($home['journey']['arrives_at'])) {
+                        $node = $home['journey']['target_node_id'];
                         $facts['home_eta'] = (int)$home['journey']['arrives_at'];
                         $next = min($next,$facts['home_eta']);
                         if ($phase === 'rest') $phase = 'travel';
