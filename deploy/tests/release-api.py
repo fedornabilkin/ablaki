@@ -100,6 +100,16 @@ class ReleaseApi(unittest.TestCase):
         self.cli('migrate', 'm261106_120000_telegram_settings')
         self.assertEqual(config(), {'telegram': {'enabled': True}})
 
+    def test_m261231_120000_walk_path(self):
+        self.cli('old-walk')
+        address = '/v1/world/nodes/1/presence'
+        self.http('GET', address, 401, error_code='WORLD_REQUEST_REJECTED')
+        original = json.loads(self.cli('read-walk'))
+        for _ in range(2):
+            self.cli('migrate', 'm261231_120000_walk_path')
+            self.http('GET', address, 401, error_code='WORLD_REQUEST_REJECTED')
+            self.assertEqual(json.loads(self.cli('read-walk')), dict(original, walk_path_json=None))
+
     def test_m261230_191000_voluntary_discard(self):
         self.cli('old-ground')
         address = '/v1/world/ground'

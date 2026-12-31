@@ -8,8 +8,7 @@ use yii\db\Query;
 /** Cartesian millimetres. Each child map has its origin at the parent's global position. */
 final class WorldWalk
 {
-    private const CELL_METRES = [1 => 10000, 2 => 1000, 3 => 50, 4 => 10, 5 => 2];
-    public const YARD_STEP_MM = 1000 * self::CELL_METRES[5];
+    public const YARD_STEP_MM = 2000;
     public function __construct(private readonly Connection $db) {}
 
     public function anchor(int $node): array
@@ -18,23 +17,55 @@ final class WorldWalk
             ->from(['c' => 'world_node_closure'])->innerJoin(['n' => 'world_node'], 'n.id=c.ancestor_id')
             ->where(['c.descendant_id' => $node])->orderBy('n.depth')->all($this->db);
         if (!$path) throw new GameError('NODE_NOT_FOUND', 'Положение объекта неизвестно.', 404);
-        $country = false;
-        $x = 0;
-        $y = 0;
+        return self::project($path);
+    }
+
+    public static function project(array $path): array
+    {
+        $x = $y = 0;
+        $parent = null;
+        $step = 0;
         foreach ($path as $part) {
-            $depth = (int)$part['depth'];
-            if ($depth === 0) continue;
-            // Countries span five region cells. Preserve the physical scale of every lower tier.
-            if ($part['node_type'] === 'COUNTRY') {
-                $country = true;
-                $scale = 5 * self::CELL_METRES[1];
-            } else {
-                $scale = self::CELL_METRES[$depth - (int)$country] ?? 1;
-            }
+            $scale = $part['node_type'] === 'COUNTRY' ? 50000000 : $step;
             $x += (int)$part['position_x'] * $scale;
             $y += (int)$part['position_y'] * $scale;
+            $step = WalkGeometry::step($part,$parent);
+            $parent = $part;
         }
-        return ['world_id' => (int)$path[0]['id'], 'x_mm' => $x * 1000, 'y_mm' => $y * 1000];
+        return ['world_id'=>(int)$path[0]['id'], 'x_mm'=>$x, 'y_mm'=>$y];
+    }
+
+    public static function length(array $points): float
+    {
+        $sum = 0;
+        for ($i=1; $i<count($points); ++$i) {
+            $sum += hypot($points[$i][0]-$points[$i-1][0],$points[$i][1]-$points[$i-1][1]);
+        }
+        return $sum;
+    }
+
+    /** Snapshot is private to the presence row. An older writer changes revision before replacing the endpoints. */
+    public static function snapshot(array $row): ?array
+    {
+        $snap = json_decode($row['walk_path_json'] ?? '',true);
+        return is_array($snap) && ($snap['revision'] ?? null)===(int)$row['revision']
+            && ($snap['target'] ?? null)===(int)$row['node_id'] ? $snap : null;
+    }
+
+    public static function interpolate(array $points, float $fraction): array
+    {
+        $remaining = self::length($points)*$fraction;
+        foreach ($points as $i=>$b) {
+            if (!$i) continue;
+            $a = $points[$i-1];
+            $length = hypot($b[0]-$a[0],$b[1]-$a[1]);
+            if ($length>0 && $remaining <= $length) {
+                $k = $remaining/$length;
+                return [(int)round($a[0]+($b[0]-$a[0])*$k),(int)round($a[1]+($b[1]-$a[1])*$k)];
+            }
+            $remaining -= $length;
+        }
+        return end($points);
     }
 
     public static function speed(): int
@@ -71,8 +102,13 @@ final class WorldWalk
         if ($end <= $now || $end <= $start) return $result;
         $origin = ['world_id' => $target['world_id'], 'x_mm' => (int)$row['walk_from_x_mm'], 'y_mm' => (int)$row['walk_from_y_mm']];
         $fraction = max(0, min(1, ($now - $start) / ($end - $start)));
-        foreach (['x_mm', 'y_mm'] as $axis) {
-            $result['position'][$axis] = (int)round($origin[$axis] + ($target[$axis] - $origin[$axis]) * $fraction);
+        if ($snapshot = self::snapshot($row)) {
+            [$result['position']['x_mm'],$result['position']['y_mm']] = self::interpolate($snapshot['points'],$fraction);
+        } else {
+            // Keep the original operation order and rounding for previously accepted walks.
+            foreach (['x_mm', 'y_mm'] as $axis) {
+                $result['position'][$axis] = (int)round($origin[$axis] + ($target[$axis] - $origin[$axis]) * $fraction);
+            }
         }
         $result['node_id'] = null;
         $result['speed_mm_s'] = (int)$row['walk_speed_mm_s'];

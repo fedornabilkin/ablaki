@@ -36,6 +36,33 @@ class ReleaseController extends \yii\console\Controller
         return 0;
     }
 
+    public function actionTestWalkPath(): int
+    {
+        $this->testGeographyContext();
+        $db = Yii::$app->db;
+        $version = 'm261231_120000_walk_path';
+        $pending = $this->pending();
+        if ($db->driverName !== 'pgsql' || ($pending && $pending !== [$version])) {
+            throw new \RuntimeException('Unexpected migration list for walk upgrade.');
+        }
+        require_once dirname(__DIR__).'/world-migrations/'.$version.'.php';
+        $db->transaction(function () use ($db, $pending, $version) {
+            $db->createCommand("SET LOCAL lock_timeout='2s'")->execute();
+            $db->createCommand("SET LOCAL statement_timeout='5s'")->execute();
+            if ($pending) {
+                $db->createCommand('LOCK TABLE world_presence IN ACCESS EXCLUSIVE MODE')->execute();
+                $migration = new \m261231_120000_walk_path(['db'=>$db, 'compact'=>true]);
+                $migration->safeUp();
+                $db->createCommand()->insert('{{%migration}}', ['version'=>$version,'apply_time'=>time()])->execute();
+            }
+            if (!$db->schema->getTableSchema('world_presence',true)?->getColumn('walk_path_json')?->allowNull) {
+                throw new \RuntimeException('Unexpected walk schema.');
+            }
+        });
+        $this->output(['walk_schema'=>true, 'applied'=>(bool)$pending]);
+        return 0;
+    }
+
     public function actionTestDiscard(): int
     {
         $this->testGeographyContext();

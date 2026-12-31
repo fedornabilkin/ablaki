@@ -86,6 +86,15 @@ fi
 # Reject other installer changes and never fall through to a full installation on failure.
 camp_upgrade=false
 # On an existing test installation only the reviewed additive DDL may run.
+walkpath_upgrade=false
+if [[ "${3:-}" = 8de748fdd322b1299f8961a028df1b8796ca98e4 ]]; then
+  [[ "$world" = true && -f "$deploy_root/postgresql16/active" && ! -e "$pending" && -f "$marker" && -z "${TEST_PREVIOUS_LOCK:-}" ]]
+  grep -Fxq 'WORLD_SOCKET_WAKE_HOST=world-socket' .env
+  previous=$(printf '%s\n' "$inputs" | grep -vF '  yii2/console/world-migrations/m261231_120000_walk_path.php' | sha256sum | cut -d' ' -f1)
+  [[ "$(cat "$marker")" = "$previous" || "$(cat "$marker")" = "$fingerprint" ]]
+  walkpath_upgrade=true
+  cli release/test-walk-path
+fi
 discard_upgrade=false
 if [[ "${3:-}" = 50314e2961d5b53a2b30988a7e319fe76e749962 ]]; then
   [[ "$world" = true && -f "$deploy_root/postgresql16/active" && ! -e "$pending" && -f "$marker" && -z "${TEST_PREVIOUS_LOCK:-}" ]]
@@ -106,6 +115,10 @@ fi
 if [[ ! -e "$pending" && -f "$marker" && ( "$(cat "$marker")" = "$fingerprint" || "$(cat "$marker")" = "$previous" ) ]] && readiness_probe=true cli release/test-state; then
   setup=false
   printf '[test-release] Installation already current; no seed, backfill or application stop\n'
+fi
+if [[ "$walkpath_upgrade" = true && "$setup" != false ]]; then
+  echo '::error::Walk upgrade requires a healthy test installation'
+  exit 1
 fi
 if [[ "$discard_upgrade" = true && "$setup" != false ]]; then
   echo '::error::Ground upgrade requires a healthy test installation'

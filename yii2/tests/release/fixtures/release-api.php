@@ -27,6 +27,13 @@ switch ($argv[1] ?? '') {
             $db->createCommand()->createTable('user', ['id' => 'integer NOT NULL PRIMARY KEY'])->execute();
         }
         break;
+    case 'old-walk':
+        $db->createCommand('CREATE TABLE world_presence (user_id INTEGER PRIMARY KEY, node_id INTEGER NOT NULL, revision INTEGER, walk_arrives_at BIGINT, walk_to_x_mm BIGINT)')->execute();
+        $db->createCommand()->insert('world_presence', ['user_id'=>17, 'node_id'=>1, 'revision'=>9, 'walk_arrives_at'=>2100000000, 'walk_to_x_mm'=>-8000])->execute();
+        break;
+    case 'read-walk':
+        echo json_encode((new yii\db\Query())->from('world_presence')->one($db));
+        break;
     case 'old-ground':
         $db->createCommand('CREATE TABLE world_ground_item (inventory_id INTEGER PRIMARY KEY, node_id INTEGER NOT NULL)')->execute();
         $db->createCommand()->insert('world_ground_item', ['inventory_id'=>17, 'node_id'=>1])->execute();
