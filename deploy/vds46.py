@@ -231,6 +231,38 @@ def preview():
     plan,hashes=bundles()
     report('plan',[len(imgs),len(ct),len(plan),fingerprint([slots,imgs,ct,hashes])])
     report('fs',fs())
+    if len(sys.argv)==1:return
+    require(sys.argv[1:]==['apply','fldjokfcgdankpianjbgbhpfakgpahkkkpphfefabhllfjcflhhkjgcdncmackdb'])
+    require(fingerprint([slots,imgs,ct,hashes])==sys.argv[2] and (len(imgs),len(ct),len(plan))==(6,1,94))
+    require(int(time.time())<1798750800)
+    require(current()==slots and removable_images()==imgs and empty_container()==ct)
+    # Only enumerated, checksum-matched generated files. Never traverse an
+    # unknown entry, a symlink, a volume or a live web root during removal.
+    root=Path('/opt/ablaki-frontend-test')
+    snapshot=set(docker('volume','ls','-q').split())
+    initial=fs()['prod'][2]
+    removed=0
+    for k,files,dirs in plan:
+        require(sha(root/'releases'/'.current')=='d25d515a8fbb79e093b47a8bb7578520d13bc35b')
+        require(all(folder(d) and root in d.parents for d in dirs))
+        require(all(regular(f) and f.resolve()==f and root in f.parents for f in files))
+        for f in files:
+            removed+=f.stat().st_blocks*512
+            f.unlink()
+        for d in dirs:d.rmdir()
+    report('old_static_removed',[len(plan),removed])
+    for ident in imgs:
+        require(ident in removable_images() and re.fullmatch('sha256:[0-9a-f]{64}',ident))
+        docker('image','rm','--no-prune',ident)
+    report('old_untagged_gateways',len(imgs))
+    require(empty_container()==ct)
+    docker('container','rm',ct[0])
+    report('never_started_empty_nginx',1)
+    require(snapshot==set(docker('volume','ls','-q').split()) and current()==slots)
+    require(not removable_images() and not empty_container() and not bundles()[0])
+    report('freed_bytes',[initial,fs()['prod'][2]])
+    report('fs_after',fs())
+
 try:preview()
 except Exception as ex:
     import traceback

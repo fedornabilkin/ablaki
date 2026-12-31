@@ -1,7 +1,11 @@
-name: VDS capacity · scoped inventory
+name: VDS · verified obsolete test builds and gateways
 'on':
   workflow_dispatch:
     inputs:
+      confirmed_plan:
+        description: 'Exact reviewed inventory checksum to apply; empty = preview'
+        type: string
+        default: ''
       checks_only:
         type: boolean
         default: true
@@ -20,7 +24,7 @@ permissions:
   contents: read
 jobs:
   inventory:
-    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/ops/46-vds' && inputs.checks_only && inputs.target == 'production' && inputs.production_audit && inputs.economy_test == 'skip' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/ops/46-vds' && inputs.target == 'production' && ((inputs.checks_only && inputs.production_audit && !inputs.confirmed_plan) || (!inputs.checks_only && !inputs.production_audit && inputs.confirmed_plan == 'fldjokfcgdankpianjbgbhpfakgpahkkkpphfefabhllfjcflhhkjgcdncmackdb')) && inputs.economy_test == 'skip' }}
     runs-on: ubuntu-22.04
     environment: production-backend
     timeout-minutes: 8
@@ -31,9 +35,12 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Size and classify Docker without exporting records
+      - name: Public test and production smoke before
+        run: bash deploy/public-check.sh test && bash deploy/public-check.sh production
+      - name: Revalidate plan under locks and remove only the reviewed obsolete copies
         shell: bash
         env:
+          PLAN: ${{ inputs.confirmed_plan }}
           DEPLOY_HOST: ${{ secrets.BACKEND_DEPLOY_HOST }}
           DEPLOY_PORT: ${{ secrets.BACKEND_DEPLOY_PORT }}
           DEPLOY_USER: ${{ secrets.BACKEND_DEPLOY_USER }}
@@ -47,4 +54,12 @@ jobs:
           printf '%s\n' "$DEPLOY_SSH_KEY" | tr -d '\r' > "$HOME/.ssh/deploy_key"
           printf '%s\n' "$DEPLOY_KNOWN_HOSTS" | tr -d '\r' > "$HOME/.ssh/known_hosts"
           options=(-i "$HOME/.ssh/deploy_key" -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts")
-          ssh "${options[@]}" -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" 'cd /var/www/api.ablakin.ru && python3 -B -' <deploy/vds46.py 2>/dev/null
+          args=''
+          if [[ -n "$PLAN" ]]; then
+            [[ "$PLAN" = fldjokfcgdankpianjbgbhpfakgpahkkkpphfefabhllfjcflhhkjgcdncmackdb ]]
+            args="apply $PLAN"
+          fi
+          ssh "${options[@]}" -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" "cd /var/www/api.ablakin.ru && python3 -B - $args" <deploy/vds46.py 2>/dev/null
+      - name: Public test and production smoke after
+        if: always()
+        run: bash deploy/public-check.sh test && bash deploy/public-check.sh production
