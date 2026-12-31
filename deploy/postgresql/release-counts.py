@@ -34,8 +34,16 @@ def summary(target):
                   'PGOPTIONS=-c default_transaction_read_only=on -c lock_timeout=1000 -c statement_timeout=8000',
                   pg,'sh','-ec',shell], SQL)
     print('RELEASE_STAGE shape',flush=True)
-    counts = json.loads(run(['docker','exec','-i',run(['docker-compose','ps','-q','php']),'php','-n','-d','display_errors=0',
-                             '-d','log_errors=0','-r',VALIDATOR],output+'\n'))
+    services = run(['docker-compose','ps','-q','php']).splitlines()
+    candidates = [x for x in services if re.fullmatch('[0-9a-f]{12,64}',x) and run(
+        ['docker','inspect','-f','{{index .Config.Labels "com.docker.compose.oneoff"}}',x]).lower()!='true']
+    if len(candidates)!=1:
+        raise ValueError()
+    print('RELEASE_STAGE service',flush=True)
+    checked = run(['docker','exec','-i',candidates[0],'php','-n','-d','display_errors=0',
+                   '-d','log_errors=0','-r',VALIDATOR.encode('utf8')],output+'\n')
+    print('RELEASE_STAGE parsed',flush=True)
+    counts = json.loads(checked)
     print('RELEASE_STAGE space',flush=True)
     counts['checkout_free_bytes'] = shutil.disk_usage(base).free
     # Metadata only. A creation timestamp does not validate a backup or its contents.
@@ -63,5 +71,8 @@ def summary(target):
 
 try:
     summary(sys.argv[1])
+except subprocess.CalledProcessError as error:
+    print('RELEASE_STAGE unavailable',error.returncode,flush=True)
+    raise SystemExit(1)
 except Exception:
     raise SystemExit('Read-only counters unavailable')
