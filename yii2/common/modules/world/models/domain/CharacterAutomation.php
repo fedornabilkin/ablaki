@@ -151,7 +151,8 @@ final class CharacterAutomation
         $trial = $this->db->beginTransaction();
         $level = $trial->level;
         try {
-            [$phase,$node,$step] = (new AutomationWork($this->db))->choose($user,$site,$state,$op,$stock);
+            $choice = (new AutomationWork($this->db))->choose($user,$site,$state,$op,$stock);
+            [$phase,$node] = $choice;
             if ($node && in_array($phase,['source','build','repair','furnishing','chest','tool_repaired'],true)) {
                 $place = Node::findOne($node);
                 $location = $place && $place->status === 'constructing' ? (int)$place->parent_id : $node;
@@ -163,7 +164,7 @@ final class CharacterAutomation
                 $this->move($user,$location);
             }
             $trial->commit();
-            return [$phase,$node,$step];
+            return $choice;
         } catch (\Throwable $error) {
             if ($trial->level === $level) $trial->rollBack();
             throw $error;
@@ -222,6 +223,8 @@ final class CharacterAutomation
             'waiting_food'=>'Персонаж голоден. Положите порцию в рюкзак или проверьте грядку, лопату, семена, воду, бюджет огорода и костёр.',
             'missing_tool'=>'Для доступной работы нужен исправный инструмент. Проверьте снаряжение.',
             'waiting_materials'=>'Для ремонта не хватает материалов. Пополните запас на объекте.',
+            'storage_full'=>'Мини-склад заполнен. Персонаж продолжит работу, когда появится место.',
+            'storage_missing'=>'Мини-склад недоступен. Персонаж ждёт восстановления склада.',
             'blocked'=>'Персонаж исчерпал доступные варианты работы. Проверьте рабочее место и запасы.',
             'no_lodging'=>'Назначьте кровать в своём укрытии или проверьте свободные места и баланс для общественного ночлега.',
         ];
@@ -358,7 +361,8 @@ final class CharacterAutomation
                 else {
                     $cleanup = $schedule === 'shift' && empty($state['step_id']) && empty($state['job_node']) && empty($state['hire_id'])
                         ? (new GroundCleanup($db))->step($user,(int)$member['starter_site_id'],$op,$member['username'] === 'bot',$seen) : null;
-                    [$phase,$node,$step] = $cleanup ?? $this->chooseWork($user,(int)$member['starter_site_id'],$state,$op,$production);
+                    $choice = $cleanup ?? $this->chooseWork($user,(int)$member['starter_site_id'],$state,$op,$production);
+                    [$phase,$node,$step] = $choice;
                     if (in_array($phase,self::WITHOUT_TASK,true) && !$food['can_eat']) {
                         $foodTask = (new AutomationFood($db,$user,$op,$production))->plan((int)$member['starter_site_id'],$food);
                         if ($foodTask) {
@@ -395,6 +399,7 @@ final class CharacterAutomation
             }
             if (in_array($phase,self::WITHOUT_TASK,true)) {
                 $reasons = in_array($phase,['waiting_food','waiting_materials','missing_tool','blocked'],true) ? [$phase] : [];
+                if ($phase === 'blocked' && isset($choice[3])) $reasons = [$choice[3]];
                 $sleep = $schedule === 'rest';
                 $lodging = $this->home($member, $sleep);
                 if ($phase === 'crop_growing' && $lodging && $this->waitForCrop($user,$lodging,$node,$foodTask[2])) {

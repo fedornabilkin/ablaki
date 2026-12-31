@@ -117,7 +117,22 @@ final class HiredExtraction
     public static function state(Node $node, int $user, ?array $work): array
     {
         $own = (int)$node->owner_user_id === $user; $rule = self::configuration($node); $reason = null;
-        if (!$own) try { self::context($node, $user, $work !== null); } catch (GameError $error) { $reason = $error->getMessage(); }
+        if (!$own) {
+            $definition = $work ? json_decode($work['definition_json'], true, flags: JSON_THROW_ON_ERROR) : null;
+            try {
+                // Check the accepted destination exactly as on resume. Booking again
+                // would count this batch twice against the remaining capacity.
+                if (isset($definition['employment'])) self::target($node, $user, $definition);
+                else self::context($node, $user, $work !== null);
+            } catch (GameError $error) {
+                $canAbandon = !empty($definition['employment']['on_delivery']) && $work['status'] !== 'working';
+                $reason = match ($canAbandon ? $error->reason : null) {
+                    'EMPLOYER_STORAGE_FULL' => 'Мини-склад заполнен. Дождитесь свободного места или откажитесь от партии.',
+                    'EMPLOYER_STORAGE_REQUIRED' => 'Мини-склад недоступен. Дождитесь восстановления склада или откажитесь от партии.',
+                    default => $error->getMessage(),
+                };
+            }
+        }
         return $rule + ['owner' => $own, 'available' => $own || $reason === null, 'reason' => $reason,
             'accepted_reward_cr' => $work ? (json_decode($work['definition_json'], true)['employment']['reward_cr'] ?? null) : null,
             'storages' => $own ? array_map(static function ($row) { return ['id' => (int)$row['id'], 'name' => 'Склад #' . $row['node_id'], 'capacity' => (int)$row['capacity']]; }, self::storages($node)) : []];
