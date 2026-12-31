@@ -7,13 +7,15 @@ sha=$2
 base=$3
 stage=$4
 change=${5:-atlas}
-[[ "$change" = atlas || "$change" = discard ]]
+[[ "$change" = atlas || "$change" = discard || "$change" = paths ]]
 [[ "$sha" =~ ^[0-9a-f]{40}$ && "$base" =~ ^[0-9a-f]{40}$ && -d "$stage" ]]
 case "$target" in
   production)
     repo=/var/www/api.ablakin.ru; branch=master; port=2180
     [[ -e /proc/self/fd/8 ]]
-    if [[ "$change" = discard ]]; then
+    if [[ "$change" = paths ]]; then
+      [[ "$base" = f96bb72d6c600f32ca772ed0eb6e4dcf3579de4c ]]
+    elif [[ "$change" = discard ]]; then
       [[ "$base" = 1df11327ba03bb9350bbb328ad7abcf474d4bedd ]]
     else
       [[ "$base" = c4d3c1ea0d43e4a4c0a04cdf67d7b00217a253a5 ]]
@@ -40,7 +42,11 @@ healthy() { curl --fail --silent --max-time 10 "$origin/v1/world/chronicle" | py
 healthy
 docker-compose exec -T php service cron status </dev/null >/dev/null
 mounts=()
-for dir in common/modules/world console/controllers console/world-migrations; do
+dirs=(common/modules/world console/controllers console/world-migrations)
+if [[ "$change" = paths ]]; then
+  dirs+=(common/services console/migrations api/config/main.php api/controllers backend/controllers backend/views)
+fi
+for dir in "${dirs[@]}"; do
   mounts+=(-v "$stage/yii2/$dir:/web/yii2/$dir:ro")
 done
 file=0; serving=0; stopped=0; started=0
@@ -77,6 +83,7 @@ ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}
 [[ "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]
 src=common/modules/world/models/domain/AtlasRollout.php
 if [[ "$change" = discard ]]; then src=console/controllers/DiscardUpgrade.php; fi
+if [[ "$change" = paths ]]; then src=common/modules/world/models/domain/WorldPresence.php; fi
 digest=$(sha256sum "$stage/yii2/$src" | cut -d' ' -f1)
 [[ "$(docker exec "$side" sha256sum "/web/yii2/$src" | cut -d' ' -f1)" = "$digest" ]]
 docker exec "$side" php -r 'if(PHP_VERSION!=="8.3.36" || !@fsockopen("127.0.0.1",9000)) exit(1);'
@@ -116,7 +123,7 @@ print("DISCARD schema ready, applied="+str(d["applied"]),flush=True)' "$1"
   }
   prepare apply
   prepare verify
-elif [[ "$target" = production ]]; then
+elif [[ "$target" = production && "$change" = atlas ]]; then
   before=$(paid_proof)
   [[ "$before" =~ ^45[|][0-9a-f]{32}$ ]]
   atlas prepare
@@ -165,12 +172,14 @@ if [[ "$target" = production ]]; then
   [[ "$(docker inspect -f '{{.State.ExitCode}}' "$worker")" = 0 ]]
   git merge --ff-only "$sha" >/dev/null
   [[ "$(git rev-parse HEAD)" = "$sha" ]]
-  docker start "$worker" >/dev/null
-  stopped=0
+  if [[ "$change" != paths ]]; then
+    docker start "$worker" >/dev/null
+    stopped=0
+  fi
   docker-compose exec -T php sh < "$stage/deploy/php-drain.sh"
   if [[ "$change" = discard ]]; then
     prepare verify
-  else
+  elif [[ "$change" = atlas ]]; then
     atlas prepare
     atlas preview
     if ! atlas apply 5/73/178/82; then atlas verify; fi
@@ -184,6 +193,12 @@ if [[ "$target" = production ]]; then
   fi
 fi
 back
+if [[ "$change" = paths ]]; then
+  # Old readers no longer accept new HTTP requests. Only now let the
+  # updated worker create segmented journeys or process new build events.
+  docker start "$worker" >/dev/null
+  stopped=0
+fi
 git diff --quiet HEAD -- "$conf"
 docker-compose exec -T php service cron status </dev/null >/dev/null
 [[ "$(docker inspect -f '{{.State.Running}}' "$worker")" = true ]]

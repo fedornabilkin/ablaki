@@ -4,6 +4,8 @@ set -Eeuo pipefail
 trap 'printf "::error::Production release stopped at line %s (exit %s).\n" "$LINENO" "$?" >&2' ERR
 expected_sha=${1:?Checked SHA required}
 base=${2:-}
+backup=${3:-}
+[[ $# -le 2 || ( $# -eq 3 && "$backup" =~ ^[1-9][0-9]{9}$ ) ]]
 [[ "$expected_sha" =~ ^[a-f0-9]{40}$ && ( -z "$base" || "$base" =~ ^[a-f0-9]{40}$ ) ]]
 repo=/var/www/api.ablakin.ru
 cd "$repo"
@@ -32,7 +34,11 @@ for sentinel in yii2/api/runtime/.gitignore yii2/backend/runtime/.gitignore yii2
 done
 changes=$(git status --porcelain --untracked-files=no)
 [[ -z "$changes" || "$changes" = ' M docker-compose.yaml' ]]
-git fetch origin master
+if [[ -n "$backup" ]]; then
+  git fetch origin feature/44-small-stages
+else
+  git fetch origin master
+fi
 [[ "$(git rev-parse FETCH_HEAD)" = "$expected_sha" ]]
 actual=$(git rev-parse HEAD)
 git merge-base --is-ancestor "$actual" "$expected_sha"
@@ -68,6 +74,69 @@ fi
 if [[ -n "$changes" ]]; then
   # Never stash away the operator's production configuration.
   git diff --quiet "$actual" "$expected_sha" -- docker-compose.yaml
+fi
+# Exactly the reviewed channel and route migrations. Never enter the generic pause
+# path on a missing receipt, incorrect base, changed migration or failed verification.
+walk=yii2/console/world-migrations/m261231_120000_walk_path.php
+channel=yii2/console/migrations/m261231_080000_telegram_channel.php
+prior=f96bb72d6c600f32ca772ed0eb6e4dcf3579de4c
+game=e804fc12431e01fb70e4fa1bfbd7be8278b1d6de
+if [[ -n "$backup" ]] || { git cat-file -e "$expected_sha:$walk" 2>/dev/null &&
+    { ! git cat-file -e "${base:-$actual}:$walk" 2>/dev/null || [[ "$actual" = "$prior" ]]; }; }; then
+  [[ "$base" = "$prior" && ( "$actual" = "$prior" || "$actual" = "$expected_sha" ) ]]
+  [[ ! -e "$control/paused" && ! -e "$control/world-release.pending" && -z "$previous_lock" ]]
+  git merge-base --is-ancestor "$game" "$expected_sha"
+  git diff --quiet "$game" "$expected_sha" -- . ':!.github/workflows/backend.yml' \
+    ':!deploy/production-release.sh' ':!deploy/atlas-live.sh' ':!deploy/ReleaseSchema.php' \
+    ':!deploy/check-release-schema.php' ':!deploy/tests/staged-release.sh' ':!deploy/tests/staged-schema.php'
+  [[ "$(git diff --name-only "$prior" "$expected_sha" -- yii2/console/{migrations,world-migrations})" = "$channel"$'\n'"$walk" ]]
+  python3 -B deploy/postgresql/environment.py verify-live "$actual"
+  receipt="$control/schema-$expected_sha"
+  [[ ! -L "$receipt" ]]
+  if [[ -z "$backup" ]]; then
+    [[ -s "$receipt" ]]
+    stamp=$(cat "$receipt")
+  else
+    stamp=$backup
+  fi
+  now=$(date +%s)
+  [[ "$stamp" =~ ^[1-9][0-9]{9}$ && "$stamp" -le "$now" && "$stamp" -gt $((now-14400)) ]]
+  # Backup is off-host. Leave at least 512 MiB free on both filesystems.
+  [[ "$(df -Pk . | awk 'END{print $4}')" -ge 524288 ]]
+  [[ "$(docker exec ablaki-pg-production df -Pk /var/lib/postgresql/data | awk 'END{print $4}')" -ge 524288 ]]
+  schema() {
+    git archive "$expected_sha" deploy/ReleaseSchema.php deploy/check-release-schema.php \
+      yii2/console/{migrations,world-migrations} | docker-compose exec -T php sh -ec '
+        dir=$(mktemp -d)
+        trap '\''rm -rf -- "$dir"'\'' EXIT
+        tar -xf - -C "$dir"
+        php "$dir/deploy/check-release-schema.php" "$1"
+      ' sh "$1"
+  }
+  if [[ -n "$backup" ]]; then
+    schema apply
+    schema verify
+    [[ "$(git rev-parse HEAD)" = "$actual" ]]
+    proof=$(mktemp "$control/schema-proof.XXXXXXXX")
+    printf '%s\n' "$stamp" > "$proof"
+    mv -T "$proof" "$receipt"
+    echo 'Stage 1 verified. Application unchanged.'
+    exit 0
+  fi
+  schema verify
+  # Serve the existing application during the switch. No new event producer
+  # or segmented walk may be visible to the old worker.
+  stage=$(mktemp -d)
+  git archive "$expected_sha" deploy/atlas-live.sh deploy/php-drain.sh | tar -xf - -C "$stage"
+  git archive "$actual" yii2/common/{modules/world,services} yii2/console/{controllers,world-migrations,migrations} \
+    yii2/api/{config/main.php,controllers} yii2/backend/{controllers,views} | tar -xf - -C "$stage"
+  compose_checksum=$(sha256sum docker-compose.yaml | cut -d' ' -f1)
+  bash "$stage/deploy/atlas-live.sh" production "$expected_sha" "$base" "$stage" paths
+  [[ "$(git rev-parse HEAD)" = "$expected_sha" && "$(sha256sum docker-compose.yaml | cut -d' ' -f1)" = "$compose_checksum" ]]
+  python3 -B deploy/postgresql/environment.py verify-live "$expected_sha"
+  rm -rf -- "$stage"
+  echo 'Stage 2 application active. Continue standard socket and health checks.'
+  exit 0
 fi
 # Exactly one checked additive migration. Never fall back to the pausing installer.
 discard=yii2/console/world-migrations/m261230_191000_voluntary_discard.php
