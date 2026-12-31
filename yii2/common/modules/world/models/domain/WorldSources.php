@@ -81,6 +81,7 @@ final class WorldSources
             }
             return $names ? 'Нужен исправный инструмент в рюкзаке: ' . implode(', ', $names) . '.' : null;
         };
+        $employment = HiredExtraction::supports($place) ? HiredExtraction::state($place, $user, $work) : null;
         $choices = []; foreach ($options as $code => $row) {
             $output = [];
             foreach ($row['output'] as $item => $quantity) {
@@ -95,7 +96,14 @@ final class WorldSources
                 if (self::dailyUsed($user, $code, $period['start']) >= $row['daily_limit']) $availableAt = max($availableAt, $period['end']);
             }
             $reason = $missing($row);
-            if ((int)$place->owner_user_id !== $user && !$reason) try { HiredExtraction::context($place, $user, $work !== null, $work ? null : $row); } catch (GameError $error) { $reason = $error->getMessage(); }
+            if ((int)$place->owner_user_id !== $user && !$reason) {
+                if ($work && $employment) {
+                    $reason = $employment['reason'];
+                } else {
+                    try { HiredExtraction::context($place, $user, $work !== null, $work ? null : $row); }
+                    catch (GameError $error) { $reason = $error->getMessage(); }
+                }
+            }
             $choices[] = ['code' => $code, 'work_seconds' => $row['work_seconds'], 'experience' => $row['experience'], 'cooldown_seconds' => $row['cooldown_seconds'], 'available_at' => max(time(), $availableAt), 'output' => $output, 'tools' => $row['tools'], 'tool_names' => $toolNames, 'unavailable_reason' => $reason, 'daily_limit' => $row['daily_limit'] ?? null]
                 + (isset($row['drilling']) ? ['drilling' => $row['drilling']] : []);
         }
@@ -108,7 +116,7 @@ final class WorldSources
             'blocked_code' => $work['blocked_code'] ?? null,
             'blocked_message' => $work['blocked_message'] ?? null,
             'unavailable_reason' => $definition ? $missing($definition) : null,
-            'employment' => HiredExtraction::supports($place) ? HiredExtraction::state($place, $user, $work) : null,
+            'employment' => $employment,
             'quota' => EconomyQuota::state($db, $user, 'extraction_daily'),
             'server_time' => time(),
         ];

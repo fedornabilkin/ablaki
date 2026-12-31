@@ -95,6 +95,7 @@ final class AutomationWork
         }
         if (!$state['job_node']) return $state;
         $node = Node::findOne((int)$state['job_node']);
+        $facts = [];
         if ($state['job_build']) {
             $funded = Build::find()->where(['id'=>$state['job_build'],'status'=>'building'])->andWhere(['not',['commitment_id'=>null]])->exists();
         } else {
@@ -102,11 +103,13 @@ final class AutomationWork
             if ($batch) return $state;
             $rates = $node && HiredExtraction::supports($node) ? HiredExtraction::rates($node) : null;
             $budget = $node ? (new EconomyHierarchy($this->db))->accounts((int)$node->id)['budget'] ?? null : null;
-            $funded = $node && $node->status === 'active' && $rates && $rates['enabled'] && $budget &&
+            $open = $node && $node->status === 'active' && $rates && $rates['enabled'];
+            $funded = $open && $budget &&
                 (new BudgetSpending($this->db))->available((int)$budget['id'])->compare(Money::parse($rates['reward_cr'])) >= 0;
+            $facts['reason'] = $open ? 'insufficient_budget' : 'hiring_closed';
         }
         if (!$funded) {
-            self::release($this->db,(int)$state['world_id'],$user,(int)$state['job_node']);
+            self::release($this->db,(int)$state['world_id'],$user,(int)$state['job_node'],$facts);
             $state['job_node'] = $state['job_build'] = $state['hire_id'] = $state['action_code'] = null;
         }
         return $state;
@@ -277,6 +280,7 @@ final class AutomationWork
         } catch (GameError|HttpException $ignored) { /* Access or tool availability changed since selection. */ }
     }
 
+    /** @return array{0:string,1:?int,2:?int,3?:string} Phase, node, step and optional assistance reason. */
     public function choose(int $user, int $site, array $state, string $op, ?NpcProductionStock $stock = null): array
     {
         $db = $this->db; $blocked = 'idle'; $blockedParents = []; $waitingAt = null;
@@ -347,6 +351,10 @@ final class AutomationWork
                     if ($error instanceof GameError && $error->reason === 'INSUFFICIENT_WAGE_BUDGET') {
                         self::release($db,(int)$state['world_id'],$user,$node,['reason' => 'insufficient_budget']); $state['job_node'] = null;
                         continue;
+                    }
+                    if ($blocked === 'blocked' && $error instanceof GameError) {
+                        if ($error->reason === 'EMPLOYER_STORAGE_FULL') return [$blocked,$node,null,'storage_full'];
+                        if ($error->reason === 'EMPLOYER_STORAGE_REQUIRED') return [$blocked,$node,null,'storage_missing'];
                     }
                     return [$blocked,$node,null];
                 }
