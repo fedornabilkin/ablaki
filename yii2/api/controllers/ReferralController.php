@@ -42,7 +42,13 @@ final class ReferralController extends Controller
     {
         $name = Yii::$app->request->get('name','');
         if (!is_string($name) || strlen($name)>255) throw new BadRequestHttpException('Неверное имя стены.');
-        return (new PublicWall(Yii::$app->db))->profile($name);
+        $wall = new PublicWall(Yii::$app->db);
+        $page = Yii::$app->request->get('achievements_page');
+        if ($page === null) return $wall->profile($name);
+        if ((!is_string($page) && !is_int($page)) || !preg_match('/^[1-9][0-9]{0,5}$/D', (string)$page)) {
+            throw new BadRequestHttpException('Некорректная страница достижений.');
+        }
+        return $wall->achievements($name, Yii::$app->request->get('lookup') === 'login', (int)$page);
     }
     public function actionHandle(): array
     {

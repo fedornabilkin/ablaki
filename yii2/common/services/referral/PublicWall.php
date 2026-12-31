@@ -39,19 +39,42 @@ final class PublicWall
     }
 
     /** Legacy login routes use exact account names. Short links also resolve past aliases. */
-    public function profile(string $name): array
+    private function visibleProfile(string $name, bool $exact, array $fields): array
     {
-        $id = (new Query())->select('user_id')->from('referral_handle')->where(['name_key'=>strtolower($name)])->scalar($this->db);
-        $user = (new Query())->select(['id','username','created_at'])->from('user')
+        $id = $exact ? null : (new Query())->select('user_id')->from('referral_handle')->where(['name_key'=>strtolower($name)])->scalar($this->db);
+        $user = (new Query())->select($fields)->from('user')
             ->where($id ? ['id'=>$id] : ['username'=>$name])->andWhere(['blocked_at'=>null])->one($this->db);
         if (!$user) throw new NotFoundHttpException('Стена недоступна.');
+        return $user;
+    }
+
+    private function earned(int $id): Query
+    {
+        return (new Query())->from(['e'=>'actor_achievement'])->innerJoin(['a'=>'game_actor'],'a.id=e.actor_id')
+            ->innerJoin(['d'=>'achievement'],'d.id=e.achievement_id')->where(['a.user_id'=>$id,'a.kind'=>'player'])->orderBy(['e.earned_at'=>SORT_DESC,'d.id'=>SORT_ASC]);
+    }
+
+    /** Public names and dates only. Resolve the visible wall before counting the rows. */
+    public function achievements(string $name, bool $exact, int $page): array
+    {
+        $user = $this->visibleProfile($name, $exact, ['id']);
+        $query = $this->earned((int)$user['id']);
+        $pagination = new \common\modules\world\support\ListPage($page);
+        $total = (int)(clone $query)->count('*', $this->db);
+        $rows = $query->select(['d.name','e.earned_at'])->offset($pagination->offset())->limit($pagination::SIZE)->all($this->db);
+        return ['items'=>array_map(static fn($r)=>['name'=>$r['name'],'earned_at'=>(int)$r['earned_at']], $rows),
+            '_meta'=>$pagination->metadata($total)];
+    }
+
+    public function profile(string $name): array
+    {
+        $user = $this->visibleProfile($name, false, ['id','username','created_at']);
         $id = (int)$user['id'];
         $profile = (new Query())->from('persone')->where(['user_id'=>$id])->one($this->db);
         $own = \Yii::$app instanceof \yii\web\Application && (int)\Yii::$app->user->id === $id;
         $public = ['rating'=>$profile['rating'] ?? 0,'description'=>$own || !empty($profile['description_approved']) ? ($profile['description'] ?? null) : null,
             'description_approved'=>!empty($profile['description_approved']),'forum_credits_sent'=>\common\modules\forum\services\CommentGiftSchema::sent($this->db,$id)];
-        $earned = (new Query())->select('d.name')->from(['e'=>'actor_achievement'])->innerJoin(['a'=>'game_actor'],'a.id=e.actor_id')
-            ->innerJoin(['d'=>'achievement'],'d.id=e.achievement_id')->where(['a.user_id'=>$id,'a.kind'=>'player'])->orderBy(['e.earned_at'=>SORT_DESC,'d.id'=>SORT_ASC])->limit(12)->column($this->db);
+        $earned = $this->earned($id)->select('d.name')->limit(12)->column($this->db);
         return $user + ['handle'=>$this->name($id,$user['username']),'person'=>$public,'achievements'=>$earned,
             'qualified_count'=>(int)(new Query())->from('referral_link')->where(['owner_id'=>$id,'review'=>'active'])->andWhere(['in','user_id',\common\services\auth\TelegramBindings::verifiedUsers()])->andWhere(['not',['qualified_at'=>null]])->count('*',$this->db)];
     }

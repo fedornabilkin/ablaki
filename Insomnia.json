@@ -5420,7 +5420,7 @@
       "created": 1791009594237,
       "url": "{{ _.baseUrl }}/v1/world/achievements",
       "name": "GET /world/achievements",
-      "description": "Read-only snapshot; descending ID. Only the authenticated player progress is joined. There is no HTTP award endpoint.",
+      "description": "Read-only snapshot; descending ID. Only the authenticated player progress is joined. There is no HTTP award endpoint. first_construction is earned once per contributing player at completion. earned_at is Unix time.",
       "method": "GET",
       "body": {},
       "parameters": [
@@ -13867,13 +13867,23 @@
       "created": 1673170191716,
       "url": "{{ baseUrl }}/referral/wall",
       "name": "Публичная стена",
-      "description": "",
+      "description": "Для списка заработанных достижений укажите achievements_page. lookup=login выбирает точный логин. Только name и earned_at, по 20 записей.",
       "method": "GET",
       "body": {},
       "parameters": [
         {
           "name": "name",
           "value": "player"
+        },
+        {
+          "name": "achievements_page",
+          "value": "1",
+          "disabled": true
+        },
+        {
+          "name": "lookup",
+          "value": "login",
+          "disabled": true
         }
       ],
       "headers": [],

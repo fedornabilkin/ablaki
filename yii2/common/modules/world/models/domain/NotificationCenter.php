@@ -39,6 +39,11 @@ class NotificationCenter
 
     private function present(array $row, int $user): array
     {
+        if ($row['notification_type'] === 'progression' && $row['source_type'] === ConstructionFinished::TYPE) {
+            // Legacy clients reject unknown URLs. New clients recognise this optional code.
+            return WorldNotificationView::present($row) + ['target'=>null, 'event_code'=>'ACHIEVEMENT_UNLOCKED',
+                'achievement_code'=>\common\modules\world\modules\progression\models\domain\FirstConstruction::CODE];
+        }
         if ($row['notification_type'] === 'absence') {
             $period = $row['absence_period_id'] ?? null;
             return WorldNotificationView::present($row) + ['target' => '/notifications/absence' . ($period ? '/' . (int)$period : '')];
