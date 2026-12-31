@@ -16,7 +16,10 @@ final class CommandTransaction implements CommandMiddleware
 
     public function handle(CommandRequest $command, callable $next): array
     {
-        return $this->db->transaction(function () use ($command, $next) {
+        $retry = $command->type === 'world.mining.heartbeat' && $command->key !== ''
+            && $command->version === CommandRequest::DIRECT && $this->db->driverName === 'pgsql'
+            && !$this->db->getTransaction();
+        $attempt = function () use ($command, $next, &$retry) {
             $locks = new Locks($this->db);
             $catalog = $locks->row('craft_meta', ['id' => 1]);
             if (!$catalog && $command->version === CommandRequest::QUOTED) {
@@ -36,8 +39,20 @@ final class CommandTransaction implements CommandMiddleware
                 throw new GameError('SCHEMA_NOT_READY', 'Мир ещё не подготовлен.', 503);
             }
 
+            // No retry after entering domain code, on commit errors or in a savepoint.
+            $retry = false;
             return $next($command);
-        });
+        };
+        try {
+            return $this->db->transaction($attempt);
+        } catch (\yii\db\Exception $e) {
+            if (!$retry || ($e->errorInfo[0] ?? null) !== '40P01'
+                || $this->db->getTransaction() || $this->db->pdo->inTransaction()) {
+                throw $e;
+            }
+            // Yii has rolled back. Reacquire the entire lock set once, with the same request.
+            return $this->db->transaction($attempt);
+        }
     }
 
     private function participants(CommandRequest $command): array

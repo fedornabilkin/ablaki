@@ -16,6 +16,8 @@ try {
     checkPresenceApiCases($db, 'craft-test', $siteId, $forestId, $freshUser);
     require_once __DIR__ . '/work-command-api-cases.php';
     require_once __DIR__ . '/mining-api-cases.php';
+    require_once __DIR__ . '/mining-locks.php';
+    checkMiningLocks($db);
     checkMiningHeartbeat($db, $forestId);
     if ($db->driverName === 'pgsql') {
         require __DIR__.'/camp-survey-update.php';
