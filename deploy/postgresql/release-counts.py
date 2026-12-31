@@ -24,7 +24,8 @@ def summary(target):
         raise ValueError()
     print('RELEASE_STAGE revision',flush=True)
     sha = run(git+['rev-parse','HEAD'])
-    if sha != ('f96bb72d6c600f32ca772ed0eb6e4dcf3579de4c' if live else '27cf59a2230bdf9b16a6eca831bf8648b49f1695'):
+    candidate='f1de7bdf5746662333763286960b2245a254ea68'
+    if not live or sha not in ('f96bb72d6c600f32ca772ed0eb6e4dcf3579de4c',candidate):
         raise ValueError()
     pg = 'ablaki-pg-production' if live else 'ablaki_postgres_1'
     shell = 'db=ablaki_production; ' if live else 'db="${POSTGRES_DB:?}"; test "$db" != ablaki_production; test "$db" != postgres; '
@@ -44,6 +45,19 @@ def summary(target):
                    '-d','log_errors=0','-r',VALIDATOR.encode('utf8')],output+'\n')
     print('RELEASE_STAGE parsed',flush=True)
     counts = json.loads(checked)
+    run(['docker','exec',candidates[0],'service','cron','status'])
+    counts['cron_up']=1
+    for kind in ('worker','socket'):
+        name='ablaki-world-'+kind+'-production'
+        counts[kind+'_up']=int(run(['docker','inspect','-f','{{.State.Running}}',name])=='true')
+    counts['socket_current']=int(run(['docker','inspect','-f','{{index .Config.Labels "ablaki.source"}}',name])==sha)
+    ctl='yii2/common/runtime/financial-maintenance/'
+    counts['not_paused']=int(not any(os.path.lexists(ctl+n) for n in ('paused','world-release.pending')))
+    with open(ctl+'schema-'+candidate) as f:
+        matched=re.fullmatch('owner-20261231-'+candidate+':([0-9]{10})',f.read().strip())
+    if not matched:raise ValueError()
+    counts['approval_age_s']=int(datetime.datetime.now().timestamp())-int(matched[1])
+    counts['schema_ok']=int(all(counts[k]==v for k,v in [('walk_applied',1),('walk_shape',1),('channel_applied',1),('channel_tables',4),('older_pending',0),('channel_enabled',0)]))
     print('RELEASE_STAGE space',flush=True)
     counts['checkout_free_bytes'] = shutil.disk_usage(base).free
     # Metadata only. A creation timestamp does not validate a backup or its contents.
@@ -67,7 +81,10 @@ def summary(target):
         raise ValueError()
     if counts['pg16']!=1 or counts['read_only']!=1 or counts['active_world_rows']!=1:
         raise ValueError()
-    print('RELEASE_COUNTS '+sha+' '+json.dumps(counts,sort_keys=True,separators=(',',':')))
+    print('RELEASE_COUNTS '+sha+' '+json.dumps(counts,sort_keys=True,separators=(',',':')),flush=True)
+    if not all(counts[k] for k in ('not_paused','worker_up','socket_up','schema_ok')):raise ValueError()
+    if sha==candidate and not counts['socket_current']:raise ValueError()
+
 
 try:
     summary(sys.argv[1])

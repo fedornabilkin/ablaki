@@ -22,6 +22,8 @@ SELECT json_build_object(
   'queued_builds',(SELECT count(*) FROM game_outbox WHERE event_type='world.construction.finished' AND dispatched_at IS NULL),
   'old_install_pending',(SELECT count(*) FROM (SELECT unnest(ARRAY['m260924_120000_user_activity','m260920_190000_extend_classic_craft','m260921_100000_craft_credit_switch','m260924_160000_craft_storage','m260926_100000_craft_repair','m260926_110000_forum_privacy','m260930_120000_forum_theme_closed','m260930_130000_wall_description_approval']) EXCEPT SELECT version FROM migration) pending),
   'active_walks',(SELECT count(*) FROM world_presence WHERE walk_arrives_at > extract(epoch from now())),
+  'channel_enabled',(SELECT count(*) FROM telegram_campaign WHERE enabled),
+  'channel_receipts',(SELECT count(*) FROM telegram_channel_receipt),
   'channel_tables',(SELECT count(*) FROM pg_tables WHERE schemaname='public' AND tablename IN ('telegram_campaign','telegram_campaign_log','telegram_channel_check','telegram_channel_receipt')),
   'walk_col',(SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='world_presence' AND column_name='walk_path_json'),
   'walk_shape',(SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='world_presence' AND column_name='walk_path_json' AND is_nullable='YES' AND data_type='text' AND column_default IS NULL),
