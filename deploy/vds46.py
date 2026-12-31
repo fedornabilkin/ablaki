@@ -69,7 +69,41 @@ def main():
         if len(a)==3 and a[1].isdigit() and re.fullmatch('[0-9.]+[kMGT]?B',a[2]) and a[0].startswith(('ablaki','apiablakinru')):
             label=re.sub('[a-f0-9]{8,}','hash',a[0])
             if re.fullmatch('[a-z0-9_-]{1,80}',label):report('volume',[label,a[1],a[2]])
-try:main()
+def detail():
+    target=Path('/opt/ablaki-frontend-test')
+    releases=target/'releases'
+    try:
+        for folder in [target,releases,target/'incoming']:
+            if folder.is_dir():
+                counts=collections.Counter()
+                for p in folder.iterdir():
+                    kind=re.sub('[0-9a-f]{40}','sha',p.name)
+                    counts[kind if re.fullmatch(r'(sha|releases|incoming|[.]current|[.]deploy[.]lock|sha[.](?:ready|previous))',kind) else 'other']+=1
+                report('test_layout',[folder.name,counts])
+        current=(releases/'.current').read_text().strip()
+        report('test_state',[current=='d25d515a8fbb79e093b47a8bb7578520d13bc35b',os.access(str(releases),os.W_OK)])
+        for folder in (releases/current,target/'incoming'/current):
+            if folder.is_dir():
+                report('dist_structure',[len(list(folder.iterdir())),[p.name for p in folder.iterdir() if p.name in ('assets','index.html','dist','deploy-version.txt','ablakin-fire-logo.png','favicon.svg')]])
+    except Exception as e:report('no_access',type(e).__name__)
+    form='{{.Id}}|{{json .RootFS.Layers}}|{{.Size}}|{{.Created}}|{{if .Config}}{{.Config.WorkingDir}}|{{json .Config.Entrypoint}}{{else}}|null{{end}}|{{json .RepoTags}}|{{json .RepoDigests}}'
+    ids=sorted(set(docker('image','ls','-q','--no-trunc').split()))
+    table=inspect('image',ids,form)
+    owners={k:docker('inspect','-f','{{.Image}}',n) for k,n in [('test','ablaki_php_1'),('prod','apiablakinru_php_1')]}
+    layer={row[0]:json.loads(row[1]) for row in table}
+    for ident,layers,size,when,wd,ent,tags,digests in table:
+        if wd!='/opt/ablaki-realtime' or json.loads(ent)!=['/usr/local/bin/node','world-socket.mjs']:continue
+        bases=[k for k,i in owners.items() if layer[ident][:len(layer[i])]==layer[i]]
+        report('gateway',[ident[7:19],bases,int(size),when[:16],bool(json.loads(tags)),bool(json.loads(digests)),len(layer[ident])])
+    for n in ['ablaki-production_nginx_1','ablaki-production_composer_1','ablaki_composer_1']:
+        try:
+            form='{{.State.Status}}|{{.State.FinishedAt}}|{{index .Config.Labels "com.docker.compose.project"}}|{{.HostConfig.RestartPolicy.Name}}|{{range .Mounts}}{{.Source}},{{end}}|{{.LogPath}}|{{.Id}}'
+            st,when,project,restart,mounts,logpath,cid=inspect('container',[n],form)[0]
+            paths=mounts.strip(',').split(',')
+            report('stopped',[n,st,when[:16],project=='ablaki-production',restart,all(x.startswith('/var/www/api.ablakin.ru/') for x in paths),os.access(logpath,os.R_OK),cid[:12],len(docker('diff',n).splitlines())])
+        except Exception as e:report('inspect_stop',type(e).__name__)
+
+try:detail()
 except Exception as ex:
     import traceback
     report('unavailable',[type(ex).__name__,traceback.extract_tb(ex.__traceback__)[1].lineno])
