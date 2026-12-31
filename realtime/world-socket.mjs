@@ -81,6 +81,9 @@ async function publishOnline(renew = false) {
     if (revision === rosterVersion) rosterKey = undefined;
   }
 }
+// Only compare storage revisions for active ground readers, on a committed hint
+// or the existing ten-second recovery tick. No browser supplies the position.
+let groundDue = false;
 let lastBalanceCheck = 0;
 async function tick() {
   const listeners = [...clients].flatMap(c => [...c.subs.values()]);
@@ -93,7 +96,9 @@ async function tick() {
     const watching = Date.now() - lastBalanceCheck >= 2000 ? [...clients].filter(c => c.balances) : [];
     if (watching.length) lastBalanceCheck = Date.now();
     const users = [...new Set(watching.map(c => c.user))];
-    const state = await rpc('changes', { after: high, users, presence: listeners.some(s => s.channel === 'presence') });
+    const ground = groundDue ? [...new Set(listeners.filter(s => s.channel === 'ground').map(s => s.node))] : [];
+    groundDue = false;
+    const state = await rpc('changes', { after: high, users, ground, presence: listeners.some(s => s.channel === 'presence') });
     for (const c of watching) {
       const next = state.balances?.[c.user];
       if (!next || !clients.has(c)) continue;
@@ -106,6 +111,8 @@ async function tick() {
     const gap = high !== state.high && !state.changed.length;
     occupancy = newOccupancy; high = state.high;
     for (const c of clients) for (const s of c.subs.values()) {
+      if (s.channel === 'ground' && Object.hasOwn(state.ground ?? {}, s.node)
+          && state.ground[s.node] !== s.version) refresh(c, s);
       if (s.channel === 'presence' && moved) refresh(c, s);
       if ((histories.has(s.channel) || s.channel === 'inbox') && (gap || state.changed.some(change => {
         if (change.scope === 'map') return (s.channel === 'object' || s.channel === 'world') &&
@@ -148,6 +155,20 @@ async function refresh(c, s) {
       const data = s.channel === 'chronicle' ? await readChronicle(s.after)
         : await rpc(s.channel, { token: c.token, node: s.node, after: s.after });
       if (c.subs.get(s.key) !== s) return;
+      if (s.channel === 'ground') {
+        // Never forward the node-wide counter, the private marker, or the RPC response.
+        // Another position under this node can advance the counter without changing this page.
+        if (!Number.isSafeInteger(data.version) || typeof data.marker !== 'string') throw 503;
+        s.version = data.version;
+        const changed = data.marker !== s.last;
+        if (changed) {
+          s.last = data.marker;
+          s.revision = (s.revision ?? 0) + 1;
+        }
+        if (changed || s.renew) send(c, { key: s.key, data: { revision: s.revision } });
+        s.renew = false;
+        continue;
+      }
       if (s.channel === 'presence') {
         s.revision = data.enabled && (data.current.node_id === s.node || data.current.journey?.target_node_id === s.node) ? data.current.revision : null;
         // Keep server time in the message so a browser can interpolate an accepted route.
@@ -166,13 +187,13 @@ async function refresh(c, s) {
   } catch (status) {
     if (c.subs.get(s.key) !== s) return;
     if (status === 401) c.ws.close(1008, 'session');
-    else if (status === 403 || status === 404) {
+    else if (status === 403 || status === 404 || (s.channel === 'ground' && status === 409)) {
       c.subs.delete(s.key); send(c, { key: s.key, revoked: true });
     } else c.ws.close(1013, 'unavailable');
   } finally { s.busy = false; }
 }
 
-const channels = new Set([...histories, 'presence', 'inbox', 'online']);
+const channels = new Set([...histories, 'presence', 'inbox', 'online', 'ground']);
 sockets.on('connection', ws => {
   const c = { ws, subs: new Map(), user: 0, token: null, authenticating: false, lastPulse: 0, touched: 0, alive: true };
   clients.add(c);
@@ -199,7 +220,10 @@ sockets.on('connection', ws => {
         if (!clients.has(c)) return;
         if ([...clients].filter(other => other.user === identity.user).length >= 12) { ws.close(1013); return; }
         c.balances = m.balances === true ? identity.balances : null;
-        c.token = m.token; c.user = identity.user; clearTimeout(deadline); send(c, { ready: true, public_chronicle: 2 }); void publishOnline(); return;
+        c.token = m.token; c.user = identity.user; clearTimeout(deadline);
+        c.ground = identity.ground === 1;
+        send(c, { ready: true, public_chronicle: 2, ...(c.ground ? { ground: 1 } : {}) });
+        void publishOnline(); return;
       }
       if (c.guest && !(m.op === 'unsub' || (m.op === 'sub' && publicChannels.has(m.channel)))) { ws.close(1008); return; }
       if (m.op === 'pulse') {
@@ -224,7 +248,8 @@ sockets.on('connection', ws => {
       if (!positive(m.key)) { ws.close(1008); return; }
       if (m.op === 'unsub') { c.subs.delete(m.key); return; }
       if (m.op !== 'sub' || !channels.has(m.channel) || c.subs.has(m.key) || c.subs.size >= 8 ||
-          (['object','world','presence'].includes(m.channel) && !positive(m.node)) ||
+          (m.channel === 'ground' && (!c.ground || !Number.isSafeInteger(m.after) || m.after < 0)) ||
+          (['object','world','presence','ground'].includes(m.channel) && !positive(m.node)) ||
           (histories.has(m.channel) && (!Number.isSafeInteger(m.after) || m.after < 0))) { ws.close(1008); return; }
       const s = { key: m.key, channel: m.channel, node: m.node, after: m.after, dirty: false, busy: false };
       c.subs.set(m.key, s);
@@ -234,16 +259,26 @@ sockets.on('connection', ws => {
   });
 });
 const hints = dgram.createSocket('udp4');
-hints.on('message', msg => { if (msg.length === 7 && msg.toString() === 'changed') wake(); });
+hints.on('message', msg => {
+  if (msg.length === 7 && msg.toString() === 'changed') wake();
+  if (msg.length === 6 && msg.toString() === 'ground' &&
+      [...clients].some(c => [...c.subs.values()].some(s => s.channel === 'ground'))) {
+    groundDue = true;
+    wake();
+  }
+});
 hints.bind(port, listenHost);
-setInterval(tick, 10000);
+setInterval(() => { groundDue = true; void tick(); }, 10000);
 setInterval(() => {
   for (const c of clients) {
     if (!c.alive) { c.ws.terminate(); continue; }
     c.alive = false; c.ws.ping();
     // Revoked access must also clear an idle view. No API polling or unsolicited browser data on unchanged snapshots.
     if (c.user) rpc('auth', { token: c.token }).catch(() => c.ws.close(1008, 'session'));
-    for (const s of c.subs.values()) if (s.channel === 'presence' || histories.has(s.channel)) refresh(c, s);
+    for (const s of c.subs.values()) {
+      if (s.channel === 'ground') s.renew = true;
+      if (s.channel === 'ground' || s.channel === 'presence' || histories.has(s.channel)) refresh(c, s);
+    }
   }
   if (process.env.WORLD_SOCKET_METRICS === '1') {
     console.log(JSON.stringify({ clients: clients.size, channels: [...clients].flatMap(c => [...c.subs.values()].map(s => s.channel)), pulses, deliveries }));

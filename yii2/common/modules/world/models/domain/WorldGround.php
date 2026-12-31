@@ -3,6 +3,7 @@ namespace common\modules\world\models\domain;
 
 use common\modules\world\modules\craft\models\domain\{CanonicalInventory, CraftStorage, StorageAccessPolicy};
 use common\modules\world\support\GameError;
+use common\modules\world\support\RealtimeWake;
 use yii\db\{Connection, Query};
 
 final class WorldGround
@@ -34,15 +35,44 @@ final class WorldGround
             'position'=>$current['position'], 'backpack'=>$pack ? $this->choices($pack) : []];
     }
 
+    /** Internal gate only. All ground writes already advance the canonical storage revision. */
+    public static function versions(Connection $db, array $nodes): array
+    {
+        if (!$nodes) return [];
+        $versions = array_fill_keys($nodes, 0);
+        $keys = array_map(static fn(int $id) => 'ground:node:' . $id, $nodes);
+        $rows = (new Query())->select(['node_id', 'revision'])->from('craft_storage')
+            ->where(['kind' => 'ground', 'identity_key' => $keys])->all($db);
+        foreach ($rows as $row) $versions[(int)$row['node_id']] = (int)$row['revision'];
+        return $versions;
+    }
+
+    /** Private pipe only. Read the watermark first so a racing commit always triggers another check. */
+    public function watch(int $user, int $node, int $after): array
+    {
+        $version = self::versions($this->db, [$node])[$node];
+        $page = $this->page($user, $node, $after, true);
+        return ['version' => $version, 'marker' => hash('sha256', json_encode($page, JSON_THROW_ON_ERROR))];
+    }
+
     public function state(int $user, int $node, int $after = 0): array
+    {
+        return $this->page($user, $node, $after, false);
+    }
+
+    private function page(int $user, int $node, int $after, bool $watch): array
     {
         $place = (new WorldQuery($this->db, new WorldAccessPolicy($user)))->record($node);
         $dump = $place['code'] === 'npc-public-dump' && $place['plot_kind'] === 'dump';
         $state = ['dump' => $dump, 'items' => [], 'backpack' => [], 'next_after' => null];
-        if (!$this->db->getTableSchema('world_ground_item') || !$this->store->isCanonical()) return $state;
+        if (!$this->db->getTableSchema('world_ground_item') || !$this->store->isCanonical()) {
+            if ($watch) throw new GameError('GROUND_UNAVAILABLE', '', 403);
+            return $state;
+        }
         $presence = new WorldPresence($this->db);
         $presence->requireAt($user, $node);
         $position = $presence->current($user)['position'] ?? null;
+        if ($watch && (!$position || !$presence->timed())) throw new GameError('GROUND_UNAVAILABLE', '', 403);
         if (!$position) return $state;
         $state['items'] = (new Query())->select(['id' => 'g.inventory_id', 'g.x_mm', 'g.y_mm', 'd.name', 'quantity' => 'i.item_quantity', 'i.revision'])
             ->from(['g' => 'world_ground_item'])->innerJoin(['i' => 'craft_inventory'], 'i.id=g.inventory_id')
@@ -56,6 +86,8 @@ final class WorldGround
             $state['items'][$i] = ['id' => (int)$row['id'], 'x_mm' => (int)$row['x_mm'], 'y_mm' => (int)$row['y_mm']]
                 + ResourceView::lot($row['name'], (int)$row['quantity']) + ['revision' => (int)$row['revision']];
         }
+        // A different physical position under the same node is a separate audience.
+        if ($watch) return [$position, $state['items'], $state['next_after'], $dump];
         if ($dump && ($pack = $this->inventory->backpack($user))) $state['backpack'] = $this->choices($pack);
         return $state;
     }
@@ -111,6 +143,7 @@ final class WorldGround
                 $this->inventory->moveGround($user, $row, $item, $pack, $grant['position'], $grant['quantity'], $merge ?: null);
                 $row['item_quantity'] -= $grant['quantity'];
             }
+            RealtimeWake::afterCommit($this->db, true);
             if (!$row['item_quantity']) $this->db->createCommand()->delete('world_ground_item', ['inventory_id' => $id])->execute();
             if ($dump) {
                 $name = (new Query())->select('username')->from('user')->where(['id' => $user])->scalar($this->db);
@@ -132,6 +165,7 @@ final class WorldGround
         [$storage, $slot] = $this->groundSlot($node);
         $out = $this->inventory->moveGround($user, $row, $item, $storage, $slot, $quantity);
         $this->db->createCommand()->insert('world_ground_item', ['inventory_id' => $out['id'], 'node_id' => $node, 'created_at' => time()] + $position + ($voluntary ? ['voluntary'=>1] : []))->execute();
+        RealtimeWake::afterCommit($this->db, true);
     }
 
     public function leaveFind(int $user, int $node, array $position, array $item): void
@@ -139,6 +173,7 @@ final class WorldGround
         [$storage, $slot] = $this->groundSlot($node);
         $id = $this->inventory->newGroundFind($user, $storage, $slot, $item);
         $this->db->createCommand()->insert('world_ground_item', ['inventory_id' => $id, 'node_id' => $node, 'created_at' => time()] + $position)->execute();
+        RealtimeWake::afterCommit($this->db, true);
     }
 
     private function groundSlot(int $node): array

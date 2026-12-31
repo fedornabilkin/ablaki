@@ -11,11 +11,11 @@ import { createGateway } from './world-events.mjs';
 
 if (process.argv[2] === 'realtime/serve') {
   // Isolated replacement for the gateway's private PHP pipe.
-  let high = 5, watching = false;
+  let high = 5, watching = false, revision = 1;
   for await (const line of createInterface({ input: process.stdin })) {
     const request = JSON.parse(line);
     let data = {};
-    if (request.action === 'auth') data = { user: Number(request.token), balances: request.balances ? ["a", "b"] : null };
+    if (request.action === 'auth') data = { ground: request.token === '8' ? undefined : 1, user: Number(request.token), balances: request.balances ? ["a", "b"] : null };
     if (request.action === 'chronicle') {
       const items = [];
       if (request.after === 2) items.push({ id: 'legacy:object', node_id: 52, world_id: 1 });
@@ -38,6 +38,18 @@ if (process.argv[2] === 'realtime/serve') {
     if (request.action === 'changes' && request.users?.includes(3)) {
       assert.deepEqual(request.users, [3]);
       data.balances = {3: ['new private fingerprint', 'b']};
+    }
+    if (request.action === 'changes' && request.ground?.length) {
+      // Only this synthetic node changes. The second page has another fingerprint.
+      data.ground = { 12: ++revision, 15: 1 };
+    }
+    if (request.action === 'ground') {
+      if (request.node === 99 || (request.node === 12 && revision > 2)) {
+        process.stdout.write(JSON.stringify({ id: request.id, status: 409 }) + '\n');
+        continue;
+      }
+      data = { version: request.node === 12 ? revision : 1,
+        marker: 'private:' + (request.node === 12 && !request.after ? revision : 1) };
     }
     process.stdout.write(JSON.stringify({ id: request.id, data }) + '\n');
   }
@@ -67,7 +79,7 @@ if (process.argv[2] === 'realtime/serve') {
     const greeting = await read();
     assert.equal(greeting.ready, true);
     assert.equal(greeting.public_chronicle, 2);
-    return { ws, read };
+    return { ws, read, greeting };
   }
   const observer = await connect();
   observer.ws.send(JSON.stringify({ op: 'sub', key: 1, channel: 'online' }));
@@ -117,7 +129,31 @@ if (process.argv[2] === 'realtime/serve') {
     assert.deepEqual(unexpected, []);
     assert.deepEqual((await player.read()).data.map_change, { version: 1, map_id: 3, revision: 7 });
   } finally { purchase.close(); }
-  observer.ws.send(JSON.stringify({ op: 'sub', key: 4, channel: 'inbox' }));
+  const firstView = await connect('7'), tab = await connect('7'), another = await connect('8');
+  assert.equal(firstView.greeting.ground, 1);
+  assert.equal(observer.greeting.ground, undefined);
+  assert.equal(another.greeting.ground, undefined);
+  const subscribe = (socket, node, key = 1, after = 0) =>
+    socket.ws.send(JSON.stringify({ op: 'sub', channel: 'ground', key, node, after }));
+  for (const socket of [firstView, tab]) {
+    subscribe(socket, 12);
+    assert.deepEqual(await socket.read(), { key: 1, data: { revision: 1 } });
+  }
+  subscribe(tab, 15, 2);
+  assert.deepEqual(await tab.read(), { key: 2, data: { revision: 1 } });
+  subscribe(tab, 12, 3, 42);
+  assert.deepEqual(await tab.read(), { key: 3, data: { revision: 1 } });
+  subscribe(firstView, 99, 2);
+  assert.deepEqual(await firstView.read(), { key: 2, revoked: true });
+  const updates = dgram.createSocket('udp4');
+  try {
+    for (let n = 0; n < 5; n++) updates.send('ground', port, '127.0.0.1');
+    for (const socket of [firstView, tab]) assert.deepEqual(await socket.read(), { key: 1, data: { revision: 2 } });
+    updates.send('ground', port, '127.0.0.1');
+    for (const socket of [firstView, tab]) assert.deepEqual(await socket.read(), { key: 1, revoked: true });
+    assert.deepEqual(await tab.read(), { key: 3, revoked: true });
+  } finally { updates.close(); }
+  subscribe(observer, 12);
   assert.equal((await once(observer.ws, 'close'))[0], 1008);
 });
 

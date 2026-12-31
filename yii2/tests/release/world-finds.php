@@ -98,15 +98,24 @@ try {
         $db->createCommand()->update('world_presence', ['revision'=>101], ['user_id'=>$freshUser])->execute();
         economyReject($leave, 'GROUND_MOVED');
         $arrive($freshUser,$camp);
+        $watch = static fn() => $ground->watch($freshUser, $camp, 0);
+        $empty = $watch();
+        economyCheck(array_keys($empty) === ['version','marker'], 'ground bridge reads only an internal revision and scoped digest');
         $leave();
+        $visible = $watch();
+        economyCheck($visible['version'] > $empty['version'] && $visible['marker'] !== $empty['marker'],
+            'discard invalidates the authorized page');
         $dropped = $q('world_ground_item')->where(['node_id'=>$camp,'voluntary'=>1])->one($db);
         economyCheck($dropped && (int)$dropped['x_mm'] === $place['position']['x_mm'], 'only explicit confirmed discard has intent at actual position');
         $arrive($other, $camp);
         $pile = $ground->state($other, $camp)['items'][0];
+        economyCheck($visible === $ground->watch($other, $camp, 0), 'co-located players see the same marker regardless of backpack');
         $db->createCommand()->update('world_presence',['walk_to_x_mm'=>$place['position']['x_mm']+10000],['user_id'=>$other])->execute();
         economyReject(static fn() => $ground->interact($other,$camp,$pile['id'],$pile['revision'],1,false), 'GROUND_CHANGED');
         $arrive($other,$camp);
         $ground->interact($other,$camp,$pile['id'],$pile['revision'],1,false);
+        economyCheck($watch()['version'] > $visible['version'] && $watch()['marker'] === $empty['marker'],
+            'last pickup changes the revision even when the page is empty again');
         $wear = $q('craft_equipment_instance')->where(['id'=>$unit['id']])->one($db);
         economyCheck($wear['durability'] == 37 && $wear['inventory_id'] != $tool['id'], 'discard and pickup preserve the exact worn instance');
     } finally { $trial->rollBack(); }
@@ -123,8 +132,14 @@ try {
         $trialGround->interact($freshUser,$camp,$source['id'],$source['revision'],3,true,$location);
         $old = $q('craft_inventory')->where(['id'=>$source['id']])->one($db);
         economyCheck($old['item_quantity'] === $source['item_quantity']-3, 'partial discard removes exactly the chosen quantity');
+        $beforeLoss = $watch();
         $trialGround->drop($freshUser,$camp,$location['position'],$old,$wood,1);
+        $afterLoss = $watch();
         $trialGround->leaveFind($freshUser,$camp,$location['position'],$wood);
+        $afterFind = $watch();
+        economyCheck($beforeLoss['version'] < $afterLoss['version'] && $afterLoss['version'] < $afterFind['version']
+            && count(array_unique(array_column([$beforeLoss,$afterLoss,$afterFind], 'marker'))) === 3,
+            'random loss and find independently invalidate the ground without changing their intent');
         $onGround = static fn($where) => $q('world_ground_item')->where($where)->orderBy('inventory_id')->all($db);
         $untouched = $onGround(['node_id'=>$camp,'voluntary'=>null]);
         $next = static function (bool $priority=true) use ($db,$other,$camp) {
@@ -142,11 +157,17 @@ try {
         $lostRace = $db->beginTransaction();
         try {
             $lot = $trialGround->state($freshUser,$camp)['items'][0];
-            $trialGround->interact($freshUser,$camp,$lot['id'],$lot['revision'],3,false);
+            $trialGround->interact($freshUser,$camp,$lot['id'],$lot['revision'],1,false);
+            economyCheck($watch()['version'] > $afterFind['version'] && $watch()['marker'] !== $afterFind['marker'],
+                'partial pickup advances the revision and changes the visible count');
+            $lot = $trialGround->state($freshUser,$camp)['items'][0];
+            $trialGround->interact($freshUser,$camp,$lot['id'],$lot['revision'],2,false);
             economyCheck(!$next() && !$q('world_cleanup')->where(['user_id'=>$other])->exists($db),
                 'a human beats the cleaner to the claim without any second pickup');
         } finally { $lostRace->rollBack(); }
+        economyCheck($watch() === $afterFind, 'rollback restores storage and the exact visible page');
         economyCheck($next()[0] === 'cleanup_collected' && $next()[0] === 'travel', 'fresh worker instances resume carrying the same three units');
+        economyCheck($watch()['version'] > $afterFind['version'], 'autonomous pickup advances the same ground revision');
         $finish($dump);
         economyCheck($next()[0] === 'cleanup_delivered' && !$next(), 'delivery is complete and cannot feed back into cleanup');
         $delivered = $trialGround->state($other,$dump)['items'];

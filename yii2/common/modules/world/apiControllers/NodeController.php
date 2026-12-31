@@ -27,10 +27,9 @@ class NodeController extends LegacyController
 
     public function actionGround($id = null): array
     {
-        $this->flags()->requireFlag('world_read');
+        $this->flags()->requireFlags(['world_read', 'storage_v2']);
+        Yii::$app->response->headers->set('Cache-Control', 'private, no-store');
         if ($id === null) {
-            $this->flags()->requireFlag('storage_v2');
-            Yii::$app->response->headers->set('Cache-Control', 'private, no-store');
             $db = Yii::$app->db;
             return (new \common\modules\world\modules\economy\models\domain\FinanceReadSnapshot($db))->run(
                 fn() => (new \common\modules\world\models\domain\WorldGround($db))->here((int)Yii::$app->user->id));
