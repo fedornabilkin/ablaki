@@ -4,8 +4,11 @@ set -Eeuo pipefail
 trap 'printf "::error::Production release stopped at line %s (exit %s).\n" "$LINENO" "$?" >&2' ERR
 expected_sha=${1:?Checked SHA required}
 base=${2:-}
-backup=${3:-}
-[[ $# -le 2 || ( $# -eq 3 && "$backup" =~ ^[1-9][0-9]{9}$ ) ]]
+# Owner decision, 31 Dec 2026 16:59 MSK. Waives only the off-host copy
+# for this pair. The distinct receipt records approval time, never a backup.
+proof=${3:-}
+exception=owner-20261231-$expected_sha
+[[ $# -le 2 || ( $# -eq 3 && ( "$proof" =~ ^[1-9][0-9]{9}$ || "$proof" = "$exception" ) ) ]]
 [[ "$expected_sha" =~ ^[a-f0-9]{40}$ && ( -z "$base" || "$base" =~ ^[a-f0-9]{40}$ ) ]]
 repo=/var/www/api.ablakin.ru
 cd "$repo"
@@ -34,7 +37,9 @@ for sentinel in yii2/api/runtime/.gitignore yii2/backend/runtime/.gitignore yii2
 done
 changes=$(git status --porcelain --untracked-files=no)
 [[ -z "$changes" || "$changes" = ' M docker-compose.yaml' ]]
-if [[ -n "$backup" ]]; then
+if [[ "$proof" = "$exception" ]]; then
+  git fetch origin feature/46-owner-release
+elif [[ -n "$proof" ]]; then
   git fetch origin feature/44-small-stages
 else
   git fetch origin master
@@ -81,7 +86,7 @@ walk=yii2/console/world-migrations/m261231_120000_walk_path.php
 channel=yii2/console/migrations/m261231_080000_telegram_channel.php
 prior=f96bb72d6c600f32ca772ed0eb6e4dcf3579de4c
 game=e804fc12431e01fb70e4fa1bfbd7be8278b1d6de
-if [[ -n "$backup" ]] || { git cat-file -e "$expected_sha:$walk" 2>/dev/null &&
+if [[ -n "$proof" ]] || { git cat-file -e "$expected_sha:$walk" 2>/dev/null &&
     { ! git cat-file -e "${base:-$actual}:$walk" 2>/dev/null || [[ "$actual" = "$prior" ]]; }; }; then
   [[ "$base" = "$prior" && ( "$actual" = "$prior" || "$actual" = "$expected_sha" ) ]]
   [[ ! -e "$control/paused" && ! -e "$control/world-release.pending" && -z "$previous_lock" ]]
@@ -93,15 +98,37 @@ if [[ -n "$backup" ]] || { git cat-file -e "$expected_sha:$walk" 2>/dev/null &&
   python3 -B deploy/postgresql/environment.py verify-live "$actual"
   receipt="$control/schema-$expected_sha"
   [[ ! -L "$receipt" ]]
-  if [[ -z "$backup" ]]; then
+  preparing=$proof
+  if [[ -z "$preparing" ]]; then
     [[ -s "$receipt" ]]
-    stamp=$(cat "$receipt")
-  else
-    stamp=$backup
+    proof=$(cat "$receipt")
   fi
   now=$(date +%s)
+  if [[ "$proof" = owner-* ]]; then
+    # Only the direct successor of the reviewed candidate, unchanged game,
+    # checks and schema. Expire at 00:00 Moscow; never open a rolling window.
+    reviewed=1bb1f692e7df22694984e7e453a9f9f5187ab2d2
+    [[ "$(git show -s --format=%P "$expected_sha")" = "$reviewed" ]]
+    git diff --quiet "$reviewed" "$expected_sha" -- . ':!.github/workflows/backend.yml' \
+      ':!deploy/production-release.sh' ':!deploy/tests/staged-release.sh'
+    [[ "$now" -lt 1798750800 ]]
+    binding="$control/owner-20261231"
+    [[ ! -L "$binding" ]]
+    if [[ -n "$preparing" ]]; then
+      [[ "$proof" = "$exception" && "$actual" = "$prior" ]]
+      if [[ ! -e "$binding" ]]; then
+        (umask 077; set -C; printf '%s:%s\n' "$exception" "$now" > "$binding")
+      fi
+      proof=$(cat "$binding")
+    fi
+    [[ "$proof" = "$exception:"* && "$proof" = "$(cat "$binding")" ]]
+    stamp=${proof#*:}
+    echo 'Owner-authorized release 20261231. No verified independent backup.'
+  else
+    stamp=$proof
+  fi
   [[ "$stamp" =~ ^[1-9][0-9]{9}$ && "$stamp" -le "$now" && "$stamp" -gt $((now-14400)) ]]
-  # Backup is off-host. Leave at least 512 MiB free on both filesystems.
+  # Both paths retain the same disk guard.
   [[ "$(df -Pk . | awk 'END{print $4}')" -ge 524288 ]]
   [[ "$(docker exec ablaki-pg-production df -Pk /var/lib/postgresql/data | awk 'END{print $4}')" -ge 524288 ]]
   schema() {
@@ -113,13 +140,13 @@ if [[ -n "$backup" ]] || { git cat-file -e "$expected_sha:$walk" 2>/dev/null &&
         php "$dir/deploy/check-release-schema.php" "$1"
       ' sh "$1"
   }
-  if [[ -n "$backup" ]]; then
+  if [[ -n "$preparing" ]]; then
     schema apply
     schema verify
     [[ "$(git rev-parse HEAD)" = "$actual" ]]
-    proof=$(mktemp "$control/schema-proof.XXXXXXXX")
-    printf '%s\n' "$stamp" > "$proof"
-    mv -T "$proof" "$receipt"
+    tmp_receipt=$(mktemp "$control/schema-proof.XXXXXXXX")
+    printf '%s\n' "$proof" > "$tmp_receipt"
+    mv -T "$tmp_receipt" "$receipt"
     echo 'Stage 1 verified. Application unchanged.'
     exit 0
   fi

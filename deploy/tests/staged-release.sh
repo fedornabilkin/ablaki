@@ -71,9 +71,12 @@ app=$(git rev-parse HEAD)
 sed "s/f96bb72d6c600f32ca772ed0eb6e4dcf3579de4c/$base/g;s|/var/www/api.ablakin.ru|$tmp/repo|g;s/-gt 122880/-gt 0/" "$source_root/deploy/atlas-live.sh" > deploy/atlas-live.sh
 sed "s/f96bb72d6c600f32ca772ed0eb6e4dcf3579de4c/$base/g;s/e804fc12431e01fb70e4fa1bfbd7be8278b1d6de/$app/g;s|/var/www/api.ablakin.ru|$tmp/repo|g" "$source_root/deploy/production-release.sh" > "$tmp/run"
 cp "$source_root"/deploy/{ReleaseSchema,check-release-schema}.php deploy/
-git add .; git commit -qm ready
+git add .; git commit -qm reviewed
+reviewed=$(git rev-parse HEAD)
+git commit --allow-empty -qm ready
 candidate=$(git rev-parse HEAD)
 git branch feature/44-small-stages
+git branch feature/46-owner-release
 git clone --bare -q . "$tmp/origin"
 git remote add origin "$tmp/origin"
 git switch -q -C master "$base"
@@ -103,10 +106,30 @@ reject bad_schema
 reject bad_pool
 reject failed_drain
 echo 'PASS backend refused or restored old route before switch'
+# Only the second (schema) argument changes. Never turn a waiver into an epoch.
+sed -i "s/1bb1f692e7df22694984e7e453a9f9f5187ab2d2/$reviewed/g" "$tmp/run"
+cat > "$tmp/bin/date" <<'CLOCK'
+#!/bin/bash
+if [[ "$*" = +%s ]]; then echo "${CLOCK:-1798730000}"; else exec /bin/date "$@"; fi
+CLOCK
+chmod +x "$tmp/bin/date"
+waiver=owner-20261231-$candidate
+reject wrong_sha owner-20261231-$base
+CLOCK=1798750800 reject after_deadline "$waiver"
+[[ ! -e "$control/owner-20261231" ]]
+run approved "$waiver"
+unchanged
+receipt=$(cat "$control/schema-$candidate")
+[[ "$receipt" = "$waiver:1798730000" ]]
+CLOCK=1798730750 run repeat "$waiver"
+[[ "$(cat "$control/schema-$candidate")" = "$receipt" ]]
+CLOCK=1798744400 reject stale_exception
+CLOCK=1798744400 reject no_extension "$waiver"
+echo 'PASS owner waiver bound to reviewed revision, expiration, no renewal'
 run activate
 run resume
 [[ "$(git rev-parse HEAD)" = "$candidate" ]]
-[[ "$(grep -c '^schema apply$' "$TRACE")" = 3 ]]
+[[ "$(grep -c '^schema apply$' "$TRACE")" = 5 ]]
 ! grep -Eq 'world-update|service cron stop|release/atlas|prepare-discard' "$TRACE" || exit 1
 grep -q '^docker start ablaki-world-worker-production' "$TRACE"
 echo 'PASS guarded application switch, no world setup, no generic pause'

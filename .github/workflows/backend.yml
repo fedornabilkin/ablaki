@@ -12,6 +12,11 @@ name: Backend CI and deployment
     - cron: '17 2 * * *'
   workflow_dispatch:
     inputs:
+      owner_release_sha:
+        description: '31 Dec only. Full SHA on feature/46-owner-release. Explicit owner exception, no external backup. Never a backup timestamp.'
+        type: string
+        required: false
+        default: ''
       verified_backup_epoch:
         description: 'Stage 1 ONLY on feature/44-small-stages. Unix seconds of independently verified off-host backup. Leave empty for normal releases.'
         type: string
@@ -58,8 +63,9 @@ jobs:
   staged_schema:
     name: Prepare only channel and route schema
     if: >-
-      github.event_name == 'workflow_dispatch' && inputs.verified_backup_epoch != ''
-      && github.ref == 'refs/heads/feature/44-small-stages' && inputs.target == 'production'
+      github.event_name == 'workflow_dispatch' && inputs.target == 'production'
+      && ((github.ref == 'refs/heads/feature/44-small-stages' && inputs.verified_backup_epoch != '' && !inputs.owner_release_sha)
+      || (github.ref == 'refs/heads/feature/46-owner-release' && inputs.owner_release_sha == github.sha && !inputs.verified_backup_epoch))
       && !inputs.production_audit && !inputs.checks_only && inputs.economy_test == 'skip'
     runs-on: ubuntu-22.04
     timeout-minutes: 5
@@ -68,6 +74,7 @@ jobs:
       group: production-backend
       cancel-in-progress: false
     env:
+      OWNER_SHA: ${{ inputs.owner_release_sha }}
       BACKUP: ${{ inputs.verified_backup_epoch }}
       DEPLOY_HOST: ${{ secrets.BACKEND_DEPLOY_HOST }}
       DEPLOY_PORT: ${{ secrets.BACKEND_DEPLOY_PORT }}
@@ -76,14 +83,20 @@ jobs:
       DEPLOY_KNOWN_HOSTS: ${{ secrets.BACKEND_DEPLOY_KNOWN_HOSTS }}
     steps:
       - uses: actions/checkout@v7
-      - name: Require successful CI on this exact revision and confirmation of independent backup
+      - name: Require successful CI on this revision and a verified backup or the pinned 31 December exception
         env:
           GH_TOKEN: ${{ github.token }}
           BACKUP: ${{ inputs.verified_backup_epoch }}
         run: |
           set -euo pipefail
-          [[ "$BACKUP" =~ ^[1-9][0-9]{9}$ ]]
-          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/backend.yml/runs?event=push&branch=feature%2F44-small-stages&head_sha=$GITHUB_SHA&status=success" \
+          if [[ -n "$OWNER_SHA" ]]; then
+            [[ "$GITHUB_REF_NAME" = feature/46-owner-release && "$OWNER_SHA" = "$GITHUB_SHA" && -z "$BACKUP" ]]
+            branch=feature%2F46-owner-release
+          else
+            [[ "$BACKUP" =~ ^[1-9][0-9]{9}$ ]]
+            branch=feature%2F44-small-stages
+          fi
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/backend.yml/runs?event=push&branch=$branch&head_sha=$GITHUB_SHA&status=success" \
             --jq '.workflow_runs[0].id')
           [[ "$run" =~ ^[0-9]+$ ]]
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100" \
@@ -100,11 +113,16 @@ jobs:
           printf '%s\n' "$DEPLOY_KNOWN_HOSTS" | tr -d '\r' > "$HOME/.ssh/known_hosts"
           chmod 600 "$HOME/.ssh/deploy_key" "$HOME/.ssh/known_hosts"
           options=(-i "$HOME/.ssh/deploy_key" -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts")
+          proof=$BACKUP
+          if [[ -n "$OWNER_SHA" ]]; then
+            [[ "$OWNER_SHA" = "$GITHUB_SHA" && -z "$BACKUP" ]]
+            proof="owner-20261231-$GITHUB_SHA"
+          fi
           ssh "${options[@]}" -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" \
-            "bash -s -- '$GITHUB_SHA' f96bb72d6c600f32ca772ed0eb6e4dcf3579de4c '$BACKUP'" < deploy/production-release.sh
+            "bash -s -- '$GITHUB_SHA' f96bb72d6c600f32ca772ed0eb6e4dcf3579de4c '$proof'" < deploy/production-release.sh
   plan:
     name: Select checks from the last published release
-    if: ${{ !inputs.production_audit && !inputs.verified_backup_epoch }}
+    if: ${{ !inputs.production_audit && !inputs.verified_backup_epoch && !inputs.owner_release_sha }}
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     outputs:
@@ -528,7 +546,7 @@ jobs:
     uses: ./.github/workflows/backend-full.yml
   production_audit:
     name: Read-only production preflight
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.production_audit && !inputs.verified_backup_epoch }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.production_audit && !inputs.verified_backup_epoch && !inputs.owner_release_sha }}
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     environment: production-backend
