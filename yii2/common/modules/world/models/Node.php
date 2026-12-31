@@ -87,6 +87,10 @@ class Node extends LockedRecord
         if (!is_string($this->settings_json) || strlen($this->settings_json) > 65536) { $this->addError('settings_json', 'Настройки должны быть JSON-объектом до 64 КБ.'); return; }
         $value = json_decode($this->settings_json);
         if (!$value instanceof \stdClass || json_last_error() !== JSON_ERROR_NONE) { $this->addError('settings_json', 'Укажите JSON-объект настроек.'); return; }
+        if (property_exists($value, 'walk_entrances')) {
+            try { domain\WalkGeometry::doors($this->getAttributes()); }
+            catch (GameError $error) { $this->addError('settings_json', $error->getMessage()); }
+        }
         if (isset($value->world_time_rate) && (!is_int($value->world_time_rate) || $value->world_time_rate < 1 || $value->world_time_rate > 86400))
             $this->addError('settings_json', 'Коэффициент времени должен быть целым от 1 до 86400.');
     }

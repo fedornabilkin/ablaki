@@ -126,6 +126,18 @@ final class WorldPresence
         return $current + ['node_name' => $row['name'], 'map_path' => $ids];
     }
 
+    /** Both the view and a fresh command use the same permission-filtered geometry. */
+    private function passage(int $user, array $current, array &$route, ?array &$points): ?int
+    {
+        $points = (new WalkPassage($this->db,$user))->path($current,$route);
+        if ($points === null) return (new YardCrossing($this->db))->barrier($current,$route);
+        if (!$points || !isset($this->db->getTableSchema('world_presence')->columns['walk_path_json'])) return 0;
+        $distance = WorldWalk::length($points);
+        $route['distance_mm'] = (int)round($distance);
+        $route['duration_seconds'] = max(1,(int)ceil($distance/$route['speed_mm_s']));
+        return null;
+    }
+
     public function state(int $user, int $node): array
     {
         $now = time();
@@ -143,12 +155,18 @@ final class WorldPresence
             $to = $sameJourney ? $current['journey']['to'] : (new WorldWalk($this->db))->anchor($node);
             $state['destination'] = WorldWalk::route($current['position'], $to, $node, $current['node_id'] === $node);
             // Keep the destination shape: older tabs treat an absent destination as immediate entry.
-            if (!$sameJourney && $current['node_id'] !== $node && ($yard = (new YardCrossing($this->db))->barrier($current,$state['destination']))) {
+            if (!$sameJourney && $current['node_id'] !== $node && ($yard = $this->passage($user,$current,$state['destination'],$points)) !== null) {
                 $state['destination']['blocked'] = 'WALK_UNEXPLORED';
-                if ($via = $this->approach($user,$current,$node,$yard)) $state['destination']['via'] = $via;
+                if (!$yard) $state['destination']['passage_blocked'] = true;
+                elseif ($via = $this->approach($user,$current,$node,$yard)) $state['destination']['via'] = $via;
             }
             if ($sameJourney) {
                 $state['destination']['duration_seconds'] = $current['journey']['arrives_at'] - $now;
+                $row = (new Query())->from('world_presence')->where(['user_id'=>$user,'revision'=>$current['revision']])->one($this->db);
+                if ($row && ($saved = WorldWalk::snapshot($row))) {
+                    $total = $current['journey']['arrives_at'] - $current['journey']['started_at'];
+                    $state['destination']['distance_mm'] = (int)round(WorldWalk::length($saved['points']) * $state['destination']['duration_seconds'] / $total);
+                }
                 $state['destination']['speed_mm_s'] = $current['speed_mm_s'];
             }
         }
@@ -180,8 +198,14 @@ final class WorldPresence
                 if ($route['duration_seconds'] && !$offline && $this->working($user, $now)) {
                     throw new GameError('WORK_IN_PROGRESS', 'Перед выходом завершите работу или поставьте её на паузу.', 409);
                 }
-                if ($newDestination && ($yard = (new YardCrossing($this->db))->barrier($current,$route))) {
+                $points = null;
+                if ($newDestination && ($yard = $this->passage($user,$current,$route,$points)) !== null) {
+                    if (!$yard) throw new GameError('WALK_UNEXPLORED','Нет доступного прохода. Проверьте вход и исследование клеток по обе стороны.',409,$offline ? ['yard'=>0] : []);
                     throw new GameError('WALK_UNEXPLORED', 'На прямом пути есть неисследованные клетки уровня 6. Сначала исследуйте проход.', 409, $offline ? ['yard'=>$yard] : []);
+                }
+                if (isset($this->db->getTableSchema('world_presence')->columns['walk_path_json'])) {
+                    $values['walk_path_json'] = !$points ? null : json_encode(['revision'=>$revision+1,'target'=>$node,
+                        'source'=>$current['node_id'] ?? $current['journey']['target_node_id'],'points'=>$points],JSON_THROW_ON_ERROR);
                 }
                 $values += ['walk_world_id' => $target['world_id'], 'walk_from_x_mm' => $from['x_mm'], 'walk_from_y_mm' => $from['y_mm'],
                     'walk_to_x_mm' => $target['x_mm'], 'walk_to_y_mm' => $target['y_mm'], 'walk_started_at' => $now, 'walk_arrives_at' => $now + $route['duration_seconds'],
@@ -230,7 +254,7 @@ final class WorldPresence
     /** Reuse the physical L5 object, only if its centre really is bound and accessible. */
     private function approach(int $user, array $current, int $node, int $yard): ?array
     {
-        if (!$current['node_id'] || $yard === $node || $yard === $current['node_id']) return null;
+        if (!$yard || !$current['node_id'] || $yard === $node || $yard === $current['node_id']) return null;
         $access = new WorldQuery($this->db,new WorldAccessPolicy($user));
         try {
             $map = $access->record($yard);
@@ -244,10 +268,10 @@ final class WorldPresence
         if (!(new TerritoryCentre($this->db))->binding($map,$camp,$centre,$equipment)) return null;
         $point = (new WorldWalk($this->db))->anchor($yard);
         $route = WorldWalk::route($current['position'],$point,$yard,false);
-        $crossing = new YardCrossing($this->db);
-        if ($crossing->barrier($current,$route)) return null;
-        $next = ['node_id'=>$node,'position'=>(new WorldWalk($this->db))->anchor($node)];
-        if ($crossing->barrier(['node_id'=>$yard,'position'=>$point],$next) === $yard) return null;
+        if ($this->passage($user,$current,$route,$points)!==null) return null;
+        $next = WorldWalk::route($point,(new WorldWalk($this->db))->anchor($node),$node,false);
+        $block = $this->passage($user,['node_id'=>$yard,'position'=>$point],$next,$points);
+        if ($block === 0 || $block === $yard) return null;
         return ['node_id'=>$yard,'name'=>$map['name'],'duration_seconds'=>$route['duration_seconds'],'distance_mm'=>$route['distance_mm']];
     }
 

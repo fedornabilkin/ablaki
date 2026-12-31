@@ -28,7 +28,7 @@ use yii\db\Query;
         try {
             $db->createCommand()->update('world_node',['map_width'=>7,'map_origin_x'=>-3],['id'=>$mine])->execute();
             $legacy = $service->state($user,$room)['destination'];
-            economyCheck(!isset($legacy['blocked']) && $legacy['distance_mm']===4000, 'nonstandard yard keeps the prior physical scale and entry policy');
+            economyCheck(isset($legacy['blocked']) && $legacy['distance_mm']===4000, 'nonstandard yard keeps the physical scale and now checks the gap');
         } finally { $irregular->rollBack(); }
         $pending = static fn() => (new Query())->from('game_job')->where(['owner_user_id'=>$user])->count('*',$db);
         $jobs = $pending();
