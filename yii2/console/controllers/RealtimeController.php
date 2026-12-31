@@ -7,6 +7,7 @@ use common\modules\world\models\domain\NotificationCenter;
 use common\modules\world\models\domain\WorldActivity;
 use common\modules\world\models\domain\WorldFlags;
 use common\modules\world\models\domain\WorldPresence;
+use common\modules\world\models\domain\WorldGround;
 use common\modules\world\support\GameError;
 use common\services\user\PresenceService;
 use Yii;
@@ -80,6 +81,7 @@ final class RealtimeController extends \yii\console\Controller
                     ->where(['between', 'id', $since + 1, $high])->all($db) : [];
             $occupancy = ($request['presence'] ?? true) && $presence->ready() ? $presence->occupancy()->all($db) : [];
             return ['high' => $high, 'changed' => $changed, 'occupancy' => $occupancy,
+                'ground' => WorldGround::versions($db, $request['ground'] ?? []),
                 'balances' => $this->balanceMarkers($request['users'] ?? [])];
         }
         $flags = new WorldFlags($db, Yii::$app->getModule('world'));
@@ -91,7 +93,7 @@ final class RealtimeController extends \yii\console\Controller
         $identity = is_string($token) && $token !== '' ? User::findIdentityByAccessToken($token) : null;
         if (!$identity || $identity->getAttribute('blocked_at')) throw new GameError('UNAUTHORIZED', '', 401);
         $user = (int)$identity->id;
-        if ($action === 'auth') return ['user' => $user, 'balances' => ($request['balances'] ?? false)
+        if ($action === 'auth') return ['user' => $user, 'ground' => 1, 'balances' => ($request['balances'] ?? false)
             ? $this->balanceMarkers([$user])[$user] : null];
         if ($action === 'inbox') return (new NotificationCenter($db))->listing($user, null);
         if ($action === 'touch') {
@@ -105,6 +107,10 @@ final class RealtimeController extends \yii\console\Controller
         // Yii's RBAC manager caches assignments for one request. Each bridge call is a new request.
         Yii::$app->set('authManager', Yii::$app->getComponents()['authManager']);
         EconomyRuntime::requireAccess($db, $user);
+        if ($action === 'ground') {
+            $flags->requireFlags(['world_read', 'storage_v2']);
+            return (new WorldGround($db))->watch($user, (int)$request['node'], (int)$request['after']);
+        }
         $flags->requireFlag('world_read');
         if ($action === 'personal') return (new WorldActivity($db))->history($user, 'personal', null, null, $request['after']);
         $node = (int)$request['node'];
