@@ -2,6 +2,7 @@
 /** The two real database lanes provide published stock, NPCs and command/worker locks. */
 require __DIR__ . '/world-character-automation.php';
 require __DIR__.'/yard-walk-cases.php';
+require __DIR__.'/walk-passage-cases.php';
 require __DIR__ . '/work-care-cases.php';
 require __DIR__ . '/tool-service-cases.php';
 require __DIR__ . '/object-care-cases.php';
