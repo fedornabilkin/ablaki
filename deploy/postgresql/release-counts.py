@@ -25,7 +25,8 @@ def summary(target):
     print('RELEASE_STAGE revision',flush=True)
     sha = run(git+['rev-parse','HEAD'])
     candidate='f1de7bdf5746662333763286960b2245a254ea68'
-    if not live or sha not in ('f96bb72d6c600f32ca772ed0eb6e4dcf3579de4c',candidate):
+    hotfix='96a1d4f44f02d4670df4aa2877bc7685fbf800a1'
+    if not live or sha not in ('f96bb72d6c600f32ca772ed0eb6e4dcf3579de4c',candidate,hotfix):
         raise ValueError()
     pg = 'ablaki-pg-production' if live else 'ablaki_postgres_1'
     shell = 'db=ablaki_production; ' if live else 'db="${POSTGRES_DB:?}"; test "$db" != ablaki_production; test "$db" != postgres; '
@@ -83,7 +84,7 @@ def summary(target):
         raise ValueError()
     print('RELEASE_COUNTS '+sha+' '+json.dumps(counts,sort_keys=True,separators=(',',':')),flush=True)
     if not all(counts[k] for k in ('not_paused','worker_up','socket_up','schema_ok')):raise ValueError()
-    if sha==candidate and not counts['socket_current']:raise ValueError()
+    if sha in (candidate,hotfix) and not counts['socket_current']:raise ValueError()
 
 
 try:
