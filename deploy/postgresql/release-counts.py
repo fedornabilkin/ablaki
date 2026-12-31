@@ -46,6 +46,20 @@ def summary(target):
                    '-d','log_errors=0','-r',VALIDATOR.encode('utf8')],output+'\n')
     print('RELEASE_STAGE parsed',flush=True)
     counts = json.loads(checked)
+    if sha==hotfix:
+        fk = """SELECT count(*) FROM pg_constraint WHERE contype='f' AND convalidated
+                AND conrelid='game_job'::regclass AND confrelid='"user"'::regclass
+                AND pg_get_constraintdef(oid) LIKE 'FOREIGN KEY (owner_user_id) REFERENCES "user"(id)%';"""
+        counts['job_owner_fk']=int(run(['docker','exec','-i','--user','postgres','-e',
+            'PGOPTIONS=-c default_transaction_read_only=on -c lock_timeout=1000 -c statement_timeout=8000',
+            pg,'sh','-ec',shell], fk))
+        for unit in ['Locks','CommandTransaction']:
+            src='yii2/common/modules/world/support/'+unit+'.php'
+            digest=run(['docker','exec',candidates[0],'sha256sum','/web/'+src]).split()[0]
+            import hashlib
+            raw=subprocess.check_output(git+['show',sha+':'+src],stderr=subprocess.DEVNULL,timeout=8)
+            if hashlib.sha256(raw).hexdigest()!=digest: raise ValueError()
+        counts['locks_match']=1
     run(['docker','exec',candidates[0],'service','cron','status'])
     counts['cron_up']=1
     for kind in ('worker','socket'):
