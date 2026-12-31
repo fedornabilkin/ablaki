@@ -9,13 +9,50 @@ final class Invitations
     public const TTL = 30 * 86400;
     // Successful commands are committed once with their game operation. Reads and heartbeats do not count.
     public const ACTIONS = ['world.join', 'world.build.create', 'world.crop.sow', 'world.crop.water',
-        'world.crop.harvest', 'world.crop.dig', 'craft.completed', 'world.source.complete'];
+        'world.crop.harvest', 'world.crop.dig', 'craft.completed'];
 
     public function __construct(private readonly Connection $db) {}
 
-    public function actions(int $id): Query
+    /** Count one committed operation, regardless of retries, output units or repeated start receipts. */
+    public function actions(int $id, ?int $now = null): Query
     {
-        return (new Query())->from('game_operation')->where(['user_id' => $id, 'type' => self::ACTIONS]);
+        $types = ['or', ['type' => self::ACTIONS]];
+        // Returning to an existing campsite with another request key also succeeds.
+        // Only the operation that established membership is a first entry.
+        if ($this->db->getTableSchema('world_economy_fact')) {
+            $entries = (new Query())->select('first_operation_id')->from('world_economy_fact')
+                ->where(['user_id' => $id, 'code' => 'city_joined']);
+            $types[] = ['type' => 'world.start', 'id' => $entries];
+        }
+        if ($this->db->getTableSchema('game_outbox')) {
+            $products = (new Query())->select('operation_id')->from('game_outbox')
+                ->where(['user_id' => $id, 'event_type' => 'craft.completed']);
+            $types[] = ['type' => 'craft.craft', 'id' => $products];
+        }
+        if ($this->db->getTableSchema('world_source_work') && $this->db->getTableSchema('game_command')) {
+            $types[] = ['type' => 'world.source.complete', 'id' => $this->manualBatches($id)];
+        }
+        return (new Query())->from('game_operation')->where(['user_id' => $id])
+            ->andWhere(['<=', 'created_at', $now ?? time()])->andWhere($types);
+    }
+
+    private function manualBatches(int $id): Query
+    {
+        // A delivery can be triggered by someone else's checkpoint. Match the player's
+        // actual start receipt to the exact batch, not to the checkpoint caller.
+        $receipt = (new Query())->select('c.id')->from(['c' => 'game_command'])
+            ->where(['c.user_id' => $id, 'c.command_type' => 'world.mining.start'])
+            ->andWhere('c.created_at BETWEEN w.created_at AND w.completed_at');
+        $batches = (new Query())->select('w.operation_id')->from(['w' => 'world_source_work'])
+            ->where(['w.user_id' => $id, 'w.status' => 'completed']);
+        if ($this->db->driverName === 'pgsql') {
+            $receipt->andWhere("c.result_json::jsonb->>'work_id' = w.id::text AND c.result_json::jsonb->>'node_id' = w.node_id::text");
+            $batches->andWhere("w.definition_json::jsonb->>'automatic_progress' IS NULL");
+        } else {
+            $receipt->andWhere("json_extract(c.result_json, '$.work_id') = w.id AND json_extract(c.result_json, '$.node_id') = w.node_id");
+            $batches->andWhere("json_extract(w.definition_json, '$.automatic_progress') IS NULL");
+        }
+        return $batches->andWhere(['exists', $receipt]);
     }
 
     public function eligible(int $id, bool $host, int $now): bool
@@ -27,7 +64,7 @@ final class Invitations
         if ($host && (!($member['enabled'] ?? true) || (int)$user['created_at'] <= 0 || (int)$user['created_at'] > $now - 3 * 86400)) return false;
         return (new Query())->from('world_membership')->where(['user_id' => $id])->exists($this->db)
             && (new Query())->from('game_actor')->where(['user_id' => $id,'kind' => 'player'])->exists($this->db)
-            && $this->actions($id)->andWhere(['>=', 'created_at', $host ? $now - self::TTL : 0])->exists($this->db);
+            && $this->actions($id, $now)->andWhere(['>=', 'created_at', $host ? $now - self::TTL : 0])->exists($this->db);
     }
 
     public function visit(string $login, ?string $prior, bool $choose): ?array
