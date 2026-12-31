@@ -142,6 +142,11 @@ final class WorldPresence
             $sameJourney = ($current['journey']['target_node_id'] ?? null) === $node;
             $to = $sameJourney ? $current['journey']['to'] : (new WorldWalk($this->db))->anchor($node);
             $state['destination'] = WorldWalk::route($current['position'], $to, $node, $current['node_id'] === $node);
+            // Keep the destination shape: older tabs treat an absent destination as immediate entry.
+            if (!$sameJourney && $current['node_id'] !== $node && ($yard = (new YardCrossing($this->db))->barrier($current,$state['destination']))) {
+                $state['destination']['blocked'] = 'WALK_UNEXPLORED';
+                if ($via = $this->approach($user,$current,$node,$yard)) $state['destination']['via'] = $via;
+            }
             if ($sameJourney) {
                 $state['destination']['duration_seconds'] = $current['journey']['arrives_at'] - $now;
                 $state['destination']['speed_mm_s'] = $current['speed_mm_s'];
@@ -174,6 +179,9 @@ final class WorldPresence
                 $route = WorldWalk::route($current['position'], $target, $node, $current['node_id'] === $node);
                 if ($route['duration_seconds'] && !$offline && $this->working($user, $now)) {
                     throw new GameError('WORK_IN_PROGRESS', 'Перед выходом завершите работу или поставьте её на паузу.', 409);
+                }
+                if ($newDestination && ($yard = (new YardCrossing($this->db))->barrier($current,$route))) {
+                    throw new GameError('WALK_UNEXPLORED', 'На прямом пути есть неисследованные клетки уровня 6. Сначала исследуйте проход.', 409, $offline ? ['yard'=>$yard] : []);
                 }
                 $values += ['walk_world_id' => $target['world_id'], 'walk_from_x_mm' => $from['x_mm'], 'walk_from_y_mm' => $from['y_mm'],
                     'walk_to_x_mm' => $target['x_mm'], 'walk_to_y_mm' => $target['y_mm'], 'walk_started_at' => $now, 'walk_arrives_at' => $now + $route['duration_seconds'],
@@ -217,6 +225,43 @@ final class WorldPresence
         if ($newDestination) RealtimeWake::afterCommit($this->db);
         // The receipt describes departure at this instant. Only a new revision changes the route.
         return ['current' => isset($values['revision']) ? $this->location($user, $values, $now) : $current];
+    }
+
+    /** Reuse the physical L5 object, only if its centre really is bound and accessible. */
+    private function approach(int $user, array $current, int $node, int $yard): ?array
+    {
+        if (!$current['node_id'] || $yard === $node || $yard === $current['node_id']) return null;
+        $access = new WorldQuery($this->db,new WorldAccessPolicy($user));
+        try {
+            $map = $access->record($yard);
+            $camp = $access->record((int)$map['parent_id']);
+        } catch (GameError $error) {
+            if ($error->status >= 500) throw $error;
+            return null;
+        }
+        $centre = (new Query())->from('world_map_cell')->where(['parent_id'=>$yard,'x'=>0,'y'=>0])->all($this->db);
+        $equipment = (new PlacementProvisioner($this->db))->equipmentCells($yard);
+        if (!(new TerritoryCentre($this->db))->binding($map,$camp,$centre,$equipment)) return null;
+        $point = (new WorldWalk($this->db))->anchor($yard);
+        $route = WorldWalk::route($current['position'],$point,$yard,false);
+        $crossing = new YardCrossing($this->db);
+        if ($crossing->barrier($current,$route)) return null;
+        $next = ['node_id'=>$node,'position'=>(new WorldWalk($this->db))->anchor($node)];
+        if ($crossing->barrier(['node_id'=>$yard,'position'=>$point],$next) === $yard) return null;
+        return ['node_id'=>$yard,'name'=>$map['name'],'duration_seconds'=>$route['duration_seconds'],'distance_mm'=>$route['distance_mm']];
+    }
+
+    /** One actual offline leg. Next tick re-evaluates the task, access and inventory from scratch. */
+    public function step(int $user, int $node, array $current): array
+    {
+        try {
+            return $this->visit($user,$node,$current['revision'],false,true)['current'];
+        } catch (GameError $error) {
+            if ($error->reason !== 'WALK_UNEXPLORED') throw $error;
+            $via = $this->approach($user,$current,$node,$error->details['yard']);
+            if (!$via) throw $error;
+            return $this->visit($user,$via['node_id'],$current['revision'],false,true)['current'];
+        }
     }
 
     public function arrive(array $arrival): void
