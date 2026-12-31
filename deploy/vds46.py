@@ -103,8 +103,122 @@ def detail():
             report('stopped',[n,st,when[:16],project=='ablaki-production',restart,all(x.startswith('/var/www/api.ablakin.ru/') for x in paths),os.access(logpath,os.R_OK),cid[:12],len(docker('diff',n).splitlines())])
         except Exception as e:report('inspect_stop',type(e).__name__)
 
-try:detail()
+import hashlib,fcntl,stat,sys,time
+def require(ok):
+    if not ok: raise ValueError('release guard')
+def digest(path):
+    h=hashlib.sha256()
+    with path.open('rb') as f:
+        for b in iter(lambda:f.read(131072),b''): h.update(b)
+    return h.hexdigest()
+def regular(p):
+    return not p.is_symlink() and p.is_file() and p.stat().st_nlink==1 and not p.is_mount()
+def folder(p):
+    return not p.is_symlink() and p.is_dir() and not p.is_mount() and p.resolve()==p
+def sha(p):
+    require(regular(p) and p.stat().st_size<=41)
+    s=p.read_text().strip()
+    require(re.fullmatch('[a-f0-9]{40}',s))
+    return s
+def fingerprint(a):
+    return hashlib.sha256(json.dumps(a,sort_keys=True).encode()).hexdigest().translate(str.maketrans('0123456789','ghijklmnop'))
+def current():
+    for repo,want in [('/var/www/api.ablakin.ru','f96bb72d6c600f32ca772ed0eb6e4dcf3579de4c'),('/var/code/ablaki','27cf59a2230bdf9b16a6eca831bf8648b49f1695')]:
+        require(run('git','-C',repo,'-c','safe.directory='+repo,'rev-parse','HEAD')==want)
+    active=['apiablakinru_php_1','apiablakinru_nginx_1','ablaki-pg-production','ablaki_php_1','ablaki_nginx_1','ablaki_postgres_1']
+    active+=['ablaki-world-'+kind+'-'+env for kind in ('worker','socket') for env in ('production','test')]
+    slots=inspect('container',active,'{{.Id}}|{{.Image}}|{{.State.Running}}')
+    require(len(slots)==10 and all(x[2]=='true' for x in slots))
+    require(sha(Path('/var/code/ablaki-front/deploy-version.txt'))=='d25d515a8fbb79e093b47a8bb7578520d13bc35b')
+    require(sha(Path('/var/www/ablakin.ru/deploy-version.txt'))=='806ce0644655de73fb1f4ef9cc8243a9c1c71265')
+    return slots
+def removable_images():
+    keep=['ablaki-world-socket-test','ablaki-world-socket-production']
+    used=set(docker('ps','-aq','--no-trunc').split())
+    attached=set(r[0] for r in inspect('container',sorted(used),'{{.Image}}'))
+    ids=sorted(set(docker('image','ls','-q','--no-trunc').split()))
+    rows=inspect('image',ids,'{{.Id}}|{{json .RootFS.Layers}}|{{if .Config}}{{.Config.WorkingDir}}|{{json .Config.Entrypoint}}{{else}}|null{{end}}|{{json .RepoTags}}|{{json .RepoDigests}}')
+    layers={r[0]:json.loads(r[1]) for r in rows}
+    bases={docker('inspect','-f','{{.Image}}',n):n for n in keep}
+    for i,n in bases.items():
+        require(docker('image','inspect','-f','{{.Id}}',n+':latest')==i and i in attached)
+    selected=[]
+    for i,l,wd,ent,tags,digests in rows:
+        if i in attached or json.loads(tags) or json.loads(digests):continue
+        if wd!='/opt/ablaki-realtime' or json.loads(ent)!=['/usr/local/bin/node','world-socket.mjs']:continue
+        if i[7:19] not in ('424319518e09','a17604f59f08','e7b86924dc06','eb512ae8da56','f5d83386fa65','fc4b8fe29fb2'):continue
+        if not any(len(layers[i])==len(layers[b]) and layers[i][:-3]==layers[b][:-3] for b in bases):continue
+        selected.append(i)
+    return sorted(selected)
+def empty_container():
+    n='ablaki-production_nginx_1'
+    if not docker('ps','-aq','--filter','name=^/'+n+'$'):return []
+    form='{{.Id}}|{{.State.Status}}|{{.State.StartedAt}}|{{index .Config.Labels "com.docker.compose.project"}}|{{index .Config.Labels "com.docker.compose.service"}}|{{.Image}}|{{range .Mounts}}{{.Type}},{{end}}|{{.SizeRw}}'
+    i,status,start,proj,svc,img,mts,rw=inspect('container',[n],form,['--size'])[0]
+    if i.startswith('5640352e3466') and status=='created' and start.startswith('0001-') and proj=='ablaki-production' and svc=='nginx' and img==docker('inspect','-f','{{.Image}}','apiablakinru_nginx_1') and mts=='bind,bind,bind,' and rw=='0' and not docker('diff',i):return [i]
+    return []
+def members(p):
+    require(folder(p) and folder(p/'assets'))
+    req={'index.html','deploy-version.txt','favicon.svg','ablakin-fire-logo.png'}
+    names={f.name for f in p.iterdir()}
+    require({'index.html','assets','deploy-version.txt'}<=names<=req|{'assets'})
+    files=[f for f in p.iterdir() if f.name!='assets']+list((p/'assets').iterdir())
+    require(all(regular(f) and re.fullmatch(r'[a-zA-Z0-9_.@-]+\.(?:js|css|webp|png|svg|woff2?|ttf|txt|html|jpg)',f.name) for f in files))
+    return files
+def bundles():
+    base=Path('/opt/ablaki-frontend-test'); r=base/'releases'; inc=base/'incoming'
+    require(folder(base) and folder(r) and folder(inc))
+    latest=sha(r/'.current')
+    require(latest=='d25d515a8fbb79e093b47a8bb7578520d13bc35b')
+    keep=[latest]
+    for n in range(2):keep.append(sha(r/(keep[-1]+'.previous')))
+    for k in keep:require(sha(r/k/'deploy-version.txt')==k and sha(r/(k+'.ready'))==k)
+    possible=sorted([p for p in r.iterdir() if re.fullmatch('[a-f0-9]{40}',p.name) and p.name not in keep])
+    plan=[]; allowed={}; skip=collections.Counter(); total=0; hashes=[]
+    for p in possible:
+        k=p.name; stage='markers'
+        try:
+            ready=r/(k+'.ready');prev=r/(k+'.previous')
+            require(folder(p) and sha(ready)==k and sha(p/'deploy-version.txt')==k)
+            require(ready.stat().st_mtime<(r/(latest+'.ready')).stat().st_mtime)
+            files=[ready]
+            if prev.exists():sha(prev); files.append(prev)
+            stage='release'; fs=members(p)
+            d=inc/k; stage='incoming'
+            require(folder(d))
+            names={f.name for f in d.iterdir()}
+            mt='frontend-'+k+'.tar.gz.files.sha256'
+            for name in names:skip['kind_'+(name if name in ('dist','received.files.sha256','frontend-deploy.sh') else 'ci' if name==mt else 'unknown')]+=1
+            require(names=={'dist','received.files.sha256',mt} or names=={'dist','received.files.sha256',mt,'frontend-deploy.sh'})
+            stage='manifest'
+            require(all(regular(f) for f in d.iterdir() if f.name!='dist'))
+            require(digest(d/mt)==digest(d/'received.files.sha256'))
+            if 'frontend-deploy.sh' in names:require(digest(d/'frontend-deploy.sh') in allowed)
+            stage='match'
+            bins=members(d/'dist')
+            checks=lambda root,entries:''.join(h+'  ./'+n+'\n' for n,h in sorted((str(f.relative_to(root)),digest(f)) for f in entries))
+            require(checks(p,fs)==(d/mt).read_text()==checks(d/'dist',bins))
+            paths=files+fs+bins+[f for f in d.iterdir() if f.name!='dist']
+            size=sum(f.stat().st_blocks*512 for f in paths)
+            total+=size
+            plan.append((k,paths,[p/'assets',p,d/'dist'/'assets',d/'dist',d]))
+            hashes.append((k,digest(d/mt)))
+        except (ValueError,OSError):skip[stage]+=1
+    report('verified_test',[len(keep),len(possible),len(plan),total,skip])
+    return plan,hashes
+def preview():
+    os.nice(15)
+    locks=[]
+    for name in ['yii2/common/runtime/financial-maintenance/operator.lock','/opt/ablaki-backend/world-socket.lock','/opt/ablaki-backend-test/world-socket.lock','/opt/ablaki-frontend-test/releases/.deploy.lock']:
+        f=open(name,'rb')
+        locks.append(f)
+        fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    slots=current();imgs=removable_images();ct=empty_container()
+    plan,hashes=bundles()
+    report('plan',[len(imgs),len(ct),len(plan),fingerprint([slots,imgs,ct,hashes])])
+    report('fs',fs())
+try:preview()
 except Exception as ex:
     import traceback
-    report('unavailable',[type(ex).__name__,traceback.extract_tb(ex.__traceback__)[1].lineno])
+    report('stop',[type(ex).__name__,[f.lineno for f in traceback.extract_tb(ex.__traceback__) if f.filename=='<stdin>']])
     raise SystemExit(1)

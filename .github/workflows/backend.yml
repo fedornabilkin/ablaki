@@ -23,7 +23,7 @@ jobs:
     if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/ops/46-vds' && inputs.checks_only && inputs.target == 'production' && inputs.production_audit && inputs.economy_test == 'skip' }}
     runs-on: ubuntu-22.04
     environment: production-backend
-    timeout-minutes: 4
+    timeout-minutes: 8
     concurrency:
       group: production-backend
       cancel-in-progress: false
