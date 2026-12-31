@@ -39,6 +39,15 @@ try {
         economyCheck($journey && $count() === 0 && !$engine->view($bot)['until_at'], 'the resident starts walking with no visit or elixir');
         Clock::$at = $journey['arrives_at'] + 30;
         $engine->perform(['world'=>$world,'user'=>$bot],['owner_user_id'=>$bot]);
+        $secondLeg = (new WorldPresence($db))->current($bot)['journey'];
+        if ($secondLeg) {
+            economyCheck($secondLeg['target_node_id'] !== $journey['target_node_id'], 'separate intermediate arrival');
+            economyCheck($secondLeg['from'] === $journey['to'] && $secondLeg['arrives_at'] > Clock::$at
+                && $engine->view($bot)['phase'] === 'food_travel', 'a yard approach is not a harvest or a teleport');
+            Clock::$at = $secondLeg['arrives_at'] + 30;
+            $journey = $secondLeg;
+            $engine->perform(['world'=>$world,'user'=>$bot],['owner_user_id'=>$bot]);
+        }
         economyCheck($engine->view($bot)['phase'] === 'dig', 'the unattended bot works its public bed after arrival');
         $operations = (new Query())->select('id')->from('game_operation')->where(['user_id'=>$bot,'created_at'=>Clock::$at]);
         $dig = (new Query())->from('game_outbox')->where(['event_type'=>'world.crop.dig','user_id'=>$bot,'operation_id'=>$operations])->one($db);
@@ -70,6 +79,16 @@ try {
     $state = $engine->view($bot);
     $travel = (new WorldPresence($db))->current($bot);
     $bed = (int)(new Query())->select('id')->from('world_node')->where(['code'=>'npc-bot-garden-bed'])->scalar($db);
+    $yard = (int)(new Query())->select('parent_id')->from('world_node')->where(['id'=>$bed])->scalar($db);
+    if (($travel['journey']['target_node_id'] ?? null) === $yard) {
+        economyCheck($state['phase']==='food_travel' && $count()===0 && $state['until_at']>Clock::$at, 'the first leg spends one dose');
+        $before = $travel['journey'];
+        Clock::$at = $before['arrives_at'] + 30;
+        $tick();
+        $travel = (new WorldPresence($db))->current($bot);
+        economyCheck($before['to']===$travel['journey']['from'] && $state['until_at']===$engine->view($bot)['until_at'],
+            'the same dose covers the next segment from the authorised yard');
+    }
     economyCheck($bed && $state['phase'] === 'food_travel' && (int)($travel['journey']['target_node_id'] ?? 0) === $bed
         && $count() === 0 && $state['until_at'] > Clock::$at,
         'the bot consumes one dose and walks to its public garden bed');

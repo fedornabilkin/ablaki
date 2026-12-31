@@ -9,6 +9,7 @@ use yii\db\Query;
 final class WorldWalk
 {
     private const CELL_METRES = [1 => 10000, 2 => 1000, 3 => 50, 4 => 10, 5 => 2];
+    public const YARD_STEP_MM = 1000 * self::CELL_METRES[5];
     public function __construct(private readonly Connection $db) {}
 
     public function anchor(int $node): array
