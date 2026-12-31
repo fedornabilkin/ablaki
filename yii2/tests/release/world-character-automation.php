@@ -646,6 +646,7 @@ try {
         economyCheck($page['items'] === $report->page($freshUser, $page['period']['id'])['items'],
             'reopening the absence report reproduces the same delivery');
     } finally { $return->rollBack(); }
+    require __DIR__.'/shift-cases.php';
     $other=9010;
     $db->createCommand()->insert('world_automation',['world_id'=>$world,'user_id'=>$other,'job_node'=>$water->id,'action_code'=>'gather-water',
         'hire_id'=>CharacterAutomation::log($db,$world,$other,'hired',(int)$water->id)])->execute();
