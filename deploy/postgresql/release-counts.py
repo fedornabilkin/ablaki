@@ -19,19 +19,24 @@ def summary(target):
     live = target == 'production'
     base = '/var/www/api.ablakin.ru' if live else '/var/code/ablaki'
     git = ['git','-c','safe.directory='+base]
+    print('RELEASE_STAGE base',flush=True)
     if os.getcwd() != base or run(git+['symbolic-ref','--short','HEAD']) != ('master' if live else 'test'):
         raise ValueError()
+    print('RELEASE_STAGE revision',flush=True)
     sha = run(git+['rev-parse','HEAD'])
     if sha != ('f96bb72d6c600f32ca772ed0eb6e4dcf3579de4c' if live else '27cf59a2230bdf9b16a6eca831bf8648b49f1695'):
         raise ValueError()
     pg = 'ablaki-pg-production' if live else 'ablaki_postgres_1'
     shell = 'db=ablaki_production; ' if live else 'db="${POSTGRES_DB:?}"; test "$db" != ablaki_production; test "$db" != postgres; '
     shell += 'exec psql -X -w -qAt -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d "$db"'
+    print('RELEASE_STAGE schema',flush=True)
     output = run(['docker','exec','-i','--user','postgres','-e',
                   'PGOPTIONS=-c default_transaction_read_only=on -c lock_timeout=1000 -c statement_timeout=8000',
                   pg,'sh','-ec',shell], SQL)
-    counts = json.loads(run(['docker-compose','exec','-T','php','php','-n','-d','display_errors=0',
+    print('RELEASE_STAGE shape',flush=True)
+    counts = json.loads(run(['docker','exec','-i',run(['docker-compose','ps','-q','php']),'php','-n','-d','display_errors=0',
                              '-d','log_errors=0','-r',VALIDATOR],output+'\n'))
+    print('RELEASE_STAGE space',flush=True)
     counts['checkout_free_bytes'] = shutil.disk_usage(base).free
     # Metadata only. A creation timestamp does not validate a backup or its contents.
     try:
@@ -49,6 +54,7 @@ def summary(target):
                 counts['latest_yard_volume_created_utc']=int(datetime.datetime.strptime(stamp,'%Y-%m-%dT%H:%M:%S').replace(tzinfo=datetime.timezone.utc).timestamp())
             except Exception:
                 counts['yard_age_unknown']=1
+    print('RELEASE_STAGE allowlist',flush=True)
     if any(not re.fullmatch('[a-z][a-z0-9_]{0,85}', k) or type(v) is not int or v<0 for k,v in counts.items()):
         raise ValueError()
     if counts['pg16']!=1 or counts['read_only']!=1 or counts['active_world_rows']!=1:
