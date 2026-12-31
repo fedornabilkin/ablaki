@@ -2,6 +2,8 @@
 
 На 30 декабря 2026. [Очередь разработки](2026-12-30-release-backlog.md) · [Архив](done/) · [Карта](done/2026-12-30-public-world-map.md) · [Городские службы](done/2026-12-30-city-services.md) · [Работа и ремонт](done/2026-12-30-work-care.md)
 
+**31 декабря 2026 · G5 на test.** Клиент [test f91f5a4](https://github.com/fedornabilkin/ablaki-front/actions/runs/52883200339/job/163716961083) восстанавливает исходное согласие на регистрацию при входе через Telegram. Для старой заявки на вход без сохранённого выбора требуется новый старт. Сервер 8de748f без изменений. [Сценарии, сверка и ограничения](../reports/2026-12-31-auth-recovery.md).
+
 **30 декабря 2026. Выпущено в production.** [Сервер f96bb72](https://github.com/fedornabilkin/ablaki/actions/runs/52843026267/job/163581389397) · [клиент dc041b6](https://github.com/fedornabilkin/ablaki-front/actions/runs/52843682919/job/163584675147) · [проверка старой вкладки и трёх размеров](https://github.com/fedornabilkin/ablaki-front/actions/runs/52843540114/job/163582977940). На test при сверке работали f365cce и c7380ef. Документация публикуется независимо от приложений.
 
 ## Мир и переход на PostgreSQL
