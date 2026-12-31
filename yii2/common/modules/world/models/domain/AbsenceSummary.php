@@ -27,7 +27,7 @@ final class AbsenceSummary
                 ['and', ['lane' => 2], ['>', 'id', (int)$period['read_activity']]]]);
         }
         $rows = $facts->select(['section', 'kind', 'n' => new Expression('COUNT(*)')])->groupBy(['section', 'kind'])->all($this->db);
-        $work = $supplies = $meals = $garden = $finds = $lost = 0;
+        $work = $supplies = $meals = $garden = $finds = $left = $lost = 0;
         $nearby = [];
         foreach ($rows as $row) {
             $n = (int)$row['n'];
@@ -48,11 +48,13 @@ final class AbsenceSummary
             elseif ($row['kind'] === 'gather') $supplies += $n;
             elseif (in_array($row['kind'], ['dig', 'sow', 'water', 'harvest', 'cook', 'make_seeds', 'fetch_harvest'], true)) $garden += $n;
             elseif ($row['kind'] === 'world.item.found') $finds += $n;
+            elseif ($row['kind'] === 'world.item.left') $left += $n;
             elseif ($row['kind'] === 'world.item.lost') $lost += $n;
         }
         $parts = [];
         foreach (['Завершённые работы' => $work, 'Собрано ежедневных наборов' => $supplies, 'Огород и готовка' => $garden, 'Приёмы пищи' => $meals,
-            'Находки' => $finds, 'Потери в пути' => $lost] + $nearby as $label => $count) {
+            'Находки в рюкзаке' => $finds, 'Оставлено на земле из-за нехватки места' => $left,
+            'Потери в пути' => $lost] + $nearby as $label => $count) {
             if ($count) $parts[] = "$label — $count";
         }
         if (!$parts) return;
@@ -164,7 +166,12 @@ final class AbsenceSummary
         $lastRow = end($rows);
         $clock = WorldTime::settings($this->db, (int)$p['world_id']);
         $items = [];
-        foreach ($rows as $row) {
+        $finds = array_filter($rows, static fn($row) => in_array($row['kind'], WorldFinds::EVENTS, true));
+        $places = (new WorldFinds($this->db))->visiblePlaces($user, array_column($finds, 'place_id'));
+        foreach ($rows as $index => $row) {
+            if (isset($finds[$index]) && !isset($places[$row['place_id']])) {
+                $row['place_id'] = $row['place'] = $row['area_id'] = $row['area'] = null;
+            }
             $data = json_decode($row['facts'] ?? '{}', true, 64, JSON_THROW_ON_ERROR);
             $log = (int)$row['lane'] === 1;
             $node = $row['place_id'] === null ? null : (int)$row['place_id'];

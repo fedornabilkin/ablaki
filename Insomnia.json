@@ -13691,7 +13691,7 @@
       "created": 1791009594237,
       "url": "{{ baseUrl }}/v1/world/activity?scope=personal",
       "name": "Личные сигналы",
-      "description": "Личные notification.created и события объектов с display_mode=mute, принадлежащие текущему владельцу. Получение не отмечает уведомления прочитанными.",
+      "description": "Личные notification.created, world.item.found/left/lost и события объектов с display_mode=mute, принадлежащие текущему владельцу. Для находок переход в Атлас доступен при map_node_id = node_id. При закрытом месте map_node_id равен null, node_name пуст, node_id содержит только ID мира. Получение не отмечает уведомления прочитанными.",
       "method": "GET",
       "body": {},
       "parameters": [],
