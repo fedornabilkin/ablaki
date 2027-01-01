@@ -337,7 +337,7 @@ WITH RECURSIVE cfg AS (
  JOIN craft_storage s ON s.id=i.storage_id AND s.owner_user_id=i.user_id LEFT JOIN world_node n ON n.id=s.node_id
  WHERE p.enabled=1 AND p.world_id=:w AND i.item_quantity>0 GROUP BY d.code
 ), starter_completed AS (
- SELECT w.node_id, n.code, w.user_id, w.completed_at, w.definition_json::jsonb spec,
+ SELECT w.operation_id,w.action_code,w.target_storage_id,w.node_id,n.code,w.user_id,w.completed_at,w.definition_json::jsonb spec,
     (SELECT count(*) FROM economy_transfer t WHERE t.operation_id=w.operation_id AND t.kind='resource_wage') charges,
     (SELECT coalesce(sum(t.amount*10000),0)::bigint FROM economy_transfer t WHERE t.operation_id=w.operation_id
       AND t.kind='resource_wage' AND t.destination_user_id=w.user_id
@@ -389,7 +389,7 @@ WITH RECURSIVE cfg AS (
   OR (t.kind='crop_purchase' AND t.line_code='market-pantry'))
  AND t.source_user_id IS DISTINCT FROM t.destination_user_id AND t.amount>0
 ), irrigation AS (
- SELECT a.created_at,r.water_quantity,c.operation_id FROM world_crop_action a JOIN world_crop_cycle c ON c.id=a.cycle_id
+ SELECT a.created_at,r.water_quantity,r.water_item_id,a.operation_id FROM world_crop_action a JOIN world_crop_cycle c ON c.id=a.cycle_id
  JOIN world_crop_revision r ON r.id=c.crop_revision_id JOIN craft_item i ON i.id=r.water_item_id AND i.code='classic-water'
  JOIN world_node n ON n.id=c.bed_id AND n.root_id=:w
  WHERE a.kind='water' AND a.created_at BETWEEN (SELECT since FROM horizon WHERE days=100) AND :t
@@ -412,6 +412,32 @@ WITH RECURSIVE cfg AS (
  UNION ALL SELECT 'a4_unprotected_nights',count(*) FROM world_health_event WHERE world_id=:w AND kind='unprotected_night' AND created_at BETWEEN (SELECT since FROM horizon WHERE days=100) AND :t
  UNION ALL SELECT 'a4_equipment_wear',coalesce(sum(greatest(0,durability_before-durability_after)),0)::bigint FROM craft_equipment_wear_history WHERE owner_user_id IN (SELECT user_id FROM district_households) AND created_at BETWEEN (SELECT since FROM horizon WHERE days=100) AND :t
  UNION ALL SELECT 'a4_damaged_sites',count(*) FROM world_node WHERE root_id=:w AND status='active' AND condition<max_condition
+ UNION ALL SELECT 'irrigation_events',count(*) FROM irrigation
+ UNION ALL SELECT 'irrigation_debited',coalesce(sum(m.quantity),0)::bigint FROM irrigation c JOIN inventory_movement m
+  ON m.operation_id=c.operation_id AND m.item_id=c.water_item_id
+   AND m.source_storage_id IS NOT NULL AND m.destination_storage_id IS NULL AND m.reason='cultivation.water.consume'
+ UNION ALL SELECT 'irrigation_debited_24h',coalesce(sum(m.quantity),0)::bigint FROM irrigation c JOIN inventory_movement m
+  ON m.operation_id=c.operation_id AND m.item_id=c.water_item_id
+   AND m.source_storage_id IS NOT NULL AND m.destination_storage_id IS NULL AND m.reason='cultivation.water.consume'
+  WHERE c.created_at BETWEEN :t-86400 AND :t
+ UNION ALL SELECT 'shift_proven_auto',count(*) FROM starter_completed w
+  WHERE charges=1 AND exact_units>0 AND auto AND EXISTS (SELECT 1 FROM jsonb_each_text(w.spec->'output'))
+  AND NOT EXISTS (
+    SELECT 1 FROM jsonb_each_text(w.spec->'output') product WHERE product.value::integer IS DISTINCT FROM
+     (SELECT sum(m.quantity) FROM inventory_movement m JOIN craft_item i ON i.id=m.item_id AND i.code=product.key
+       WHERE m.operation_id=w.operation_id AND m.reason='source:'||w.action_code||'.output'
+        AND m.destination_storage_id=w.target_storage_id))
+ UNION ALL SELECT 'shift_water_produced',coalesce(sum(m.quantity),0) FROM starter_completed w
+  JOIN inventory_movement m ON m.operation_id=w.operation_id AND m.reason='source:gather-water.output'
+  JOIN craft_item i ON i.id=m.item_id AND i.code='classic-water'
+  WHERE m.destination_storage_id=w.target_storage_id AND charges=1 AND exact_units>0 AND auto
+ UNION ALL SELECT 'shift_root_issued',coalesce(sum(s.quantity),0) FROM world_supply_claim s JOIN world_npc_policy p ON s.world_id=p.world_id
+  AND s.user_id=p.bot_user_id WHERE s.world_id=:w AND s.item_code='world-carrot' AND s.created_at BETWEEN :t-86400 AND :t
+ UNION ALL SELECT 'shift_bot_planted',count(*) FROM world_crop_cycle c JOIN world_crop_action a ON a.cycle_id=c.id AND a.kind='sow'
+   JOIN world_npc_policy p ON p.bot_user_id=c.owner_user_id WHERE p.world_id=:w AND a.created_at BETWEEN :t-86400 AND :t
+ UNION ALL SELECT 'shift_bot_harvest_roots',coalesce(sum(h.quantity),0) FROM world_crop_cycle c JOIN world_harvest_result h ON h.cycle_id=c.id
+   JOIN craft_item i ON i.id=h.item_id AND i.code='world-carrot' JOIN world_npc_policy p ON p.bot_user_id=c.owner_user_id
+   WHERE p.world_id=:w AND h.created_at BETWEEN :t-86400 AND :t
  UNION ALL SELECT 'a4_water_used',coalesce(sum(water_quantity),0)::bigint FROM irrigation
  UNION ALL SELECT 'a4_water_used_24h',coalesce(sum(water_quantity),0)::bigint FROM irrigation WHERE created_at>=:t-86400
  UNION ALL SELECT 'a4_irrigation_ops',count(*) FROM irrigation
