@@ -122,6 +122,13 @@ class WorldCultivation
             return ['items' => $items, '_meta' => $pagination->metadata($total)];
         });
     }
+    private function ownsPlot(int $user, array $context): bool
+    {
+        if ($context['foreign']) return false;
+        $bed = $context['bed'];
+        return (int)$this->one('world_node', ['id' => $bed['node_id']])['owner_user_id'] === $user
+            && (int)$this->one('world_node', ['id' => $bed['garden_node_id']])['owner_user_id'] === $user;
+    }
     public function state(int $user, int $bed): array
     {
         return (new FinanceReadSnapshot($this->db))->run(fn() => $this->inspect($user, $bed));
@@ -139,6 +146,12 @@ class WorldCultivation
             $cycle['event_loss_bps'] = CultivationEnvironment::damage($this->db, $cycle, $environment, $now)['loss_bps'];
             $result = ['id' => (int)$cycle['id'], 'crop_revision_id' => (int)$cycle['crop_revision_id'], 'revision' => (int)$cycle['revision']];
             $result = array_merge($result, CultivationClock::project($cycle, $rules, $now));
+            if (($cost = CultivationMulch::available($cycle, $result, $user)) && $this->ownsPlot($user, $c)) {
+                $result['mulch_fibre'] = $cost;
+            }
+            if ($cycle['water_due_at'] === null && isset(CultivationSchedule::accepted($cycle)['mulch_fibre'])) {
+                $result['mulched'] = (new Query())->from('world_crop_action')->where(['cycle_id' => $cycle['id'], 'kind' => 'mulch'])->exists($this->db);
+            }
             $result['name'] = $this->one('world_crop', ['id' => $rules['crop_id']])['name'];
         }
         $workAvailable = $c['shared'] ? !$c['occupied'] : (!$c['foreign'] || ($c['bed']['dug_at'] === null && !(new Query())->from('world_bed_active_cycle')->where(['bed_id' => $bed])->exists($this->db)));
@@ -208,9 +221,15 @@ class WorldCultivation
         $weather = $cycle ? CultivationEnvironment::damage($this->db, $cycle, $environment, time()) : ['loss_bps' => 0, 'effects' => []];
         if ($cycle) $cycle['event_loss_bps'] = $weather['loss_bps'];
         $terms = ['bed_id' => $input['bed_id'], 'cycle_id' => $cycle ? (int)$cycle['id'] : null, 'cycle_revision' => $cycle ? (int)$cycle['revision'] : null, 'crop_revision_id' => (int)$rules['id'], 'grow_seconds' => (int)$rules['grow_seconds'], 'water_interval_seconds' => (int)$rules['water_interval_seconds'], 'water_window_seconds' => (int)$rules['water_window_seconds'], 'harvest_window_seconds' => (int)$rules['harvest_window_seconds'], 'cancel_refund' => false];
-        if ($action === 'sow') $terms['watering_schedule'] = CultivationSchedule::forSowing($rules);
+        if ($action === 'sow') {
+            $terms['watering_schedule'] = CultivationSchedule::forSowing($rules);
+            if ($rules['water_item_id'] !== null && ($cost = CultivationMulch::cost()) && $this->ownsPlot($user, $c)
+                && $this->one('craft_item', ['code' => CultivationMulch::MATERIAL, 'active' => 1])) {
+                $terms['watering_schedule']['mulch_fibre'] = $cost;
+            }
+        }
         $accepted = json_decode($rules['config_json'], true) ?: [];
-        $terms += ['price_cr' => $action === 'cancel' ? '0.0000' : ($accepted['fees'][$action] ?? '0.0000'), 'payer_node_id' => (int)$c['bed']['garden_node_id']];
+        $terms += ['price_cr' => in_array($action, ['cancel', 'mulch'], true) ? '0.0000' : ($accepted['fees'][$action] ?? '0.0000'), 'payer_node_id' => (int)$c['bed']['garden_node_id']];
         if ($c['foreign'] && $c['shared']) {
             $terms['payer_node_id'] = (int)$this->one('world_membership', ['user_id'=>$user, 'world_id'=>$c['node']['root_id']])['starter_site_id'];
         }
@@ -225,6 +244,17 @@ class WorldCultivation
         if ($action === 'harvest' && $clock['state'] === 'expired') throw new GameError('CROP_EXPIRED', 'Урожай погиб. Уберите остатки и вскопайте грядку заново.');
         if ($action === 'harvest' && $clock['state'] !== 'ripe') throw new GameError('CROP_NOT_RIPE', 'Урожай ещё не созрел.');
         $required = [];
+        if ($action === 'mulch') {
+            $cost = CultivationMulch::available($cycle, $clock, $user);
+            if (!$cost || !$this->ownsPlot($user, $c)) {
+                throw new GameError('MULCH_UNAVAILABLE', 'Укрыть свой посев можно после первого полива до пропуска второго.', 409);
+            }
+            $fibre = $this->one('craft_item', ['code' => CultivationMulch::MATERIAL, 'active' => 1]);
+            if (!$fibre) throw new GameError('CROP_RESOURCE_UNAVAILABLE', 'Волокно недоступно.');
+            $required[(int)$fibre['id']] = $cost;
+            $terms['replaced_watering'] = 2;
+            $terms['mulch_fibre'] = $cost;
+        }
         if ($action === 'sow') $required[(int)$rules['seed_item_id']] = (int)$rules['seed_quantity'];
         if ($action === 'water' && $rules['water_item_id'] !== null) $required[(int)$rules['water_item_id']] = (int)$rules['water_quantity'];
         $items = []; foreach ($required as $id => $quantity) $items[$id] = $this->resource($id);
@@ -269,12 +299,12 @@ class WorldCultivation
     }
     public function preview(int $user, string $action, array $input): array
     {
-        if (!in_array($action, ['publish', 'withdraw', 'dig', 'sow', 'water', 'harvest', 'cancel'], true)) throw new GameError('INVALID_ACTION', 'Неизвестное действие.', 422);
+        if (!in_array($action, ['publish', 'withdraw', 'dig', 'sow', 'water', 'mulch', 'harvest', 'cancel'], true)) throw new GameError('INVALID_ACTION', 'Неизвестное действие.', 422);
         return (new CommandBus($this->db, $this->flags))->preview($user, 'world.crop.' . $action, $input, function () use ($user, $action, $input) { return $this->prepare($user, $action, $input); });
     }
     public function execute(int $user, string $action, array $input, string $key, string $quote, array $revisions): array
     {
-        if (!in_array($action, ['publish', 'withdraw', 'dig', 'sow', 'water', 'harvest', 'cancel'], true)) throw new GameError('INVALID_ACTION', 'Неизвестное действие.', 422);
+        if (!in_array($action, ['publish', 'withdraw', 'dig', 'sow', 'water', 'mulch', 'harvest', 'cancel'], true)) throw new GameError('INVALID_ACTION', 'Неизвестное действие.', 422);
         $bus = new CommandBus($this->db, $this->flags);
         return $bus->execute($user, $key, 'world.crop.' . $action, $input, $quote, $revisions, fn($payload, $terms, $operation) =>
             $this->apply($user, $action, $payload, $operation, $terms));
@@ -282,7 +312,7 @@ class WorldCultivation
 
     public function tend(int $user, string $action, array $input, string $operation): void
     {
-        if (!in_array($action, ['dig', 'sow', 'water', 'harvest', 'cancel'], true)) throw new \InvalidArgumentException('Unsupported farming action.');
+        if (!in_array($action, ['dig', 'sow', 'water', 'mulch', 'harvest', 'cancel'], true)) throw new \InvalidArgumentException('Unsupported farming action.');
         $this->apply($user, $action, $input, $operation);
     }
 
@@ -351,7 +381,10 @@ class WorldCultivation
                 $this->db->createCommand()->insert('world_bed_active_cycle', ['bed_id' => $payload['bed_id'], 'cycle_id' => $cycleId])->execute();
             } else {
                 $cycleId = (int)$p['cycle']['id'];
-                if ($action === 'water') {
+                if ($action === 'mulch') {
+                    // The old reader also treats a NULL due time as complete. Keep the accepted terms intact.
+                    $values = ['water_due_at' => null];
+                } elseif ($action === 'water') {
                     $values = ['water_missed' => (int)$terms['water_missed'], 'water_due_at' => CultivationSchedule::nextWatering($p['cycle'], $p['rules'])];
                 }
                 else {
@@ -362,7 +395,7 @@ class WorldCultivation
                 }
                 if ($this->db->createCommand()->update('world_crop_cycle', $values + ['revision' => new Expression('[[revision]]+1')], ['id' => $cycleId, 'closed_at' => null, 'revision' => $p['cycle']['revision']])->execute() !== 1) throw new \RuntimeException('Crop cycle changed.');
             }
-            $this->db->createCommand()->insert('world_crop_action', ['cycle_id' => $cycleId, 'operation_id' => $operation, 'kind' => $action, 'quantity' => $action === 'harvest' ? $terms['output']['quantity'] : 0, 'created_at' => $now])->execute();
+            $this->db->createCommand()->insert('world_crop_action', ['cycle_id' => $cycleId, 'operation_id' => $operation, 'kind' => $action, 'quantity' => $action === 'harvest' ? $terms['output']['quantity'] : ($terms['mulch_fibre'] ?? 0), 'created_at' => $now])->execute();
             if ($this->db->createCommand()->update('world_node', ['revision' => new Expression('[[revision]]+1')], ['id' => $payload['bed_id']])->execute() !== 1) throw new \RuntimeException('Bed revision update failed.');
             $result = ['cycle_id' => $cycleId] + WorldChanges::affected(
                 [$payload['bed_id'], (int)$p['bed']['garden_node_id']],

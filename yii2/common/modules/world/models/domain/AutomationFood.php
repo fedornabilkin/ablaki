@@ -51,7 +51,7 @@ final class AutomationFood
     {
         $result = $this->attempt($action, $bed, fn() => $this->garden->tend($this->user, $action,
             ['bed_id' => $bed, 'top_up' => true] + $input, $this->operation));
-        if ($result && $result[0] === $action && in_array($action, ['sow','water'], true)) {
+        if ($result && $result[0] === $action && in_array($action, ['sow','water','mulch'], true)) {
             $cycle = $this->garden->inspect($this->user, $bed)['cycle'];
             $result[] = min($cycle['ready_at'], $cycle['water_due_at'] ?? PHP_INT_MAX);
         }
@@ -188,6 +188,8 @@ final class AutomationFood
             $cycle = $state['cycle'];
             if (!isset($crops[$cycle['crop_revision_id']])) continue;
             $action = ['needs_water'=>'water','ripe'=>'harvest','expired'=>'cancel'][$cycle['state']] ?? null;
+            // Only spend existing fibre on the owner's eligible cycle. No purchases or extra trip on failure.
+            if ($action === 'water' && isset($cycle['mulch_fibre']) && ($result = $this->tend('mulch', $bed))) return $result;
             if ($action && ($result = $this->tend($action, $bed))) return $result;
             $crop = $crops[$cycle['crop_revision_id']];
             if ($action === 'water' && $crop['water'] && ($result = $this->supplies([$crop['water']=>(int)$crop['water_quantity']], true))) return $result;

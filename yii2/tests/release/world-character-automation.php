@@ -1,5 +1,7 @@
 <?php
 /** Disposable-world integration including the production catalog publisher and world clock. */
+require_once dirname(__DIR__, 2)."/vendor/autoload.php";
+$apiConfig = require dirname(__DIR__, 2)."/api/config/main.php";
 require __DIR__.'/world-balance.php';
 
 use common\modules\world\models\{Command,Node};
@@ -95,6 +97,7 @@ try {
         economyReject($manualPickup,'SUPPLIES_ALREADY_CLAIMED');
         economyCheck($tick()===$firstPickup,'retrying the same pickup does not issue another kit');
     } finally { $pickup->rollBack(); Clock::$at=$start; }
+    $mulchSetting = getenv('WORLD_GARDEN_MULCH_FIBRE');
     $survival = $db->beginTransaction();
     $previousIdentity = $app->user->identity;
     try {
@@ -198,6 +201,7 @@ try {
             economyCheck($bought['phase']==='buy_meal' && (float)(new Query())->select('credit')->from('persone')->where(['user_id'=>$freshUser])->scalar($db)===12.0
                 && WorldFood::state($db,$freshUser)['hp']>35, 'the hungry character buys and eats one canteen serving when cooking is unavailable');
         } finally { $noKitchen->rollBack(); Clock::$at=$beforeTest; }
+        putenv('WORLD_GARDEN_MULCH_FIBRE=2');
         $actions = [];
         for ($i=0;$i<55;$i++) {
             Clock::$at += 30;
@@ -212,17 +216,23 @@ try {
                 } while ((int)$job['owner_user_id'] !== $freshUser);
                 $actions[] = $engine->view($freshUser)['phase'];
                 economyCheck(end($actions)==='water','first watering runs as soon as it is due');
+                require __DIR__.'/garden-mulch.php';
             }
             if ($phase==='eating') break;
             $travel = $presence->current($freshUser)['journey'] ?? null;
             if ($travel) Clock::$at = max(Clock::$at,$travel['arrives_at']-30);
         }
+        economyCheck(count(array_keys($actions,'mulch')) === 1 && count(array_keys($actions,'water')) === 1,
+            'the unattended grower replaces only the second watering with fibre');
         $steps = array_values(array_unique(array_intersect($actions,['dig','sow','water','harvest','fetch_harvest','cook','eating'])));
         economyCheck($steps===['dig','sow','water','harvest','fetch_harvest','cook','eating'] && $engine->view($freshUser)['until_at']===0,
             'unattended food chain without a dose: '.implode(', ',array_unique($actions)));
         economyCheck(WorldFood::state($db,$freshUser)['hp']>35 && UserActivity::timestamp((new Query())->select('latest_activity')->from('user')->where(['id'=>$freshUser])->scalar($db))===$start,
             'a real portion restores health without refreshing the logged-out player session');
-    } finally { $app->user->setIdentity($previousIdentity); $survival->rollBack(); Clock::$at=$start; }
+    } finally {
+        putenv($mulchSetting === false ? 'WORLD_GARDEN_MULCH_FIBRE' : 'WORLD_GARDEN_MULCH_FIBRE='.$mulchSetting);
+        $app->user->setIdentity($previousIdentity); $survival->rollBack(); Clock::$at=$start;
+    }
     $publicFacilities = $db->beginTransaction();
     try {
         $inn = new \common\modules\world\models\domain\PublicInn($db);
