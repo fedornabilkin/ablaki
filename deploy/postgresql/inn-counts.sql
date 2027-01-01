@@ -105,6 +105,25 @@ WITH cfg AS (
 ), terms AS (
  SELECT (p.config_json::jsonb#>>'{items,world-cooked-carrot,sale_price_cr}')::numeric dinner
  FROM world_economy_current c JOIN world_economy_profile p ON p.id=c.profile_id WHERE c.id=1
+), public_supply AS (
+ -- Public, active stockpiles only. This is an upper bound before any walk,
+ -- reservation or personal purchase. Never equate a price with physical food.
+ SELECT d.code, i.item_quantity - CASE WHEN l.harvested_at IS NOT NULL
+    AND l.spoiled_at IS NULL AND l.harvested_at<=:t-1209600
+    THEN i.item_quantity::bigint*30/100 ELSE 0 END remaining,
+    l.harvested_at IS NOT NULL dated, l.price>0 priced,
+    coalesce((n.settings_json::jsonb->'allow_sales')='true'::jsonb,
+      p.bot_user_id IS NOT NULL AND (n.node_type='CHEST' OR n.building_kind='warehouse'
+         OR s.identity_key LIKE 'stockpile:object:%')) sales
+ FROM world_node n JOIN craft_storage s ON s.node_id=n.id AND n.owner_user_id=s.owner_user_id
+ JOIN craft_inventory i ON i.storage_id=s.id AND i.user_id=s.owner_user_id
+ JOIN craft_item d ON d.id=i.item_id AND d.active=1
+ LEFT JOIN world_harvest_lot l ON l.inventory_id=i.id
+ LEFT JOIN world_npc_policy p ON p.bot_user_id=s.owner_user_id AND p.world_id=:w AND p.enabled=1
+ WHERE n.root_id=:w AND s.kind='stockpile' AND s.status='active' AND n.status='active'
+   AND n.visibility='public' AND i.item_quantity>0 AND d.code IN ('world-carrot','world-carrot-seed')
+   AND NOT EXISTS (SELECT FROM world_node_closure x JOIN world_node z ON z.id=x.ancestor_id
+      WHERE x.descendant_id=n.id AND (z.status<>'active' OR z.visibility<>'public' OR z.condition<1))
 ), metrics AS (
  SELECT 'players' k,count(*) v FROM actors WHERE NOT bot
  UNION ALL SELECT 'dinners_worker_15m',count(*) FROM paid_meals
@@ -130,6 +149,13 @@ WITH cfg AS (
  UNION ALL SELECT 'npc_dinner_budget_block',count(*) FROM waiting w JOIN persone p ON p.user_id=w.user_id CROSS JOIN terms t
    WHERE w.bot AND t.dinner>0 AND p.credit<t.dinner
  UNION ALL SELECT 'npc_inn_budget_block',count(*) FROM waiting w JOIN persone p ON p.user_id=w.user_id WHERE w.bot AND p.credit<1
+ UNION ALL SELECT 'listed_roots_upper_bound',coalesce(sum(remaining),0) FROM public_supply WHERE code='world-carrot' AND sales AND priced AND dated
+ UNION ALL SELECT 'listed_seeds_upper_bound',coalesce(sum(remaining),0) FROM public_supply WHERE code='world-carrot-seed' AND sales AND priced AND dated
+ UNION ALL SELECT 'active_plantings',count(*) FROM world_crop_cycle c JOIN world_node n ON n.id=c.bed_id AND n.root_id=:w AND n.status='active' WHERE c.closed_at IS NULL
+ UNION ALL SELECT 'incoming_starts_10m',count(*) FROM history h WHERE kind='source' AND h.created_at>:t-600 AND EXISTS (SELECT FROM waiting w WHERE w.user_id=h.user_id)
+ UNION ALL SELECT 'inn_returns_after_rest_10m',count(*) FROM waiting w WHERE EXISTS(SELECT FROM history h WHERE h.user_id=w.user_id AND h.kind='rest' AND h.inn AND h.created_at BETWEEN :t-1500 AND :t)
+   AND NOT EXISTS (SELECT FROM actors a WHERE a.user_id=w.user_id AND (a.inn OR a.target_inn))
+ UNION ALL SELECT 'accepted_by_bot',count(*) FROM waiting w JOIN world_source_work r ON r.user_id=w.user_id AND r.active_key IS NOT NULL WHERE w.bot
  UNION ALL SELECT 'inn_players',count(*) FROM actors WHERE inn AND NOT moving AND NOT bot
  UNION ALL SELECT 'inn_bot',count(*) FROM actors WHERE inn AND NOT moving AND bot
  UNION ALL SELECT 'inn_nonmembers',count(*) FROM world_presence p JOIN world_node n ON n.id=p.node_id
