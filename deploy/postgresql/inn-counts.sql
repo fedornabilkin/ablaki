@@ -336,8 +336,39 @@ WITH RECURSIVE cfg AS (
  JOIN craft_item d ON d.id=i.item_id AND d.code IN ('classic-water','classic-herb','classic-fibre','world-magic-herb','world-carrot','world-carrot-seed')
  JOIN craft_storage s ON s.id=i.storage_id AND s.owner_user_id=i.user_id LEFT JOIN world_node n ON n.id=s.node_id
  WHERE p.enabled=1 AND p.world_id=:w AND i.item_quantity>0 GROUP BY d.code
+), starter_completed AS (
+ SELECT w.node_id, n.code, w.user_id, w.completed_at, w.definition_json::jsonb spec,
+    (SELECT count(*) FROM economy_transfer t WHERE t.operation_id=w.operation_id AND t.kind='resource_wage') charges,
+    (SELECT coalesce(sum(t.amount*10000),0)::bigint FROM economy_transfer t WHERE t.operation_id=w.operation_id
+      AND t.kind='resource_wage' AND t.destination_user_id=w.user_id
+      AND t.amount=(w.definition_json::jsonb#>>'{employment,reward_cr}')::numeric) exact_units,
+    EXISTS (SELECT FROM history h WHERE h.user_id=w.user_id AND h.kind IN ('source','source_completed')
+      AND h.created_at BETWEEN w.created_at-2 AND w.completed_at+3) auto
+ FROM world_source_work w JOIN npc_entry n ON n.id=w.node_id
+ WHERE w.completed_at BETWEEN :t-86400 AND :t AND w.status='completed'
+ AND w.definition_json::jsonb ? 'employment'
+ AND coalesce(w.definition_json::jsonb->>'tools','[]') IN ('{}','[]','')
+), starter_sales AS (
+ SELECT r.amount_cr,r.eligible_cr,r.created_at FROM world_npc_revenue r
+ JOIN world_npc_policy p ON p.site_node_id=r.site_id
+ WHERE p.world_id=:w AND r.created_at BETWEEN :t-86400 AND :t AND r.amount_cr>0
+), starter_income AS (
+ SELECT r.amount_cr,r.created_at,r.allocations_json::jsonb allocation FROM world_npc_funding_run r
+ JOIN world_npc_policy p ON p.site_node_id=r.site_id
+ WHERE p.world_id=:w AND r.created_at BETWEEN :t-86400 AND :t AND r.amount_cr>0
 ), metrics AS (
  SELECT 'players' k,count(*) v FROM actors WHERE NOT bot
+ UNION ALL SELECT 'shift_completed',count(*) FROM starter_completed
+ UNION ALL SELECT 'shift_paid_exactly_once',count(*) FROM starter_completed WHERE charges=1 AND exact_units>0
+ UNION ALL SELECT 'shift_autonomous',count(*) FROM starter_completed WHERE auto
+ UNION ALL SELECT 'shift_wage_units',coalesce(sum(exact_units),0) FROM starter_completed
+ UNION ALL SELECT 'shift_water',count(*) FROM starter_completed WHERE code='npc-bot-water'
+ UNION ALL SELECT 'shift_meadow',count(*) FROM starter_completed WHERE code='npc-bot-meadow'
+ UNION ALL SELECT 'shift_sales_units',coalesce(sum(amount_cr*10000),0)::bigint FROM starter_sales
+ UNION ALL SELECT 'shift_eligible_units',coalesce(sum(eligible_cr*10000),0)::bigint FROM starter_sales
+ UNION ALL SELECT 'shift_invested_units',coalesce(sum(amount_cr*10000),0)::bigint FROM starter_income
+ UNION ALL SELECT 'shift_water_revenue_units',coalesce(sum((allocation->>n.id::text)::numeric*10000),0)::bigint FROM starter_income CROSS JOIN npc_entry n WHERE n.code='npc-bot-water'
+ UNION ALL SELECT 'shift_meadow_revenue_units',coalesce(sum((allocation->>n.id::text)::numeric*10000),0)::bigint FROM starter_income CROSS JOIN npc_entry n WHERE n.code='npc-bot-meadow'
  UNION ALL SELECT 'entry_local_'||replace(code,'-','_'),local FROM npc_entry_stock
  UNION ALL SELECT 'entry_market_'||replace(code,'-','_'),market FROM npc_entry_stock
  UNION ALL SELECT 'entry_salestarget',coalesce((p.config_json::jsonb#>>'{market,stock_per_item}')::integer,0) FROM world_economy_current c JOIN world_economy_profile p ON p.id=c.profile_id
