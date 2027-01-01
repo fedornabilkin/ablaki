@@ -75,8 +75,36 @@ WITH cfg AS (
  JOIN craft_item d ON d.id=i.item_id AND d.active=1 AND d.code IN ('world-carrot-seed','world-carrot')
  JOIN world_harvest_lot l ON l.inventory_id=i.id AND l.price>0
  WHERE m.world_id=:w AND coalesce(n.settings_json::jsonb->>'allow_sales','false')='true'
+), paid_meals AS (
+ SELECT g.id, w.bot, g.user_id, g.created_at,
+    (SELECT count(*) FROM economy_transfer t WHERE t.operation_id=g.id AND t.kind='meal_purchase'
+      AND t.source_user_id=g.user_id AND t.amount>0) receipts
+ FROM game_operation g JOIN waiting w ON w.user_id=g.user_id
+ JOIN world_health_event h ON h.operation_id=g.id AND h.user_id=g.user_id AND h.world_id=:w
+ WHERE h.kind='food:kitchen:dinner' AND g.type='world.automation.step'
+ AND g.created_at BETWEEN :t-900 AND :t
+), paid_stays AS (
+ SELECT i.operation_id, w.bot,
+    (SELECT count(*) FROM economy_transfer t WHERE t.operation_id=i.operation_id AND t.kind='inn_purchase'
+      AND t.source_user_id=g.user_id AND t.amount=i.price_cr AND t.amount>0) receipts
+ FROM world_inn_stay i JOIN game_operation g ON g.id=i.operation_id
+ JOIN game_actor a ON a.id=i.actor_id AND a.user_id=g.user_id JOIN waiting w ON w.user_id=g.user_id
+ JOIN world_node n ON n.id=i.inn_id AND n.root_id=:w
+ WHERE i.checked_in_at BETWEEN :t-900 AND :t AND g.type='world.inn.check-in'
 ), metrics AS (
  SELECT 'players' k,count(*) v FROM actors WHERE NOT bot
+ UNION ALL SELECT 'dinners_worker_15m',count(*) FROM paid_meals
+ UNION ALL SELECT 'dinners_single_receipt_15m',count(*) FROM paid_meals WHERE receipts=1
+ UNION ALL SELECT 'dinners_bot_receipt_15m',count(*) FROM paid_meals WHERE bot AND receipts=1
+ UNION ALL SELECT 'dinners_after_travel_15m',count(*) FROM paid_meals p WHERE receipts=1
+    AND EXISTS (SELECT FROM history h WHERE h.user_id=p.user_id AND h.kind='food_travel' AND h.created_at BETWEEN p.created_at-240 AND p.created_at-1)
+ UNION ALL SELECT 'lodging_offline_15m',count(*) FROM paid_stays
+ UNION ALL SELECT 'lodging_single_receipt_15m',count(*) FROM paid_stays WHERE receipts=1
+ UNION ALL SELECT 'lodging_bot_receipt_15m',count(*) FROM paid_stays WHERE receipts=1 AND bot
+ UNION ALL SELECT 'bot_shift_15m',count(*) FROM history h JOIN waiting w ON h.user_id=w.user_id
+    WHERE w.bot AND h.created_at>:t-900 AND h.kind IN ('source','source_completed','repair','build','cook','harvest','sow','dig','water')
+ UNION ALL SELECT 'bot_travel_15m',count(*) FROM history h JOIN waiting w ON h.user_id=w.user_id
+    WHERE w.bot AND h.created_at>:t-900 AND h.kind IN ('travel','food_travel','supply_travel')
  UNION ALL SELECT 'inn_players',count(*) FROM actors WHERE inn AND NOT moving AND NOT bot
  UNION ALL SELECT 'inn_bot',count(*) FROM actors WHERE inn AND NOT moving AND bot
  UNION ALL SELECT 'inn_nonmembers',count(*) FROM world_presence p JOIN world_node n ON n.id=p.node_id
