@@ -341,6 +341,12 @@ WITH RECURSIVE cfg AS (
  UNION ALL SELECT 'entry_local_'||replace(code,'-','_'),local FROM npc_entry_stock
  UNION ALL SELECT 'entry_market_'||replace(code,'-','_'),market FROM npc_entry_stock
  UNION ALL SELECT 'entry_salestarget',coalesce((p.config_json::jsonb#>>'{market,stock_per_item}')::integer,0) FROM world_economy_current c JOIN world_economy_profile p ON p.id=c.profile_id
+ UNION ALL SELECT 'entry_bot_root_used',count(*) FROM world_supply_claim h JOIN world_npc_policy p ON h.world_id=p.world_id AND h.user_id=p.bot_user_id JOIN craft_item d ON h.item_id=d.id WHERE p.world_id=:w AND p.enabled=1 AND d.code='world-carrot'
+ UNION ALL SELECT 'entry_city_net',coalesce(sum(greatest(n.free-coalesce((SELECT sum(l.remaining_amount) FROM economy_funding_lot l WHERE l.budget_account_id=a.id AND l.remaining_amount>0),0),0)*10000),0)::bigint FROM npc_entry n JOIN world_npc_policy p ON p.city_node_id=n.id JOIN economy_subject s ON s.node_id=n.id JOIN economy_account a ON a.subject_id=s.id AND a.role='budget' AND a.currency='Cr' WHERE n.managed
+ UNION ALL SELECT 'entry_refill_in_s',coalesce(max(greatest(f.last_refill_at+greatest(f.interval_seconds,3600)-:t,0)),0) FROM world_npc_funding f JOIN world_npc_policy p ON f.site_id=p.site_node_id WHERE f.enabled AND p.enabled=1 AND p.world_id=:w
+ UNION ALL SELECT 'entry_sweep_in_s',coalesce(max(greatest(p.last_refill_at+p.refill_interval_seconds-:t,0)),0) FROM world_npc_policy p WHERE p.enabled=1 AND p.world_id=:w
+ UNION ALL SELECT 'entry_grants_sum',coalesce(sum(t.amount*10000),0)::bigint FROM economy_transfer t WHERE t.kind='npc_entry_funding' AND t.created_at>=:t-86400
+ UNION ALL SELECT 'entry_seed_cycle_'||h.kind,count(*) FROM history h JOIN actors a ON h.user_id=a.user_id WHERE a.bot AND h.kind IN ('gather','stock_seeds','make_seeds','sow','harvest','water','stock_kitchen') GROUP BY h.kind
  UNION ALL SELECT 'entry_cargo_open',count(*) FROM world_drying_cargo c WHERE c.active_root IS NOT NULL AND c.expires_at>:t
  UNION ALL SELECT 'entry_worker_wages',count(*) FROM economy_transfer t JOIN economy_account a ON t.source_account_id=a.id JOIN economy_subject b ON b.id=a.subject_id JOIN npc_entry n ON n.id=b.node_id WHERE t.kind='resource_wage' AND t.created_at>=:t-86400
  UNION ALL SELECT 'entry_city_free',coalesce(sum(free*10000),0)::bigint FROM npc_entry n JOIN world_npc_policy p ON n.id=p.city_node_id WHERE managed
