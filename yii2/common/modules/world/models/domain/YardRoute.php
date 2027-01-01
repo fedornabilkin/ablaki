@@ -10,6 +10,7 @@ final class YardRoute
     private array $floor = [];
     private array $seams = [];
     private array $occupied = [];
+    private array $transit = [];
 
     public function __construct(private Connection $db, private int $user, private array $origin) {}
 
@@ -36,17 +37,29 @@ final class YardRoute
             if ($n['footprint_json'] || !empty(json_decode($n['settings_json'] ?? '',true)['walk_entrances'])) continue;
             $tiles[$x][$y]=$id;
             $this->maps[$id]=$n;
-            $this->occupied[self::key($id,0,0)]=$id;
+            $centre=self::key($id,0,0);
+            $this->occupied[$centre]=$id;
+            $this->transit[$centre]=$id;
         }
         if (!$this->maps) return;
         $maps=array_keys($this->maps);
-        // Hidden contents still occupy their squares. Only the geometry is needed.
-        $objects=(new Query())->from('world_node')->where(['parent_id'=>$maps])->andWhere(['<>','status','archived'])
-            ->select(['id','parent_id','position_x','position_y','footprint_json'])->limit(5001)->all($this->db);
+        // Keep even inaccessible footprints as obstacles. The right to walk past an
+        // active building on the street does not confer entry or a free destination.
+        $visible=(new WorldAccessPolicy($this->user))->filter((new Query())->from(['n'=>'world_node'])
+            ->where(['n.parent_id'=>$maps,'n.status'=>'active']))->select('n.id');
+        $objects=(new Query())->from(['o'=>'world_node'])->leftJoin(['v'=>$visible],'v.id=o.id')
+            ->where(['o.parent_id'=>$maps])->andWhere(['<>','o.status','archived'])
+            ->select(['o.id','o.parent_id','o.position_x','o.position_y','o.footprint_json','o.settings_json',
+                'o.node_type','o.unlocked','accessible'=>'v.id'])->limit(5001)->all($this->db);
         if (count($objects)>5000) { $this->maps=[]; return; }
         foreach ($objects as $o) {
-            foreach (WorldMapGeometry::cells($o['footprint_json'],$o['position_x'],$o['position_y']) as $p)
-                $this->occupied[self::key($o['parent_id'],$p['x'],$p['y'])]=(int)$o['id'];
+            $simple=$o['accessible'] && !$o['footprint_json'] && ($o['node_type']!=='BED' || $o['unlocked'])
+                && empty(json_decode($o['settings_json'] ?? '',true)['walk_entrances']);
+            foreach (WorldMapGeometry::cells($o['footprint_json'],$o['position_x'],$o['position_y']) as $p) {
+                $key=self::key($o['parent_id'],$p['x'],$p['y']);
+                if ($simple && !isset($this->occupied[$key])) $this->transit[$key]=(int)$o['id'];
+                $this->occupied[$key]=(int)$o['id'];
+            }
         }
         if (isset($this->db->getTableSchema('craft_storage')->columns['node_id'])) {
             $items=(new Query())->from(['s'=>'craft_storage'])->innerJoin(['i'=>'craft_inventory'],'i.storage_id=s.id')
@@ -92,6 +105,11 @@ final class YardRoute
             && (!isset($this->occupied[$key]) || $this->occupied[$key]===$object);
     }
 
+    private function canPass(array $at): bool
+    {
+        return $this->allows($at,$this->transit[self::key(...$at)] ?? null);
+    }
+
     /** An existing L5 meeting point is a separate trip, never an invented L6 edge.
      * Only established, open entrances of standard single-tile yards can use it. */
     public function connectsToCamp(int $camp, int $id): bool
@@ -100,13 +118,13 @@ final class YardRoute
         if (!$n || $n['map_width']!=5 || $n['map_height']!=5 || $n['map_origin_x']!=-2 || $n['map_origin_y']!=-2
             || (!$n['position_x'] && !$n['position_y']) || !$this->allows([$id,0,0],$id)) return false;
         foreach (WalkGeometry::SIDES as [$dx,$dy]) {
-            if ($this->allows([$id,$dx,$dy]) && $this->allows([$id,2*$dx,2*$dy])
+            if ($this->canPass([$id,$dx,$dy]) && $this->canPass([$id,2*$dx,2*$dy])
                 && isset($this->floor[self::key($camp,$n['position_x']+$dx,$n['position_y']+$dy)])) return true;
         }
         return false;
     }
 
-    /** Dijkstra with true millimetre costs across unequal borders. Only endpoints may be occupied. */
+    /** Dijkstra with true millimetre costs across unequal borders. Both endpoints are checked separately from transit. */
     public function find(int $camp, array $from, array $to, ?int $source, ?int $target, ?array &$segments): array
     {
         $this->load($camp,array_unique([$from[0],$to[0]]));
@@ -125,7 +143,7 @@ final class YardRoute
             foreach (WalkGeometry::SIDES as [$dx,$dy]) $edges[]=[[$id,$x+$dx,$y+$dy],null];
             foreach ($edges as [$next,$cross]) {
                 $k=self::key(...$next);
-                if (isset($seen[$k]) || !$this->allows($next,$k===$finish?$target:null)) continue;
+                if (isset($seen[$k]) || ($k!==$finish && !$this->canPass($next))) continue;
                 $cost=$cross ? WorldWalk::length([$this->position($at),$cross,$this->position($next)]) : WorldWalk::YARD_STEP_MM;
                 if ($dist[$key]+$cost>=($dist[$k] ?? INF)) continue;
                 $dist[$k]=$dist[$key]+$cost;
