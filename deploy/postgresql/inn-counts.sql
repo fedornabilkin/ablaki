@@ -167,6 +167,36 @@ WITH cfg AS (
    WHERE (seg->>'game_at')::bigint<=c.game-604800 ORDER BY k DESC LIMIT 1) q ON true
  WHERE p.enabled=1 AND p.world_id=:w AND n.status='active' AND n.condition>0 AND n.visibility='public'
  ORDER BY n.id LIMIT 1
+), seed_access AS (
+ -- Aggregate readiness only. No action, transfer, disclosure of individual stores or accounts.
+ SELECT a.user_id, bool_or(d.code='world-carrot-seed') has_seed,
+   bool_or(d.code='world-carrot') has_root, bool_or(d.code='world-shovel' AND e.durability>0) has_tool,
+   coalesce(sum(i.item_quantity) FILTER (WHERE d.code='classic-water'),0)>=2 has_water
+ FROM actors a
+ JOIN world_node home ON home.id=a.starter_site_id
+ JOIN world_npc_policy p ON p.world_id=:w AND p.enabled=1
+ JOIN world_node camp ON camp.id=p.site_node_id AND camp.parent_id=home.parent_id
+ JOIN craft_storage s ON s.owner_user_id=a.user_id AND s.kind='backpack' AND s.status='active'
+ JOIN craft_inventory i ON i.storage_id=s.id AND i.user_id=a.user_id AND i.item_quantity>0
+ JOIN craft_item d ON d.id=i.item_id AND d.active=1
+ LEFT JOIN craft_equipment_instance e ON e.inventory_id=i.id AND e.status='active'
+ WHERE a.eligible AND NOT a.bot AND NOT a.recent AND a.until_at>:t
+ GROUP BY a.user_id
+), garden_hire AS (
+ SELECT a.amount-a.reserved free, b.dug_at IS NOT NULL dug, coalesce(n.settings_json::jsonb->'hired_extraction'->>'enabled','true')='true' allowed,
+   CASE WHEN n.settings_json::jsonb->'hired_extraction' IS NOT NULL OR b.dug_at IS NOT NULL THEN 0
+     ELSE coalesce((x.v#>>'{crop,dig_wage_cr}')::numeric,1) END dig_rate,
+   coalesce((n.settings_json::jsonb#>>'{hired_extraction,reward_cr}')::numeric,
+     floor(coalesce((x.v#>>'{items,world-carrot,reference_price_cr}')::numeric,(x.v#>>'{items,world-carrot,sale_price_cr}')::numeric)
+      *r.yield_quantity*5000)/10000,(x.v#>>'{npc,reward_cr}')::numeric,1) harvest_rate
+ FROM world_npc_policy p JOIN world_node n ON n.parent_id=p.site_node_id AND n.code='npc-bot-garden' AND n.owner_user_id=p.bot_user_id
+ JOIN world_node seat ON seat.parent_id=n.id AND seat.code='npc-bot-garden-bed' AND seat.status='active'
+ JOIN world_bed b ON b.node_id=seat.id AND b.unlocked=1
+ JOIN economy_subject j ON j.node_id=n.id JOIN economy_account a ON a.subject_id=j.id AND a.role='budget' AND a.currency='Cr'
+ CROSS JOIN (SELECT w.config_json::jsonb v FROM world_economy_current c JOIN world_economy_profile w ON c.profile_id=w.id WHERE c.id=1) x
+ CROSS JOIN (SELECT q.yield_quantity FROM world_crop_revision q JOIN craft_item d ON q.yield_item_id=d.id AND d.code='world-carrot'
+     WHERE q.status='published' ORDER BY q.id DESC LIMIT 1) r
+ WHERE p.enabled=1 AND p.world_id=:w AND n.status='active' AND NOT EXISTS (SELECT 1 FROM world_bed_active_cycle ac WHERE ac.bed_id=b.node_id)
 ), metrics AS (
  SELECT 'players' k,count(*) v FROM actors WHERE NOT bot
  UNION ALL SELECT 'dinners_worker_15m',count(*) FROM paid_meals
@@ -208,6 +238,14 @@ WITH cfg AS (
  UNION ALL SELECT 'freight_paid',count(*) FROM world_canteen_freight f JOIN world_canteen_trip t ON t.freight_id=f.id
    WHERE f.world_id=:w AND f.state='paid' AND t.paid_op IS NOT NULL
  UNION ALL SELECT 'freight_active',count(*) FROM world_canteen_trip WHERE world_id=:w AND active_worker IS NOT NULL
+ UNION ALL SELECT 'seed_profile_has_seed',count(*) FROM seed_allowance WHERE code='world-carrot-seed' AND base>0
+ UNION ALL SELECT 'seed_profile_has_root',count(*) FROM seed_allowance WHERE code='world-carrot' AND base>0
+ UNION ALL SELECT 'seed_other_workers_upper',count(*) FROM seed_access WHERE has_seed OR has_root
+ UNION ALL SELECT 'seed_other_workers_supplied_upper',count(*) FROM seed_access WHERE has_seed AND has_tool AND has_water
+ UNION ALL SELECT 'garden_hire_possible_upper',count(*) FROM garden_hire WHERE allowed AND free>=harvest_rate+dig_rate
+ UNION ALL SELECT 'garden_hire_harvest_units',coalesce(max(round(harvest_rate*10000)),0) FROM garden_hire WHERE allowed
+ UNION ALL SELECT 'garden_hire_dig_units',coalesce(max(round(dig_rate*10000)),0) FROM garden_hire WHERE allowed
+ UNION ALL SELECT 'garden_hire_short_units',coalesce(max(round(greatest(0,harvest_rate+dig_rate-free)*10000)),0) FROM garden_hire WHERE allowed
  UNION ALL SELECT 'seed_daily_possible',count(*) FROM seed_allowance WHERE base>0 AND (credit_left OR fixed OR minimum>0)
  UNION ALL SELECT 'seed_daily_now',count(*) FROM seed_allowance WHERE base>0 AND (credit_left OR fixed OR minimum>0) AND NOT used_today
  UNION ALL SELECT 'seed_public_ground',count(*) FROM world_ground_item g
