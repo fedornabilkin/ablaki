@@ -4,7 +4,7 @@ SET LOCAL lock_timeout='1s';
 SET LOCAL TIME ZONE 'Europe/Moscow';
 SELECT active_world_id AS w, floor(extract(epoch FROM now()))::bigint AS t FROM world_registry WHERE id=1
 \gset
-WITH cfg AS (
+WITH RECURSIVE cfg AS (
  SELECT n.settings_json::jsonb AS settings, p.config_json::jsonb->'automation' AS rules
  FROM world_node n JOIN world_economy_current c ON c.id=1
  JOIN world_economy_profile p ON p.id=c.profile_id WHERE n.id=:w
@@ -225,6 +225,90 @@ WITH cfg AS (
  CROSS JOIN (SELECT q.yield_quantity FROM world_crop_revision q JOIN craft_item d ON q.yield_item_id=d.id AND d.code='world-carrot'
      WHERE q.status='published' ORDER BY q.id DESC LIMIT 1) r
  WHERE p.enabled=1 AND p.world_id=:w AND n.status='active' AND NOT EXISTS (SELECT 1 FROM world_bed_active_cycle ac WHERE ac.bed_id=b.node_id)
+), active_inns AS (
+ SELECT n.id FROM world_npc_policy p JOIN world_node_closure c ON c.ancestor_id=p.site_node_id
+ JOIN world_node n ON n.id=c.descendant_id AND n.root_id=p.world_id AND n.owner_user_id=p.bot_user_id
+ WHERE p.world_id=:w AND p.enabled=1 AND n.code='npc-bot-inn' AND n.settings_json::jsonb->>'npc_role'='inn'
+  AND n.status='active' AND n.visibility='public' AND n.condition>0 AND NOT EXISTS (
+    SELECT FROM world_node_closure x JOIN world_node z ON z.id=x.ancestor_id
+    WHERE x.descendant_id=n.id AND (z.status<>'active' OR z.condition<1 OR z.visibility<>'public'))
+), inn_window AS (
+ SELECT np.id,coalesce((s.ns->>'from_sequence')::int,0)
+  +greatest(0,(:t-n.first+n.period-n.duration)/n.period) AS seq
+ FROM nights n CROSS JOIN clock c JOIN world_night_policy np ON np.world_id=:w AND np.version=1
+ LEFT JOIN LATERAL (SELECT ns FROM jsonb_array_elements(c.settings->'world_night_segments') WITH ORDINALITY q(ns,k)
+   WHERE (ns->>'started_at')::bigint<=:t ORDER BY k DESC LIMIT 1) s ON true
+), booked AS (
+ SELECT h.bed,h.operation_id FROM world_inn_stay h JOIN active_inns i ON i.id=h.inn_id
+ JOIN inn_window n ON n.id=h.policy_id AND n.seq=h.sequence
+), prices AS (
+ SELECT x.config_json::jsonb v FROM world_economy_current j JOIN world_economy_profile x ON x.id=j.profile_id WHERE j.id=1
+), targets AS (
+ -- Read-only equivalent of the eligible list in NpcFunding::refill. No balances leave the host.
+ SELECT n.id,n.code='npc-bot-garden' garden,round(10000*(a.amount-a.reserved))::bigint free,
+  round(f.target_cr*10000)::bigint target,
+  round(10000*CASE WHEN n.settings_json::jsonb->>'npc_role'='garden' THEN coalesce((v#>>'{crop,dig_wage_cr}')::numeric,1)
+    WHEN q.code='mine' AND v#>>'{source_equipment,drilling-rig,source}'='mine' AND EXISTS (
+      SELECT FROM world_node z JOIN world_template zt ON zt.id=z.template_id
+      WHERE z.parent_id=n.id AND z.owner_user_id=n.owner_user_id AND z.status='active' AND z.condition>0 AND zt.code='drilling-rig')
+     THEN p.reward_cr*(v#>>'{source_equipment,drilling-rig,reward_multiplier}')::int
+    ELSE p.reward_cr END)::bigint wage
+ FROM world_npc_policy p JOIN world_npc_funding f ON f.site_id=p.site_node_id AND f.enabled
+ JOIN world_node_closure c ON c.ancestor_id=p.site_node_id
+ JOIN world_node n ON n.id=c.descendant_id AND n.root_id=p.world_id AND n.owner_user_id=p.bot_user_id
+ LEFT JOIN world_template q ON q.id=n.template_id
+ JOIN economy_subject j ON j.node_id=n.id JOIN economy_account a ON a.subject_id=j.id AND a.role='budget' AND a.currency='Cr'
+ CROSS JOIN prices
+ WHERE p.enabled=1 AND p.world_id=:w AND n.status='active' AND n.settings_json::jsonb->>'npc_role' IN ('garden','source')
+  AND NOT EXISTS (SELECT FROM world_node_closure x JOIN world_node z ON z.id=x.ancestor_id
+     WHERE x.descendant_id=n.id AND (z.status<>'active' OR z.condition<1))
+), ranked AS (
+ SELECT garden, row_number() OVER (ORDER BY free,id) pos, count(*) OVER (ORDER BY free DESC,id DESC) remaining,
+  greatest(wage,free) available,greatest(0,target-greatest(wage,free)) room,greatest(wage-free,0) first_pass
+ FROM targets
+), inverse(pos,need) AS (
+ -- Reverse the second pass from the garden. At each preceding target the cash
+ -- remaining must cover the suffix even after min(room,floor(cash/remaining)).
+ SELECT r.pos,greatest(0,round(10000*(g.dig_rate+g.harvest_rate))::bigint-r.available)*r.remaining
+ FROM ranked r CROSS JOIN garden_hire g WHERE r.garden AND g.allowed AND r.available+r.room>=round(10000*(g.dig_rate+g.harvest_rate))
+ UNION ALL
+ SELECT r.pos,i.need+least(r.room,greatest(0,i.need-1)/(r.remaining-1)) FROM inverse i JOIN ranked r ON r.pos=i.pos-1
+), threshold AS (
+ SELECT CASE WHEN (SELECT bool_and(free>=dig_rate+harvest_rate) FROM garden_hire) THEN 0 ELSE need+(SELECT sum(first_pass)::bigint FROM ranked) END cost FROM inverse WHERE pos=1
+), fundable AS (
+ SELECT cost, cost<=10000*l.left_today same_day,
+   greatest(0,cost-floor(10000*p.credit),
+     ceil(((cost-10000*f.eligible_cr)*10000-f.carry)/nullif(f.share_bps,0)))::bigint incoming
+ FROM threshold CROSS JOIN funding_room l JOIN world_npc_funding f ON f.site_id=l.site_id
+ JOIN world_npc_policy n ON n.site_node_id=l.site_id JOIN persone p ON p.user_id=n.bot_user_id
+ WHERE l.enabled AND f.share_bps>0
+), raw_offer AS (
+ SELECT d.code, (v#>>ARRAY['items',d.code,'reference_price_cr'])::numeric base,
+   (v#>>'{market,owner_bps}')::int owner_rate,(v#>>'{market,city_bps}')::int city_rate,
+   (v#>>'{market,delivery_bps}')::int delivery_rate,
+   (m.owner_user_id=m.bot_user_id)::int own,least((v#>>'{market,max_quantity}')::int,
+   sum(greatest(0,i.item_quantity-coalesce((SELECT sum(quantity) FROM inventory_reservation r
+      WHERE r.inventory_id=i.id AND r.released_at IS NULL),0)))) available
+ FROM world_npc_policy p JOIN world_npc_market m ON m.city_id=p.city_node_id AND m.bot_user_id=p.bot_user_id
+ JOIN craft_storage s ON s.id=m.storage_id AND s.owner_user_id=p.bot_user_id
+ JOIN world_node n ON n.id=s.node_id AND n.parent_id=m.city_id AND n.owner_user_id=m.bot_user_id
+ JOIN world_node c ON c.id=m.city_id AND c.owner_user_id=m.bot_user_id AND c.node_type='SETTLEMENT' AND c.status='active'
+ JOIN craft_inventory i ON i.storage_id=m.storage_id AND i.user_id=p.bot_user_id AND i.item_quantity>0
+ JOIN craft_item d ON d.id=i.item_id AND d.active=1 AND d.kind='material' AND d.storage_kind='none'
+ CROSS JOIN prices
+ WHERE p.world_id=:w AND p.enabled=1 AND s.status='active' AND s.kind='stockpile' AND n.building_kind='market'
+  AND n.node_type='BUILDING' AND n.status='active' AND n.operational_status='active'
+  AND (d.code=v#>>'{crop,yield}' OR EXISTS (SELECT FROM jsonb_each(v->'actions') z
+     WHERE z.value->>'quota'='extraction_daily' AND (z.value->'output') ? d.code))
+  AND NOT EXISTS (SELECT FROM world_node_closure x JOIN world_node z ON z.id=x.ancestor_id
+     WHERE x.descendant_id=n.id AND (z.status<>'active' OR z.condition<1))
+ GROUP BY d.code,v,m.owner_user_id,m.bot_user_id
+), purchases AS (
+ SELECT code, available,ceil(incoming/(base*10000+own*ceil(base*owner_rate))) qty,
+  (base*10000+ceil(base*owner_rate)+ceil(base*city_rate)+ceil(base*delivery_rate)) price
+ FROM raw_offer CROSS JOIN fundable WHERE same_day AND base>0 AND available>0 AND incoming>0
+), cheapest AS (
+ SELECT code,qty,price*qty total FROM purchases WHERE available>=qty ORDER BY price*qty,code LIMIT 1
 ), metrics AS (
  SELECT 'players' k,count(*) v FROM actors WHERE NOT bot
  UNION ALL SELECT 'dinners_worker_15m',count(*) FROM paid_meals
@@ -285,6 +369,21 @@ WITH cfg AS (
    JOIN world_node n ON n.id=g.node_id AND n.root_id=:w AND n.visibility='public' AND n.status='active'
    JOIN craft_inventory i ON i.id=g.inventory_id AND i.item_quantity>0
    JOIN craft_item d ON d.id=i.item_id AND d.active=1 AND d.code IN ('world-carrot-seed','world-carrot')
+ UNION ALL SELECT 'district_inn_places_upper',least(count(*),1)*50 FROM active_inns
+ UNION ALL SELECT 'district_inn_calendar',count(*) FROM inn_window
+ UNION ALL SELECT 'district_inn_paid_beds',count(DISTINCT b.bed) FROM booked b WHERE b.bed BETWEEN 1 AND 50
+ UNION ALL SELECT 'district_inn_unmatched',count(*) FROM booked b WHERE NOT EXISTS (SELECT FROM economy_transfer t
+   WHERE t.operation_id=b.operation_id AND t.kind='inn_purchase' AND t.amount=1)
+ UNION ALL SELECT 'funding_targets',count(*) FROM targets
+ UNION ALL SELECT 'funding_open_gap_units',coalesce(sum(first_pass),0) FROM ranked
+ UNION ALL SELECT 'funding_garden_rank',coalesce(max(pos),0) FROM ranked WHERE garden
+ UNION ALL SELECT 'funding_required_units',coalesce(max(cost),0) FROM fundable
+ UNION ALL SELECT 'funding_within_day',count(*) FROM fundable WHERE same_day
+ UNION ALL SELECT 'funding_new_receipts_needed_units',coalesce(max(incoming),0) FROM fundable
+ UNION ALL SELECT 'funding_market_lines_sufficient',count(*) FROM purchases WHERE available>=qty
+ UNION ALL SELECT 'funding_single_offer_cost_units',coalesce(max(total),0)::bigint FROM cheapest
+ UNION ALL SELECT 'funding_single_offer_quantity',coalesce(max(qty),0)::bigint FROM cheapest
+ UNION ALL SELECT 'funding_single_offer_'||replace(code,'-','_'),1 FROM cheapest WHERE code ~ '^[a-z][a-z0-9-]{1,49}$'
  UNION ALL SELECT 'funding_enabled',count(*) FROM funding_room WHERE enabled
  UNION ALL SELECT 'funding_share_bps',coalesce(max(share_bps),0) FROM funding_room WHERE enabled
  UNION ALL SELECT 'funding_unspent_revenue',count(*) FROM funding_room WHERE enabled AND had_revenue
