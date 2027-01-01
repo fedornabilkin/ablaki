@@ -8,6 +8,7 @@ use common\modules\world\models\domain\WorldActivity;
 use common\modules\world\models\domain\WorldFlags;
 use common\modules\world\models\domain\WorldPresence;
 use common\modules\world\models\domain\WorldGround;
+use common\modules\world\models\domain\PublicAtlas;
 use common\modules\world\support\GameError;
 use common\services\user\PresenceService;
 use Yii;
@@ -81,6 +82,8 @@ final class RealtimeController extends \yii\console\Controller
                     ->where(['between', 'id', $since + 1, $high])->all($db) : [];
             $occupancy = ($request['presence'] ?? true) && $presence->ready() ? $presence->occupancy()->all($db) : [];
             return ['high' => $high, 'changed' => $changed, 'occupancy' => $occupancy,
+                'figures' => ($request['walk'] ?? []) && (new WorldFlags($db, Yii::$app->getModule('world')))->capabilities()['world_read']
+                    ? (new PublicAtlas($db))->changedCamps($request['walk']) : [],
                 'ground' => WorldGround::versions($db, $request['ground'] ?? []),
                 'balances' => $this->balanceMarkers($request['users'] ?? [])];
         }

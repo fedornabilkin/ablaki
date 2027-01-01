@@ -10,7 +10,7 @@ final class PublicAtlas
 {
     public function __construct(private readonly Connection $db) {}
 
-    private function placed(int $root, bool $story = false): Query
+    private function placed(int $root, bool $story = false, bool $activeOnly = false): Query
     {
         // Every physical step must have both an open anchor and its actual
         // parent in this path. Only the active root has no parent placement.
@@ -32,6 +32,7 @@ final class PublicAtlas
                     'a.position_y < parent.map_origin_y OR a.position_y >= parent.map_origin_y + parent.map_height']]];
         // Geometry is public. A location in the activity feed still needs its own
         // audience check, including on replay of an already published story.
+        if ($activeOnly) $invalid[] = ['<>','a.status','active'];
         if ($story) {
             $invalid[] = ['a.visibility'=>'private'];
             $invalid[] = ['a.node_type'=>['CHEST','BED']];
@@ -55,6 +56,26 @@ final class PublicAtlas
         if (!isset($columns['position_x'], $columns['map_origin_x'], $columns['map_width'])) return [];
         return array_fill_keys($this->placed($root, true)->select('n.id')
             ->andWhere(['n.id'=>array_unique($ids)])->column($this->db), true);
+    }
+
+    /** Internal post-commit hints, batched once for all viewers. Never return a private address. */
+    public function changedCamps(array $nodes): array
+    {
+        if (!$nodes || !($root = Registry::worldId())) return [];
+        $ids = $this->placed($root, true, true)->select('camp.id')->distinct()
+            ->innerJoin(['d'=>'world_node_closure'], 'd.descendant_id=n.id')
+            ->innerJoin(['camp'=>'world_node'], 'camp.id=d.ancestor_id')
+            ->andWhere(['n.id'=>$nodes, 'd.distance'=>[1,2], 'camp.node_type'=>'PLOT', 'camp.plot_kind'=>'campsite'])
+            ->column($this->db);
+        return array_map('intval', $ids);
+    }
+
+    /** A single campsite. Private geometry on the spectator map is not a presence grant. */
+    public function figures(?int $id): array
+    {
+        $root = Registry::worldId();
+        if (!$id || !$root) throw new GameError('NODE_NOT_FOUND', 'Карта недоступна.', 404);
+        return (new PublicWalks($this->db))->frame($this->placed($root, true, true), $id);
     }
 
     public function page(?int $id, bool $stalls = false, bool $ground = false): array
