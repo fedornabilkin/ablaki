@@ -100,6 +100,15 @@ class ReleaseApi(unittest.TestCase):
         self.cli('migrate', 'm261106_120000_telegram_settings')
         self.assertEqual(config(), {'telegram': {'enabled': True}})
 
+    def test_m270101_170000_canteen_trip(self):
+        self.cli('old-canteen')
+        self.cli('migrate', 'm270101_160000_canteen_lots')
+        for _ in range(2):
+            self.cli('migrate', 'm270101_170000_canteen_trip')
+            self.http('GET', '/v1/world/economy/kitchen/1', 401, error_code='WORLD_REQUEST_REJECTED')
+            self.assertEqual(json.loads(self.cli('read-canteen')), [3, 0])
+            self.assertEqual(json.loads(self.cli('read-haul')), 0)
+
     def test_m270101_160000_canteen_lots(self):
         self.cli('old-canteen')
         path = '/v1/world/economy/kitchen/1'

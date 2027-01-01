@@ -352,10 +352,13 @@ final class CharacterAutomation
                     if (isset($foodTask[2])) $next = min($next,$foodTask[2]);
                 }
                 else {
-                    $cleanup = $schedule === 'shift' && empty($state['step_id']) && empty($state['job_node']) && empty($state['hire_id'])
-                        ? (new GroundCleanup($db))->step($user,(int)$member['starter_site_id'],$op,$member['username'] === 'bot',$seen) : null;
-                    $choice = $cleanup ?? $this->chooseWork($user,(int)$member['starter_site_id'],$state,$op,$production);
+                    $free = $schedule === 'shift' && empty($state['step_id']) && empty($state['job_node']) && empty($state['hire_id']);
+                    $cleanup = $free ? (new GroundCleanup($db))->step($user,(int)$member['starter_site_id'],$op,$member['username'] === 'bot',$seen) : null;
+                    $delivery = !$cleanup && $free && $member['username'] !== 'bot' && $until>$now
+                        ? (new CanteenTransport($db))->step($user,(int)$member['starter_site_id'],$state,$seen,$op,min($boundary,$until)) : null;
+                    $choice = $cleanup ?? $delivery ?? $this->chooseWork($user,(int)$member['starter_site_id'],$state,$op,$production);
                     [$phase,$node,$step] = $choice;
+                    if ($phase==='deliver_crop') $facts=$delivery[5];
                     if ($phase==='travel' && isset($choice[4])) $facts['work']=$choice[4];
                     if (in_array($phase,self::WITHOUT_TASK,true) && !$food['can_eat']) {
                         $foodTask = (new AutomationFood($db,$user,$op,$production))->plan((int)$member['starter_site_id'],$food);

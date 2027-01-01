@@ -14,7 +14,14 @@ class ProductionReservations
     public function installed(): bool { return $this->db->schema->getTableSchema('inventory_reservation') !== null; }
     public function quantity(int $inventory): int
     {
-        return $this->installed() ? (int)(new Query())->from('inventory_reservation')->where(['inventory_id' => $inventory, 'released_at' => null])->sum('quantity', $this->db) : 0;
+        if (!$this->installed()) return 0;
+        $holds = (new Query())->select('quantity')->from('inventory_reservation')
+            ->where(['inventory_id'=>$inventory,'released_at'=>null]);
+        if ($this->db->getTableSchema('world_canteen_trip')) {
+            $holds->union((new Query())->select('quantity')->from('world_canteen_trip')->where(['active_inventory'=>$inventory]),true);
+            $holds = (new Query())->from(['h'=>$holds]);
+        }
+        return (int)$holds->sum('quantity',$this->db);
     }
     public function assertWrite(int $inventory, array $values): void
     {

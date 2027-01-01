@@ -58,5 +58,6 @@ final class CanteenFreight
                 (new BudgetSpending($db))->release((int)$row['commitment_id']);
             }
         }
+        (new CanteenTransport($db))->expire($world);
     }
 }

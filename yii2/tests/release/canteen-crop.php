@@ -6,7 +6,7 @@ use WorldInteractionFixture\Clock;
 use yii\db\Query;
 
 // Isolate the one-seed route from the parallel sale and expiry fixtures.
-(static function () use ($db,$bot,$bag,$store,$carrot,$step,$presence,$start,$world,$freshUser,$node,$lots,$menu) {
+(static function () use ($db,$bot,$bag,$store,$carrot,$step,$presence,$start,$world,$freshUser,$node,$lots,$menu,$yiiRoot,$policy) {
     $trial=$db->beginTransaction();
     $now=Clock::$at;
     try {
@@ -43,6 +43,8 @@ use yii\db\Query;
         $wallet=static fn()=>(float)(new Query())->select('credit')->from('persone')->where(['user_id'=>$freshUser])->scalar($db);
         $balance=$wallet();
         $key=bin2hex(random_bytes(16));
+        $kitchenAccount=(int)(new \common\modules\world\modules\economy\models\domain\EconomyHierarchy($db))->accounts($node)['budget']['id'];
+        $db->createCommand()->update('economy_account',['amount'=>'200.0000'],['id'=>$kitchenAccount])->execute();
         $first=$buy($key);
         economyCheck($first===$buy($key) && $wallet()===$balance-8 && !$menu()['offer'] && $lots->one($db)['state']==='eaten',
             'the grown serving sells exactly once to another person');
@@ -53,5 +55,6 @@ use yii\db\Query;
         }
         economyCheck($again==='sow' && $seeds()===1 && $tally()===0 && (new Query())->from('world_crop_cycle')
             ->where(['closed_at'=>null,'owner_user_id'=>$bot])->exists($db),'next sowing uses the saved seed and leaves one');
-    } finally { Clock::$at=$now; $trial->rollBack(); }
+        require __DIR__.'/canteen-trip.php';
+    } finally { Clock::$at=$now; $trial->rollBack(); $db->schema->refresh(); }
 })();

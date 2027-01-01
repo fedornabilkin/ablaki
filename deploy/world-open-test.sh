@@ -86,6 +86,15 @@ fi
 # Reject other installer changes and never fall through to a full installation on failure.
 camp_upgrade=false
 # On an existing test installation only the reviewed additive DDL may run.
+haul_upgrade=false
+if [[ "${3:-}" = 3bd6921d01bc230b02d2142bd928f01f995c5bed ]]; then
+  [[ "$world" = true && -f "$deploy_root/postgresql16/active" && ! -e "$pending" && -f "$marker" && -z "${TEST_PREVIOUS_LOCK:-}" ]]
+  grep -Fxq 'WORLD_SOCKET_WAKE_HOST=world-socket' .env
+  previous=$(printf '%s\n' "$inputs" | grep -vF '  yii2/console/world-migrations/m270101_170000_canteen_trip.php' | sha256sum | cut -d' ' -f1)
+  [[ "$(cat "$marker")" = "$previous" || "$(cat "$marker")" = "$fingerprint" ]]
+  haul_upgrade=true
+  cli release/test-canteen-trip
+fi
 canteen_upgrade=false
 if [[ "${3:-}" = 72c0357e495054cdb282310f5351f68e5ed42aea ]]; then
   [[ "$world" = true && -f "$deploy_root/postgresql16/active" && ! -e "$pending" && -f "$marker" && -z "${TEST_PREVIOUS_LOCK:-}" ]]
@@ -124,6 +133,10 @@ fi
 if [[ ! -e "$pending" && -f "$marker" && ( "$(cat "$marker")" = "$fingerprint" || "$(cat "$marker")" = "$previous" ) ]] && readiness_probe=true cli release/test-state; then
   setup=false
   printf '[test-release] Installation already current; no seed, backfill or application stop\n'
+fi
+if [[ "$haul_upgrade" = true && "$setup" != false ]]; then
+  echo '::error::Canteen upgrade requires a healthy test installation'
+  exit 1
 fi
 if [[ "$canteen_upgrade" = true && "$setup" != false ]]; then
   echo '::error::Canteen upgrade requires a healthy test installation'

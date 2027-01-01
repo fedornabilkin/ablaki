@@ -38,21 +38,32 @@ class ReleaseController extends \yii\console\Controller
 
     public function actionTestCanteenLots(): int
     {
+        return $this->testFoodSchema('m270101_160000_canteen_lots', ['world_canteen_lot'=>'sale_op','world_canteen_freight'=>'source_transfer']);
+    }
+
+    public function actionTestCanteenTrip(): int
+    {
+        return $this->testFoodSchema('m270101_170000_canteen_trip', [
+            'world_canteen_lot'=>'sale_op','world_canteen_freight'=>'source_transfer','world_canteen_trip'=>'active_inventory',
+        ]);
+    }
+
+    private function testFoodSchema(string $version, array $expected): int
+    {
         $this->testGeographyContext();
         $db = Yii::$app->db;
-        $version = 'm270101_160000_canteen_lots';
         $pending = $this->pending();
         if ($pending && $pending !== [$version]) throw new \RuntimeException('Unexpected canteen migration list.');
         require_once dirname(__DIR__).'/world-migrations/'.$version.'.php';
-        $db->transaction(function () use ($db, $pending, $version) {
+        $db->transaction(function () use ($db, $pending, $version, $expected) {
             $db->createCommand("SET LOCAL lock_timeout='2s'")->execute();
             $db->createCommand("SET LOCAL statement_timeout='5s'")->execute();
-            $migration = new \m270101_160000_canteen_lots(['db'=>$db, 'compact'=>true]);
+            $migration = new $version(['db'=>$db, 'compact'=>true]);
             if ($pending) {
                 $migration->safeUp();
                 $db->createCommand()->insert('{{%migration}}', ['version'=>$version,'apply_time'=>time()])->execute();
             }
-            foreach (['world_canteen_lot'=>'sale_op','world_canteen_freight'=>'source_transfer'] as $table=>$key) {
+            foreach ($expected as $table=>$key) {
                 if (!$db->schema->getTableSchema($table,true)?->getColumn($key)) {
                     throw new \RuntimeException('Missing canteen schema.');
                 }
