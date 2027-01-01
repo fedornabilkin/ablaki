@@ -48,6 +48,14 @@ class ReleaseController extends \yii\console\Controller
         ]);
     }
 
+    public function actionTestFreight(): int
+    {
+        return $this->testFoodSchema('m270102_010000_district_freight', [
+            'world_pantry_portion'=>'sale_op', 'world_pantry_trip'=>'active_carrier',
+            'world_pantry_fare'=>'active_portion',
+        ]);
+    }
+
     public function actionTestCargo(): int
     {
         return $this->testFoodSchema('m270101_210000_drying_cargo', [

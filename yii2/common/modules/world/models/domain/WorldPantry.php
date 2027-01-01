@@ -57,14 +57,29 @@ final class WorldPantry
         return $shelter ? 44 : 36;
     }
 
-    private function spaces(int $capacity): array
+    private function spaces(int $capacity, bool $includeBooking=true): array
     {
         $slots=(new Query())->select('slot')->from(self::STOCK)->where(['world_id'=>$this->world,
-            'owner_id'=>$this->user,'state'=>'stored'])->andWhere(['>','expires',$this->game])->column($this->db);
+            'owner_id'=>$this->user])->andWhere(['or',['state'=>'shipping'],
+            ['and',['state'=>'stored'],['>','expires',$this->game]]])->column($this->db);
+        if ($includeBooking && DistrictFreight::installed($this->db)) {
+            $reserved=(new Query())->select('slot')->from('world_pantry_fare')->where(['active_buyer'=>$this->user])->scalar($this->db);
+            if ($reserved) $slots[]=(int)$reserved;
+        }
         return array_slice(array_values(array_diff(range(1,$capacity),$slots)),0,max(0,$capacity-count($slots)));
     }
 
-    private function token(array $row): string
+    public function freeSlots(bool $includeBooking=true): array
+    {
+        return $this->spaces($this->capacity(),$includeBooking);
+    }
+
+    public function clearExpired(): void
+    {
+        $this->expire();
+    }
+
+    public function token(array $row): string
     {
         return hash('sha256',implode('|',[$row['id'],$row['owner_id'],$row['offer_op'],$row['expires'],$row['cost']]));
     }
@@ -111,7 +126,7 @@ final class WorldPantry
         $token=$input['token']??'';
         $keep=$input['keep']??null;
         if (array_diff(array_keys($input),['code','kitchen_node_id','token','action','keep','request_key'])
-            || !in_array($act,['dry','carry','buy','finish','cancel','list','withdraw','eat','deliver','serve'],true)
+            || !in_array($act,['dry','carry','buy','finish','cancel','list','withdraw','eat','deliver','serve',...DistrictFreight::ACTIONS],true)
             || !is_string($token) || !preg_match(in_array($act,['finish','cancel'],true) ? '/^[a-f0-9]{32}$/D' : '/^[a-f0-9]{64}$/D',$token)
             || ($act==='list' ? !in_array($keep,[1,2,3],true) : $keep!==null)) {
             throw new GameError('PANTRY_INPUT','Обновите условия в столовой.',422);
@@ -137,13 +152,14 @@ final class WorldPantry
     }
 
     /** Also used by the existing food planner inside its travel savepoint. */
-    public function consume(string $token, string $op): array
+    public function consume(string $token, string $op, bool $delivered=false): array
     {
         if (!$this->db->getTransaction()) throw new \LogicException('A meal needs a transaction.');
         $first=$this->stock($this->user)->one($this->db);
         $this->check($first && hash_equals($this->token($first),$token));
         $this->update($first,['slot'=>null,'state'=>'eaten','offer_op'=>null,'keep'=>null,'used_op'=>$op]);
-        return WorldFood::dryMeal($this->db,$this->user,$this->node,$op);
+        if ($delivered) $this->check(DistrictFreight::delivered($this->db,$first));
+        return WorldFood::dryMeal($this->db,$this->user,$this->node,$op,$delivered);
     }
 
     public function run(array $input, string $op): array
@@ -152,6 +168,9 @@ final class WorldPantry
         if (!$db->getTransaction() || !self::installed($db)) throw new GameError('PANTRY_CLOSED','Кладовая пока недоступна.',409);
         $act=$input['action'];
         $token=$input['token'];
+        if (in_array($act,DistrictFreight::ACTIONS,true)) {
+            return (new DistrictFreight($db,$this->world,$this->user,$this->node))->run($act,$token,$op);
+        }
         $job=$this->job();
         $result=['pantry_action'=>$act,'token'=>$token]+WorldChanges::affected([$this->node]);
         $cargo=new DryingCargo($db,$this->world,$this->user,$this->node);

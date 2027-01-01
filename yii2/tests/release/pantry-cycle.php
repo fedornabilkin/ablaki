@@ -73,6 +73,7 @@ use yii\db\Query;
             && !$tracked() && (int)(new Query())->from('world_pantry_input')->count('*',$db)===10
             && $cash->compare($wallet($freshUser))===0 && (int)$portion->count('*',$db)===4
             && Money::parse((string)$portion->sum('cost',$db))->decimal()===$quote['price'],'one conversion, four physical servings, no second charge');
+        require __DIR__.'/district-freight.php';
         $first=$read($freshUser)['first'];
         $buyer=(int)(new Query())->from('world_membership')->select('user_id')->where(['<>','user_id',$freshUser])->orderBy('id')->scalar($db);
         $here($buyer);
