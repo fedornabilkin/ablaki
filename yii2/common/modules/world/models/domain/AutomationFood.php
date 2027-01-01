@@ -262,10 +262,17 @@ final class AutomationFood
             $empty = array_intersect_key($empty, $availableBeds);
             $crops = array_intersect_key($crops, $eligibleBeds);
         }
+        // Preserve a planting first. Offer one extra seed from the actual crop cycle
+        // through the normal warehouse, never a display-only or grant-based listing.
+        if ($farm && $this->production && !$wake && ($stock['world-carrot-seed']??0)>1) {
+            $offer=NpcFirstRoot::surplus($this->db,$this->user,$site,$bag);
+            if ($offer && $result=$this->attempt('stock_seeds',$offer['node'],
+                fn()=>NpcFirstRoot::deliver($this->db,$this->user,$this->operation,$offer))) return $result;
+        }
         // Keep the next planting viable when a harvest covers both seeds and a meal.
         $seedCost = $profile['recipes']['starter-carrot-seeds']['ingredients']['world-carrot'] ?? null;
         $mealCost = $profile['recipes']['world-cooked-carrot']['ingredients']['world-carrot'] ?? null;
-        if ($empty && !$wake && $seedCost && $mealCost && empty($stock['world-carrot-seed']) && ($stock['world-carrot'] ?? 0) >= $seedCost+$mealCost
+        if ($empty && !$wake && $seedCost && $mealCost && empty($stock['world-carrot-seed']) && ($stock['world-carrot'] ?? 0) >= $seedCost+($this->production ? 0 : $mealCost)
             && in_array('world-carrot-seed',array_column($crops,'seed'),true)) {
             if ($result = $this->cooking($site,$profile['recipes'],['world-carrot-seed'],$bag,$stock)) return $result;
         }

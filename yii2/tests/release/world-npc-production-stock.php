@@ -53,6 +53,7 @@ try {
     $deposit($warehouse,'classic-water',8);
     $miniLot = $deposit($waterStore,'classic-water',4);
     economyCheck($waterTarget()===(int)$waterStore['id'], 'local deficit selects the actual water mini-store');
+    require __DIR__."/entry-work.php";
     $hired = WorldSources::start((int)$water->id,$freshUser,$op,'gather-water',null,null,true);
     economyCheck($waterTarget()===null, '8 in warehouse + 4 in mini-store + 4 incoming cover the local water reserve');
     $reservation = $db->beginTransaction();

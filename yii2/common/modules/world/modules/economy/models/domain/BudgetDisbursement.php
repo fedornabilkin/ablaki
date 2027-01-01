@@ -68,7 +68,7 @@ final class BudgetDisbursement
             throw new GameError('INSUFFICIENT_BUDGET', 'Резерв бюджета изменился.');
         }
 
-        $allocations = $kind === 'reserve_crop' ? [] : $spending->allocation($account, $amount);
+        $allocations = in_array($kind,['reserve_crop','npc_entry_funding'],true) ? [] : $spending->allocation($account, $amount);
         $destination = $target
             ? $this->creditBudget($spending->account($target), $amount)
             : (new CreditLedger($this->db))->changeExact($user, $amount->decimal(), $kind, $purpose);
