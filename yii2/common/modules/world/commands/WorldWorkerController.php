@@ -34,6 +34,7 @@ class WorldWorkerController extends \yii\console\Controller
             \common\modules\world\models\Mining::discover();
             $automation = new \common\modules\world\models\domain\CharacterAutomation(Yii::$app->db);
             $automation->discover();
+            $handlers[\common\modules\world\models\domain\WorkSlot::VACANCY] = [\common\modules\world\models\domain\WorkSlot::class, 'reconsider'];
             $handlers[$automation::JOB] = [$automation, 'perform'];
             $npc = new \common\modules\world\models\domain\NpcMaintenance(Yii::$app->db);
             if ($maintenance) $npc->discover();

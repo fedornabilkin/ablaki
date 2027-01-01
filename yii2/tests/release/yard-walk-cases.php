@@ -70,6 +70,9 @@ use yii\db\Query;
         } finally { $turn->rollBack(); }
         $back=$service->visit($user,$mine,13,false)['current']['journey'];
         Clock::$at=$back['arrives_at'];
+        // A L5 purchase does not by itself open the last L6 square facing the water.
+        $db->createCommand()->upsert('world_map_cell',['parent_id'=>$mine,'x'=>2,'y'=>0,'state'=>'discovered',
+            'created_at'=>time(),'updated_at'=>time()],['state'=>'discovered'])->execute();
         $out=$service->visit($user,$water,14,false)['current']['journey'];
         Clock::$at=$out['arrives_at'];
         $service->requireAt($user,$water,true);

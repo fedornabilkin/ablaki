@@ -48,7 +48,7 @@ const server = http.createServer((req, res) => res.writeHead(404).end());
 const sockets = new WebSocketServer({ noServer: true, maxPayload: 8192, perMessageDeflate: false });
 const clients = new Set();
 const histories = new Set(['object', 'world', 'personal', 'chronicle']);
-const publicChannels = new Set(['online', 'chronicle']);
+const publicChannels = new Set(['online', 'chronicle', 'figures']);
 const positive = value => Number.isSafeInteger(value) && value > 0 && value <= 2147483647;
 server.on('upgrade', (req, stream, head) => {
   if (req.url !== '/world-socket' || !origins.has(req.headers.origin) || clients.size >= 500) {
@@ -83,6 +83,7 @@ async function publishOnline(renew = false) {
 }
 // Only compare storage revisions for active ground readers, on a committed hint
 // or the existing ten-second recovery tick. No browser supplies the position.
+const walk = new Set();
 let groundDue = false;
 let lastBalanceCheck = 0;
 async function tick() {
@@ -98,7 +99,9 @@ async function tick() {
     const users = [...new Set(watching.map(c => c.user))];
     const ground = groundDue ? [...new Set(listeners.filter(s => s.channel === 'ground').map(s => s.node))] : [];
     groundDue = false;
-    const state = await rpc('changes', { after: high, users, ground, presence: listeners.some(s => s.channel === 'presence') });
+    const movedNodes = listeners.some(s => s.channel === 'figures') ? [...walk] : [];
+    walk.clear();
+    const state = await rpc('changes', { after: high, walk: movedNodes, users, ground, presence: listeners.some(s => s.channel === 'presence') });
     for (const c of watching) {
       const next = state.balances?.[c.user];
       if (!next || !clients.has(c)) continue;
@@ -111,6 +114,7 @@ async function tick() {
     const gap = high !== state.high && !state.changed.length;
     occupancy = newOccupancy; high = state.high;
     for (const c of clients) for (const s of c.subs.values()) {
+      if (s.channel === 'figures' && state.figures?.includes(s.node)) send(c, { key: s.key, data: { changed: true } });
       if (s.channel === 'ground' && Object.hasOwn(state.ground ?? {}, s.node)
           && state.ground[s.node] !== s.version) refresh(c, s);
       if (s.channel === 'presence' && moved) refresh(c, s);
@@ -193,7 +197,7 @@ async function refresh(c, s) {
   } finally { s.busy = false; }
 }
 
-const channels = new Set([...histories, 'presence', 'inbox', 'online', 'ground']);
+const channels = new Set([...histories, 'presence', 'inbox', 'online', 'ground', 'figures']);
 sockets.on('connection', ws => {
   const c = { ws, subs: new Map(), user: 0, token: null, authenticating: false, lastPulse: 0, touched: 0, alive: true };
   clients.add(c);
@@ -212,7 +216,7 @@ sockets.on('connection', ws => {
       const m = JSON.parse(raw.toString());
       if (!c.user && !c.guest) {
         if (m.op === 'guest' && !c.authenticating) {
-          c.guest = true; clearTimeout(deadline); send(c, { ready: true, public_chronicle: 2 }); return;
+          c.guest = true; clearTimeout(deadline); send(c, { ready: true, public_chronicle: 2, figures: 1 }); return;
         }
         if (m.op !== 'auth' || c.authenticating || typeof m.token !== 'string' || !m.token.length || m.token.length > 4096) { ws.close(1008); return; }
         c.authenticating = true;
@@ -222,7 +226,7 @@ sockets.on('connection', ws => {
         c.balances = m.balances === true ? identity.balances : null;
         c.token = m.token; c.user = identity.user; clearTimeout(deadline);
         c.ground = identity.ground === 1;
-        send(c, { ready: true, public_chronicle: 2, ...(c.ground ? { ground: 1 } : {}) });
+        send(c, { ready: true, public_chronicle: 2, figures: 1, ...(c.ground ? { ground: 1 } : {}) });
         void publishOnline(); return;
       }
       if (c.guest && !(m.op === 'unsub' || (m.op === 'sub' && publicChannels.has(m.channel)))) { ws.close(1008); return; }
@@ -249,17 +253,23 @@ sockets.on('connection', ws => {
       if (m.op === 'unsub') { c.subs.delete(m.key); return; }
       if (m.op !== 'sub' || !channels.has(m.channel) || c.subs.has(m.key) || c.subs.size >= 8 ||
           (m.channel === 'ground' && (!c.ground || !Number.isSafeInteger(m.after) || m.after < 0)) ||
-          (['object','world','presence','ground'].includes(m.channel) && !positive(m.node)) ||
+          (['object','world','presence','ground','figures'].includes(m.channel) && !positive(m.node)) ||
           (histories.has(m.channel) && (!Number.isSafeInteger(m.after) || m.after < 0))) { ws.close(1008); return; }
       const s = { key: m.key, channel: m.channel, node: m.node, after: m.after, dirty: false, busy: false };
       c.subs.set(m.key, s);
       if (s.channel === 'online') { if (online?.revision === rosterVersion) send(c, { key: s.key, data: online }); }
+      else if (s.channel === 'figures') send(c, { key: s.key, data: { ready: true } });
       else void refresh(c, s);
     } catch (status) { ws.close(status === 503 ? 1013 : 1008); }
   });
 });
 const hints = dgram.createSocket('udp4');
 hints.on('message', msg => {
+  if (msg.length <= 15 && /^walk:\d+$/.test(msg.toString())) {
+    const node = Number(msg.toString().slice(5));
+    if (positive(node) && walk.size < 128) walk.add(node);
+    wake(); // Also wake the existing presence stream.
+  }
   if (msg.length === 7 && msg.toString() === 'changed') wake();
   if (msg.length === 6 && msg.toString() === 'ground' &&
       [...clients].some(c => [...c.subs.values()].some(s => s.channel === 'ground'))) {

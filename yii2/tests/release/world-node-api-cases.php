@@ -118,6 +118,9 @@ function checkWorldNodeViews(string $token, int $site, int $forest, bool $owner,
         [$status, , $error] = fixtureApiRequest('GET', "v1/world/nodes/$private->id/navigation", 'fresh-member');
         economyCheck($status === 404 && $error->code === 'NODE_NOT_FOUND' && !property_exists($error, 'world'),
             'requesting a private focus does not expose its navigation branch');
+        $view = worldRead("nodes/$private->id/navigation", 'fresh-member', ['view'=>'atlas','visual'=>'1']);
+        economyCheck(array_keys((array)$view) === ['visual_map'] && $view->visual_map == $room,
+            'a signed-in visitor sees the same geometry without a private navigation grant');
     }
     foreach ([$site, $forest] as $id) {
         $object = worldRead("objects/$id", $token);

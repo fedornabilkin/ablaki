@@ -20,6 +20,16 @@ final class WorldWalk
         return self::project($path);
     }
 
+    public function destination(int $node, ?array $cell): array
+    {
+        $at=$this->anchor($node);
+        if ($cell) {
+            $at['x_mm']+=self::YARD_STEP_MM*$cell['x'];
+            $at['y_mm']+=self::YARD_STEP_MM*$cell['y'];
+        }
+        return $at;
+    }
+
     public static function project(array $path): array
     {
         $x = $y = 0;
@@ -99,10 +109,18 @@ final class WorldWalk
         $result['position'] = $target;
         $end = (int)$row['walk_arrives_at'];
         $start = (int)$row['walk_started_at'];
-        if ($end <= $now || $end <= $start) return $result;
+        $snapshot=self::snapshot($row);
+        if ($end <= $now || $end <= $start) {
+            if (isset($snapshot['cell'])) {
+                // A yard is the address of a tile, not proof that the character entered its building.
+                $result['node_id']=null;
+                $result['cell']=$snapshot['cell'];
+            }
+            return $result;
+        }
         $origin = ['world_id' => $target['world_id'], 'x_mm' => (int)$row['walk_from_x_mm'], 'y_mm' => (int)$row['walk_from_y_mm']];
         $fraction = max(0, min(1, ($now - $start) / ($end - $start)));
-        if ($snapshot = self::snapshot($row)) {
+        if ($snapshot) {
             [$result['position']['x_mm'],$result['position']['y_mm']] = self::interpolate($snapshot['points'],$fraction);
         } else {
             // Keep the original operation order and rounding for previously accepted walks.
@@ -113,6 +131,7 @@ final class WorldWalk
         $result['node_id'] = null;
         $result['speed_mm_s'] = (int)$row['walk_speed_mm_s'];
         $result['journey'] = ['target_node_id' => $node, 'from' => $origin, 'to' => $target, 'started_at' => $start, 'arrives_at' => $end];
+        if (isset($snapshot['cell'])) $result['journey']['cell']=$snapshot['cell'];
         return $result;
     }
 }

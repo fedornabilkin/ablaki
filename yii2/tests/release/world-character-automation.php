@@ -100,14 +100,16 @@ try {
     try {
         $site = Node::requireOne($siteId);
         $manualPickup();
-        $create = static function (string $code, Node $parent) use ($db,$freshUser) {
+        $create = static function (string $code, Node $parent, ?array $at=null) use ($db,$freshUser) {
             $node = \common\modules\world\models\NodeFactory::create(\common\modules\world\models\NodeTemplate::requireOne(['code'=>$code]),
-                $parent,$freshUser,$code,'offline-test-'.$code,null,'constructing');
+                $parent,$freshUser,$code,'offline-test-'.$code,$at,'constructing');
             $db->createCommand()->update('world_node',['status'=>'active','condition'=>$node->max_condition,'unlocked'=>1],['id'=>$node->id])->execute();
             $node->refresh();
             return $node;
         };
-        $shelter = $create('starter-shelter',$site);
+        // This fixture bypasses building completion. Place three adjacent yards on the
+        // unused north edge and give them real walkable interiors, not a diagonal jump.
+        $shelter = $create('starter-shelter',$site,['x'=>-1,'y'=>-2]);
         $actor = (int)(new Query())->select('id')->from('game_actor')->where(['user_id'=>$freshUser])->scalar($db);
         $db->createCommand()->insert('world_housing_place',['room_id'=>$shelter->id,'plot_id'=>$siteId,'operation_id'=>$op,'created_at'=>$start])->execute();
         $place = (int)$db->getLastInsertID();
@@ -155,12 +157,16 @@ try {
             economyCheck($scopes === [$start, $returned], 'the same unresolved shortage is requested once again after the next departure');
         } finally { $visit->rollBack(); Clock::$at = $beforeVisit; }
 
-        $garden = $create('garden',$site);
+        $garden = $create('garden',$site,['x'=>0,'y'=>-2]);
         // This fixture completes construction by hand. Materialise the same entry as a completed garden.
         \common\modules\world\models\domain\CampSurvey::forNode($db,$garden->getAttributes())->provision();
         $bed = $create('garden-bed',$garden);
-        $fire = $create('cookfire',$site);
+        $fire = $create('cookfire',$site,['x'=>1,'y'=>-2]);
         $mini = $create('mini-storage-level-'.((int)$garden->hierarchy_level+1),$garden);
+        $maps = new \common\modules\world\models\domain\PlacementProvisioner($db);
+        foreach ([$shelter,$garden,$fire] as $yard) $maps->openInteriorMap($yard);
+        $pathToBed = $presence->state($freshUser,(int)$bed->id)['destination'];
+        economyCheck(empty($pathToBed['blocked']) && $pathToBed['duration_seconds']>0,'a surveyed passage links the shelter to the crop');
         $db->createCommand()->insert('craft_storage',['identity_key'=>'stockpile:offline-garden','kind'=>'stockpile','node_id'=>$mini->id,
             'owner_user_id'=>$freshUser,'capacity'=>5])->execute();
         $db->createCommand()->insert('world_build',['node_id'=>$bed->id,'parent_id'=>$garden->id,'owner_user_id'=>$freshUser,'status'=>'completed',
@@ -469,6 +475,7 @@ try {
     $db->createCommand()->update('world_player_health',['hp'=>100],$key)->execute();
     // Two actual nodes in the same instruction tree, both in need of repair.
     $db->createCommand()->update('world_node',['condition'=>1],['id'=>[$siteId,$forestId]])->execute();
+    require __DIR__.'/automation-vacancy-cases.php';
     $engine->discover();
     economyCheck((new Query())->from('game_job')->where(['type'=>CharacterAutomation::JOB,'owner_user_id'=>$freshUser])->exists($db),'worker discovers an offline player carrying a dose');
     $manualWalk = $db->beginTransaction();
@@ -554,6 +561,14 @@ try {
     economyCheck($departure['phase']==='travel','accepted employment in another city requires travel');
     Clock::$at = $travel->current($freshUser)['journey']['arrives_at'];
     $resumed=$tick();
+    if ($resumed['phase']==='travel') {
+        $last = $travel->current($freshUser)['journey'];
+        economyCheck($last['target_node_id']===(int)$water->id && $last['arrives_at']>Clock::$at
+            && $last['from']===(new \common\modules\world\models\domain\WorldWalk($db))->anchor((int)$water->parent_id),
+            'disconnected canteen and water meet at the common campsite before resuming employment');
+        Clock::$at = $last['arrives_at'];
+        $resumed=$tick();
+    }
     economyCheck(!$resumed['until_at'] && !$resumed['doses'], 'unboosted character starts extracting on arrival');
     economyCheck($resumed['phase']==='source' && $resumed['job_node']===(int)$water->id,'accepted hired extraction resumes ahead of another vacancy ('.$resumed['phase'].', job '.($resumed['job_node'] ?? 0).')');
     economyCheck(\common\modules\world\models\domain\AutomationWork::freePlaces($water,9010)===$rules['source_places']-1,'accepted batch and retained job occupy exactly one place');

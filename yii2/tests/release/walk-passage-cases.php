@@ -33,6 +33,105 @@ use yii\db\Query;
             $service->requireAt($user,$target,true);
             return $preview;
         };
+        $display=$db->beginTransaction();
+        try {
+            $workshop=$find('workshop');
+            $atlas=new \common\modules\world\models\domain\PublicAtlas($db);
+            $db->createCommand()->delete('world_presence')->execute();
+            $view=static fn()=>$atlas->figures($camp)['figures'];
+            foreach ([$mine,$workshop] as $yard) $cell($yard,0,0);
+            foreach ([1,2] as $i) { $cell($mine,-$i,0); $cell($workshop,$i,0); }
+            $stone=$find('stone');
+            $start($stone,14);
+            economyReject(fn()=>$service->step($user,$mine,$service->current($user)),'WALK_UNEXPLORED');
+            // A diagonal across the corner is no longer a route. Join the two yards through the forge.
+            $forge=$find('forge');
+            foreach ([[$stone,-2,1],[$stone,-2,2],[$forge,2,2],[$forge,1,2],[$forge,1,1],
+                [$forge,0,1],[$forge,-1,1],[$forge,-1,2],[$mine,-1,-2],[$mine,-1,-1]] as [$map,$x,$y]) $cell($map,$x,$y);
+            $service->step($user,$mine,$service->current($user));
+            $legs=$view()[0]['legs'] ?? [];
+            economyCheck(array_values(array_unique(array_column($legs,0)))===[$stone,$forge,$mine]
+                && !array_filter($legs,static fn($l)=>$l[3]!==$l[5] && $l[4]!==$l[6]),
+                'an offline step turns through surveyed yards without cutting a corner');
+            $start($mine,16);
+            economyCheck($view()===[['at'=>[$mine,0,0]]], 'anonymous stationary public figure');
+            $service->visit($user,$workshop,16,false);
+            $frame=$view();
+            $legs=$frame[0]['legs'] ?? [];
+            economyCheck(count($frame)===1 && array_keys($frame[0])===['at','legs'] && array_column($legs,0)===[$mine,$workshop]
+                && $legs[0][2]===$legs[1][1] && $legs[0][5]===-2.5 && $legs[1][3]===2.5
+                && $legs[1][2]-$legs[0][1]===7000, 'one 10m walk, contiguous server time across both maps');
+            $privacy=$db->beginTransaction();
+            try {
+                $set($workshop,['visibility'=>'private','owner_user_id'=>$user]);
+                economyCheck($view()[0]['at']===[$workshop,0,0] && $atlas->changedCamps([$workshop])===[$camp],
+                    'changing ownership or visibility does not hide the walk');
+                $extras=$atlas->visualChildren((int)Node::requireOne(['id'=>$camp])->root_id,$camp,0);
+                $visual=array_column($extras,null,'id')[$workshop] ?? [];
+                economyCheck(($visual['id'] ?? 0)===$workshop && !array_intersect(['owner','owner_user_id','budget','permissions','actions','storage'],array_keys($visual))
+                    && !in_array($workshop,array_column($atlas->visualChildren((int)Node::requireOne(['id'=>$camp])->root_id,$camp,$user),'id'),true),
+                    'only the observer gets an additional anonymous map card');
+                $start($mine,411);
+                $entered=$service->visit($user,$workshop,411,false)['current'];
+                economyCheck($entered['journey'] && count($view()[0]['legs'])===2, 'the owner walks while everyone can watch');
+                $db->createCommand()->update('world_presence',['walk_started_at'=>time()-9,'walk_arrives_at'=>time()-2],['user_id'=>$user])->execute();
+                economyCheck($view()===[['at'=>[$workshop,0,0]]],'arrival shows just the cell even in private property');
+            } finally { $privacy->rollBack(); }
+            $turn=$db->beginTransaction();
+            try {
+                $db->createCommand()->update('world_presence',['walk_started_at'=>Clock::$at-4,'walk_arrives_at'=>Clock::$at+3],['user_id'=>$user])->execute();
+                $reverse=$service->visit($user,$mine,17,false)['current'];
+                $return=$view();
+                economyCheck(count($return)===1 && $return[0]['at']===[$mine,0,0]
+                    && array_column($return[0]['legs'] ?? [],0)===[$workshop,$mine]
+                    && $return[0]['legs'][0][3]===($reverse['journey']['from']['x_mm']-$reverse['journey']['to']['x_mm']+10000)/2000,
+                    'reroute replaces the old walk at its actual intermediate position');
+                $set($workshop,['visibility'=>'private']);
+                economyCheck(isset($view()[0]['legs']),'turn remains visible across a private yard');
+            } finally { $turn->rollBack(); }
+            $set($mine,['visibility'=>'private']);
+            economyCheck(isset($view()[0]['legs']) && $atlas->changedCamps([$mine])===[$camp],'private source triggers a map hint');
+            $set($mine,['visibility'=>'public']);
+            $cell($mine,-1,0,'discovered');
+            economyCheck(isset($view()[0]['legs']),'an existing walk stays visible across a discovered cell');
+            $cell($mine,-1,0,'closed');
+            economyCheck(isset($view()[0]['legs']),'a visibility change cannot erase the recorded walk');
+            $cell($mine,-1,0);
+            $db->createCommand()->update('world_presence',['walk_path_json'=>null],['user_id'=>$user])->execute();
+            economyCheck(!$view(),'never infer the origin of an older walk from a coordinate');
+            $db->createCommand()->update('world_presence',['walk_started_at'=>time()-9,'walk_arrives_at'=>time()-2],['user_id'=>$user])->execute();
+            economyCheck($view()===[['at'=>[$workshop,0,0]]] && $atlas->changedCamps([$mine,$workshop])===[$camp],'arrival, scoped wakeup');
+            $set($camp,['visibility'=>'private']);
+            economyCheck($view()===[['at'=>[$workshop,0,0]]],'private campsite remains on the map');
+            $set($camp,['visibility'=>'public']);
+            $set($water,['map_width'=>7,'map_height'=>7,'map_origin_x'=>-3,'map_origin_y'=>-3]);
+            $set($storage,['position_x'=>-3,'position_y'=>1,'node_type'=>'ROOM']);
+            $cell($water,-3,0); $cell($water,-3,1);
+            $cell($mine,1,0);
+            $cell($mine,2,0);
+            $start($room,19);
+            $service->visit($user,$storage,19,false);
+            $unequal=$view()[0] ?? [];
+            economyCheck(($unequal['at'] ?? [])===[$water,-3,1] && count($unequal['legs'] ?? [])>=3,'5:7 crossing retains its real edge and destination');
+            $set($storage,['node_type'=>'CHEST']);
+            economyCheck(($view()[0]['at'] ?? [])===[$water,-3,1], 'storage has a position but no inventory or storage ID on the wire');
+        } finally { $display->rollBack(); }
+        $hub=$db->beginTransaction();
+        try {
+            $canteen=$find('canteen');
+            $start($canteen,24);
+            $offer=$service->state($user,$water)['destination'];
+            economyCheck(($offer['via']['node_id'] ?? null)===$camp && $offer['via']['duration_seconds']>0,
+                'unconnected surveyed entrances offer a separate trip to their shared L5 campsite');
+            economyReject(fn()=>$service->visit($user,$water,24,false),'WALK_UNEXPLORED');
+            $cell($water,-1,0,'closed');
+            economyCheck(empty($service->state($user,$water)['destination']['via']),'no alternative through a closed entrance');
+            economyReject(fn()=>$service->step($user,$water,$service->current($user)),'WALK_UNEXPLORED');
+            $cell($water,-1,0);
+            $leg=$service->step($user,$water,$service->current($user))['journey'];
+            economyCheck($leg['target_node_id']===$camp && $leg['arrives_at']===Clock::$at+$offer['via']['duration_seconds'],
+                'autonomy stops at the offered campsite and has to check the second leg separately');
+        } finally { $hub->rollBack(); }
         $indoors=$db->beginTransaction();
         try {
             // An owned L6 confers use of its L7 map without synthesizing ownership rows.
