@@ -18,6 +18,7 @@ final class BuildStrength
     { return min($maximum, (int)floor(max(0, $worked) * $maximum / max(1, $required))); }
     public static function synchronize(Build $build): void
     {
+        if ($build->getAttribute('job_kind')==='estate_parts') return;
         $node = $build->node;
         $maximum = (int)$node->max_condition ?: self::maximum((int)$build->required_seconds);
         $current = self::forProject($build, (int)$build->worked_seconds);
@@ -41,6 +42,7 @@ final class BuildStrength
     }
     public static function forProject(Build $build, int $worked, ?int $maximum = null): int
     {
+        if ($build->getAttribute('job_kind')==='estate_parts') return (int)$build->node->condition;
         $initial = $build->isRepair() ? (int)$build->getAttribute('initial_condition') : 0;
         $maximum ??= (int)$build->node->max_condition;
         return min($maximum, $initial + self::current($worked, (int)$build->required_seconds, max(0,$maximum-$initial)));

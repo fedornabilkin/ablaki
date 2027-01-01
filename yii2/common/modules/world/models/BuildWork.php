@@ -21,6 +21,7 @@ class BuildWork extends Record
         self::requireTransaction();
         Node::readable((int)$build->node_id, $user);
         $build->assertOpen();
+        if (!domain\EstateSeries::canWork($build)) throw new GameError('ESTATE_WAIT','Проверьте следующий этап в карточке стоянки.',409);
         if ($user !== (int)$build->owner_user_id && $build->labor_budget == 0) throw new GameError('HELP_NOT_REQUESTED', 'Владелец строит самостоятельно.', 403);
         $db = self::getDb(); $active = (new Query())->from('world_builder')->where(['user_id' => $user])->one($db);
         if ($db->schema->getTableSchema('world_mining_worker') && (new Query())->from('world_mining_worker')->where(['user_id' => $user])->exists($db)) throw new GameError('MINER_BUSY', 'Приостановите добычу перед строительством.', 409);

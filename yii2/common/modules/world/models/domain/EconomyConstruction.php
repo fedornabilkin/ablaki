@@ -22,7 +22,7 @@ final class EconomyConstruction
         return ['profile_version' => $revision['version'], 'price_cr' => $price,
             'terms_digest' => hash('sha256', CanonicalJson::encode(['strength-based-construction', $revision['id'], $template->getAttributes(), $price, $revision['clock_settings']['world_time_rate'] ?? 1]))];
     }
-    public static function check(NodeTemplate $template, int $user, array $input, bool $onboarding): ?array
+    public static function check(NodeTemplate $template, int $user, array $input, bool $onboarding, ?int $resuming = null): ?array
     {
         $db = Node::getDb(); $revision = EconomyRuntime::current($db); if (!$revision) return null;
         $terms = self::terms($template);
@@ -37,7 +37,7 @@ final class EconomyConstruction
         }
         $limit = $revision['profile']['limits']['objects'][$template->code] ?? null;
         if ($limit !== null) {
-            $count = (new Query())->from('world_node')->where(['owner_user_id' => $user, 'root_id' => EconomyRuntime::world($db), 'template_id' => $template->id])->andWhere(['<>', 'status', 'archived'])->count('*', $db);
+            $count = (new Query())->from('world_node')->where(['owner_user_id' => $user, 'root_id' => EconomyRuntime::world($db), 'template_id' => $template->id])->andWhere(['<>', 'status', 'archived'])->andFilterWhere(['<>','id',$resuming])->count('*', $db);
             if ((int)$count >= $limit) throw new GameError('OBJECT_LIMIT', 'Достигнут предел объектов этого вида.', 409, ['maximum' => $limit]);
         }
         return $terms;

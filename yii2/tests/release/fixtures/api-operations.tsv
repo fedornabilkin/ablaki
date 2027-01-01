@@ -183,6 +183,8 @@ POST	v1/world/beds/<id:\d+>/sow	world/api-cultivation/cultivation-execute	*	bear
 POST	v1/world/beds/<id:\d+>/sow-preview	world/api-cultivation/cultivation-preview	*	bearer
 POST	v1/world/beds/<id:\d+>/water	world/api-cultivation/cultivation-execute	*	bearer
 POST	v1/world/beds/<id:\d+>/water-preview	world/api-cultivation/cultivation-preview	*	bearer
+GET	v1/world/nodes/<id:\d+>/estate	world/build-api/estate	GET	bearer
+POST	v1/world/nodes/<id:\d+>/estate	world/build-api/estate-action	POST	bearer
 GET	v1/world/builds	world/build-api/index	GET	bearer
 POST	v1/world/builds	world/build-api/create	POST	bearer
 GET	v1/world/builds/<id:\d+>	world/build-api/view	GET	bearer

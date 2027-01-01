@@ -100,6 +100,14 @@ class ReleaseApi(unittest.TestCase):
         self.cli('migrate', 'm261106_120000_telegram_settings')
         self.assertEqual(config(), {'telegram': {'enabled': True}})
 
+    def test_m270102_030000_estate_receipts(self):
+        for version in (None, 'm270102_030000_estate_receipts', 'm270102_030000_estate_receipts'):
+            if version:
+                self.cli('migrate', version)
+                self.assertEqual(json.loads(self.cli('read-estate')), [0])
+            self.http('GET', '/v1/world/nodes/1/estate', 401, error_code='WORLD_REQUEST_REJECTED')
+            self.http('POST', '/v1/world/nodes/1/estate', 401, error_code='WORLD_REQUEST_REJECTED')
+
     def test_m270102_020000_district_aid(self):
         self.cli('old-canteen')
         self.cli('migrate', 'm270101_190000_dry_pantry')

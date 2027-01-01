@@ -13,7 +13,7 @@ final class BuildClock
             $elapsed[$work->id] = max(0, $end - (int)$work->accounted_at);
             $total += $elapsed[$work->id]; $work->accounted_at = max((int)$work->accounted_at, $end);
         }
-        $remaining = max(0, (int)$build->required_seconds - (int)$build->worked_seconds);
+        $remaining = max(0, domain\EstateSeries::limit($build) - (int)$build->worked_seconds);
         $credited = min($total, $remaining); $shares = []; $fractions = []; $assigned = 0;
         foreach ($elapsed as $id => $seconds) {
             $shares[$id] = $total ? intdiv($credited * $seconds, $total) : 0;

@@ -183,6 +183,7 @@ final class AutomationWork
             $own = (int)$node->owner_user_id === $user;
             $base = ['node'=>$id,'depth'=>(int)$node->depth,'since'=>(int)$node->created_at,'slots'=>0,'wage'=>0,'seconds'=>1,'build'=>null,'action'=>null];
             $build = $projects[$id] ?? null;
+            if ($build && !EstateSeries::canWork($build)) continue;
             if ($build && ($own || ($build->commitment_id && BuildWork::hasSlot($build, $user)))) {
                 $options[] = array_merge($base, ['kind'=>$build->isRepair()?'repair':'build','build'=>(int)$build->id,
                     'paid'=>!$own,'wage'=>$own?0:self::units((string)$build->labor_budget),'seconds'=>max(1,(int)$build->required_seconds),
@@ -440,7 +441,7 @@ final class AutomationWork
     private function advanceBuild(Build $build,int $user,int $seconds,string $op): void
     {
         BuildClock::checkpoint($build,time());
-        $earned = min($seconds,(int)$build->required_seconds-(int)$build->worked_seconds);
+        $earned = min($seconds,EstateSeries::limit($build)-(int)$build->worked_seconds);
         if ($earned > 0) {
             $row = BuildWork::find()->where(['build_id'=>$build->id,'user_id'=>$user])->andWhere(['not',['ended_at'=>null]])->orderBy(['id'=>SORT_DESC])->one();
             if (!$row) {
