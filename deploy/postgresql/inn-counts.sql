@@ -356,8 +356,65 @@ WITH RECURSIVE cfg AS (
  SELECT r.amount_cr,r.created_at,r.allocations_json::jsonb allocation FROM world_npc_funding_run r
  JOIN world_npc_policy p ON p.site_node_id=r.site_id
  WHERE p.world_id=:w AND r.created_at BETWEEN :t-86400 AND :t AND r.amount_cr>0
+), horizon AS (
+ SELECT days, coalesce((seg->>'real_at')::bigint+ceil((c.game-days*86400-(seg->>'game_at')::bigint)::numeric/(seg->>'rate')::numeric)::bigint,c.game-days*86400) since
+ FROM clock c CROSS JOIN (VALUES (7),(100))q(days)
+ LEFT JOIN LATERAL (
+  SELECT seg FROM jsonb_array_elements(c.settings->'world_clock_segments') WITH ORDINALITY x(seg,k)
+  WHERE (seg->>'game_at')::bigint<=c.game-days*86400 ORDER BY k DESC LIMIT 1
+ ) v ON true
+), district_accounts AS (
+ SELECT a.id, n.id node, a.amount-a.reserved liquid,a.reserved,
+   coalesce((SELECT sum(f.remaining_amount) FROM economy_funding_lot f WHERE f.budget_account_id=a.id AND f.remaining_amount>0),0) restricted
+ FROM world_npc_policy p JOIN world_node_closure c ON c.ancestor_id=p.city_node_id
+ JOIN world_node n ON n.id=c.descendant_id AND n.root_id=p.world_id AND n.status='active'
+ JOIN economy_subject s ON s.node_id=n.id JOIN economy_account a ON a.subject_id=s.id AND a.role='budget' AND a.currency='Cr'
+ WHERE p.world_id=:w AND p.enabled=1 AND n.owner_user_id=p.bot_user_id
+), district_movements AS (
+ SELECT t.id,t.kind,t.amount,t.source_account_id src,t.destination_account_id dest,t.created_at,
+   t.created_at >= (SELECT since FROM horizon WHERE days=7) lastweek
+ FROM economy_transfer t WHERE t.created_at BETWEEN (SELECT since FROM horizon WHERE days=100) AND :t
+ AND (t.source_account_id IN (SELECT id FROM district_accounts) OR t.destination_account_id IN (SELECT id FROM district_accounts))
+), district_cover AS (
+ SELECT a.*,coalesce((SELECT sum(amount) FROM district_movements WHERE src=a.id AND lastweek),0) week
+ FROM district_accounts a
+), district_households AS (
+ SELECT DISTINCT m.user_id FROM world_npc_policy p JOIN world_node_closure c ON c.ancestor_id=p.city_node_id
+ JOIN world_membership m ON m.starter_site_id=c.descendant_id AND m.world_id=p.world_id
+ WHERE p.world_id=:w AND p.enabled=1
+), earned_window AS (
+ SELECT t.id,t.kind,t.amount FROM economy_transfer t JOIN district_households h ON h.user_id=t.destination_user_id
+ WHERE t.created_at BETWEEN (SELECT since FROM horizon WHERE days=100) AND :t
+ AND (t.kind IN ('resource_wage','pantry_trip','pantry_sale') OR (t.kind='market_trade' AND t.line_code IN ('market-buyback','market-owner'))
+  OR (t.kind='crop_purchase' AND t.line_code='market-pantry'))
+ AND t.source_user_id IS DISTINCT FROM t.destination_user_id AND t.amount>0
+), irrigation AS (
+ SELECT a.created_at,r.water_quantity,c.operation_id FROM world_crop_action a JOIN world_crop_cycle c ON c.id=a.cycle_id
+ JOIN world_crop_revision r ON r.id=c.crop_revision_id JOIN craft_item i ON i.id=r.water_item_id AND i.code='classic-water'
+ JOIN world_node n ON n.id=c.bed_id AND n.root_id=:w
+ WHERE a.kind='water' AND a.created_at BETWEEN (SELECT since FROM horizon WHERE days=100) AND :t
 ), metrics AS (
  SELECT 'players' k,count(*) v FROM actors WHERE NOT bot
+ UNION ALL SELECT 'a4_accounts',count(*) FROM district_cover
+ UNION ALL SELECT 'a4_households',count(*) FROM district_households
+ UNION ALL SELECT 'a4_days_elapsed',least(100,greatest(0,((SELECT game FROM clock)-created_at)/86400))::bigint FROM world_node WHERE id=:w AND (SELECT speed FROM clock)=1 AND NOT EXISTS(SELECT FROM clock WHERE jsonb_array_length(settings->'world_clock_segments')>1)
+ UNION ALL SELECT 'a4_held_units',coalesce(sum(reserved)*10000,0)::bigint FROM district_cover
+ UNION ALL SELECT 'a4_seven_days_spent_units',coalesce(sum(week)*10000,0)::bigint FROM district_cover
+ UNION ALL SELECT 'a4_seven_days_short',count(*) FROM district_cover WHERE liquid-restricted<week AND week>0
+ UNION ALL SELECT 'a4_seven_days_no_spend',count(*) FROM district_cover WHERE week=0
+ UNION ALL SELECT 'a4_internal_units',coalesce(sum(amount)*10000,0)::bigint FROM district_movements WHERE src IN (SELECT id FROM district_accounts) AND dest IN (SELECT id FROM district_accounts)
+ UNION ALL SELECT 'a4_sales_units',coalesce(sum(amount)*10000,0)::bigint FROM district_movements WHERE src IS NULL AND dest IS NOT NULL AND kind IN ('meal_purchase','inn_purchase','elixir_purchase','market_trade')
+ UNION ALL SELECT 'a4_other_in_units',coalesce(sum(amount)*10000,0)::bigint FROM district_movements WHERE dest IN (SELECT id FROM district_accounts) AND NOT EXISTS (SELECT FROM district_accounts WHERE id=src) AND NOT(src IS NULL AND kind IN ('meal_purchase','inn_purchase','elixir_purchase','market_trade'))
+ UNION ALL SELECT 'a4_out_units',coalesce(sum(amount)*10000,0)::bigint FROM district_movements WHERE src IN (SELECT id FROM district_accounts) AND NOT EXISTS (SELECT FROM district_accounts WHERE id=dest)
+ UNION ALL SELECT 'a4_earnings_receipts',count(*) FROM earned_window
+ UNION ALL SELECT 'a4_shadow_max_units',coalesce(sum(floor(amount*25)),0)::bigint FROM earned_window
+ UNION ALL SELECT 'a4_hunger_events',count(*) FROM world_health_event WHERE world_id=:w AND kind='hunger' AND created_at BETWEEN (SELECT since FROM horizon WHERE days=100) AND :t
+ UNION ALL SELECT 'a4_unprotected_nights',count(*) FROM world_health_event WHERE world_id=:w AND kind='unprotected_night' AND created_at BETWEEN (SELECT since FROM horizon WHERE days=100) AND :t
+ UNION ALL SELECT 'a4_equipment_wear',coalesce(sum(greatest(0,durability_before-durability_after)),0)::bigint FROM craft_equipment_wear_history WHERE owner_user_id IN (SELECT user_id FROM district_households) AND created_at BETWEEN (SELECT since FROM horizon WHERE days=100) AND :t
+ UNION ALL SELECT 'a4_damaged_sites',count(*) FROM world_node WHERE root_id=:w AND status='active' AND condition<max_condition
+ UNION ALL SELECT 'a4_water_used',coalesce(sum(water_quantity),0)::bigint FROM irrigation
+ UNION ALL SELECT 'a4_water_used_24h',coalesce(sum(water_quantity),0)::bigint FROM irrigation WHERE created_at>=:t-86400
+ UNION ALL SELECT 'a4_irrigation_ops',count(*) FROM irrigation
  UNION ALL SELECT 'shift_completed',count(*) FROM starter_completed
  UNION ALL SELECT 'shift_paid_exactly_once',count(*) FROM starter_completed WHERE charges=1 AND exact_units>0
  UNION ALL SELECT 'shift_autonomous',count(*) FROM starter_completed WHERE auto
