@@ -3,6 +3,7 @@ namespace common\modules\world\modules\craft\models\domain;
 
 use common\modules\world\modules\craft\domain\InventoryPlacement;
 use common\modules\world\models\domain\MiniStorage;
+use common\modules\world\models\domain\PaidCropJournal;
 use common\modules\world\models\domain\WorldActivity;
 use yii\db\Expression;
 use yii\db\Query;
@@ -92,11 +93,12 @@ class CanonicalInventory
         foreach ($changed as $row) $this->write((int)$row['id'], ['slot' => $row['slot']]);
         $this->touch([(int)$this->backpack($user)['id']]);
     }
-    private function write(int $id, array $values): void
+    private function write(int $id, array $values, bool $moving=false): void
     {
         (new ProductionReservations($this->db))->assertWrite($id, $values);
         $values['revision'] = new Expression('[[revision]]+1');
         if ($this->db->createCommand()->update('craft_inventory', $values, ['id' => $id])->execute() !== 1) throw new \RuntimeException('Inventory row write failed.');
+        if (!$moving) PaidCropJournal::changed($this->db,$id);
     }
     private function touch(array $ids): void
     {
@@ -505,9 +507,10 @@ class CanonicalInventory
             $this->write($inventory, ['storage_id' => $destination, 'slot' => $position, 'container_id' => null]); $out = $row;
         } else {
             $left = (int)$row['item_quantity'] - $quantity;
-            $this->write($inventory, ['item_quantity' => $left, 'item_id' => $left ? $row['item_id'] : null, 'slot' => $left ? $row['slot'] : null]);
+            $this->write($inventory, ['item_quantity' => $left, 'item_id' => $left ? $row['item_id'] : null, 'slot' => $left ? $row['slot'] : null], true);
             if ($out) $this->write((int)$out['id'], ['item_quantity' => (int)$out['item_quantity'] + $quantity]);
             else $out = $this->insert($user, $target, $item, $quantity, $position);
+            PaidCropJournal::changed($this->db,$inventory,(int)$out['id']);
             $this->equipment->move($p['unit_ids'], (int)$out['id']);
         }
         if ($target['kind'] === 'chest' && $source['id'] !== $target['id']) {

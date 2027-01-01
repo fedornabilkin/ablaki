@@ -270,6 +270,9 @@ class GardenHarvest
             }
             $inventory->consumeHarvest($p['owner'], $payload['inventory_id'], $payload['quantity'], $action === 'buy' ? 'harvest.sold' : 'harvest.withdrawn');
             $inventory->applyCraft($user, $p['plan'], $p['target'], [], $p['item'], 'harvest.' . $action);
+            if ($action === 'buy' && $p['item']['code'] === 'world-carrot') {
+                PaidCropJournal::purchased($this->db,(int)$p['node']['root_id'],$user,$operation,(int)$p['item']['id']);
+            }
             $changed[] = (int)$p['target']['id'];
         }
         if ($this->db->createCommand()->update('world_node', ['revision' => new Expression('[[revision]]+1')], ['id' => $garden])->execute() !== 1) throw new \RuntimeException('Garden revision failed.');

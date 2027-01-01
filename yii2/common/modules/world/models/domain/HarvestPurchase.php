@@ -23,6 +23,8 @@ final class HarvestPurchase
         if (!$db->getTransaction() || $world < 1 || $buyer < 1 || !$operations || count($operations)>DryingPlan::ROOTS) return null;
         foreach ($operations as $id) if (!is_string($id) || $id==='') return null;
         if (count(array_unique($operations))!==count($operations) || !$db->getTableSchema('inventory_reservation')) return null;
+        if (!$db->getTableSchema('economy_transfer')?->getColumn('destination_user_id')
+            || !$db->getTableSchema('world_template')?->getColumn('name')) return null;
         $receipts = (new Query())->select(['t.id','t.operation_id','t.kind','t.amount','t.destination_user_id',
             'sold.item_id','sold.quantity','lot.harvested_at','lot.spoiled_at','h.created_at AS grown_at',
             's.owner_user_id','s.node_id','sold.inventory_id','op.created_at AS purchased_at'])
