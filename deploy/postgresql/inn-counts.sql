@@ -138,9 +138,9 @@ WITH cfg AS (
    AND n.visibility='public' AND i.item_quantity>0 AND d.code IN ('world-carrot','world-carrot-seed')
    AND NOT EXISTS (SELECT FROM world_node_closure x JOIN world_node z ON z.id=x.ancestor_id
       WHERE x.descendant_id=n.id AND (z.status<>'active' OR z.visibility<>'public' OR z.condition<1))
-), seed_allowance AS (
+), local_allowance AS (
  -- Upper bound before access, travel and backpack checks. Preserve FiniteSupplies overrides.
- SELECT d.code,
+ SELECT d.code,a.bot,
    coalesce((x.v->'daily'->'fixed_items'->>d.code)::int,prev.base_quantity,(x.v->'daily'->'items'->>d.code)::int,
      CASE WHEN (x.v->'items'->d.code) IS NULL THEN d.gather_quantity ELSE 0 END) AS base,
    (x.v->'daily'->'fixed_items'->d.code) IS NOT NULL fixed,
@@ -152,7 +152,13 @@ WITH cfg AS (
  CROSS JOIN (SELECT p.config_json::jsonb v FROM world_economy_current r JOIN world_economy_profile p ON p.id=r.profile_id WHERE r.id=1) x
  LEFT JOIN LATERAL (SELECT base_quantity,ordinal,grant_limit FROM world_supply_claim
    WHERE world_id=:w AND user_id=a.user_id AND item_id=d.id ORDER BY ordinal DESC LIMIT 1) prev ON true
- WHERE a.bot AND d.active=1 AND d.code IN ('world-carrot-seed','world-carrot')
+ WHERE (a.bot OR (a.eligible AND NOT a.recent AND a.until_at>:t AND EXISTS (
+    SELECT 1 FROM world_node home JOIN world_node camp ON camp.parent_id=home.parent_id
+    JOIN world_npc_policy pol ON pol.world_id=:w AND pol.enabled=1 AND pol.site_node_id=camp.id
+    WHERE home.id=a.starter_site_id AND home.owner_user_id=a.user_id AND home.root_id=:w AND home.status='active'
+ ))) AND d.active=1 AND d.code IN ('world-carrot-seed','world-carrot')
+), seed_allowance AS (
+ SELECT * FROM local_allowance WHERE bot
 ), kitchen_cost AS (
  SELECT a.amount-a.reserved free, t.roots*(v#>>'{items,world-carrot,sale_price_cr}')::numeric AS raw,
    t.roots*ceil((v#>>'{items,world-carrot,reference_price_cr}')::numeric*(v#>>'{market,delivery_bps}')::numeric)/10000 AS haul,
@@ -268,6 +274,11 @@ WITH cfg AS (
  UNION ALL SELECT 'garden_hire_harvest_units',coalesce(max(round(harvest_rate*10000)),0) FROM garden_hire WHERE allowed
  UNION ALL SELECT 'garden_hire_dig_units',coalesce(max(round(dig_rate*10000)),0) FROM garden_hire WHERE allowed
  UNION ALL SELECT 'garden_hire_short_units',coalesce(max(round(greatest(0,harvest_rate+dig_rate-free)*10000)),0) FROM garden_hire WHERE allowed
+ UNION ALL SELECT 'seed_autonomous_today_upper',count(*) FROM local_allowance
+   WHERE NOT bot AND base>0 AND (credit_left OR fixed OR minimum>0) AND NOT used_today
+ UNION ALL SELECT 'seed_autonomous_claimed',count(*) FROM local_allowance WHERE NOT bot AND used_today
+ UNION ALL SELECT 'seed_autonomous_future_upper',count(*) FROM local_allowance
+   WHERE NOT bot AND base>0 AND (credit_left OR fixed OR minimum>0)
  UNION ALL SELECT 'seed_daily_possible',count(*) FROM seed_allowance WHERE base>0 AND (credit_left OR fixed OR minimum>0)
  UNION ALL SELECT 'seed_daily_now',count(*) FROM seed_allowance WHERE base>0 AND (credit_left OR fixed OR minimum>0) AND NOT used_today
  UNION ALL SELECT 'seed_public_ground',count(*) FROM world_ground_item g
