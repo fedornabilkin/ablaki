@@ -27,7 +27,8 @@ final class NpcFirstRoot
     public static function surplus(Connection $db,int $bot,int $site,int $bag): ?array
     {
         $resident=(new NpcElixirSupply($db))->resident(EconomyRuntime::world($db),$bot);
-        if (!$resident || (int)$resident['site_node_id']!==$site || !$db->getTableSchema('world_harvest_result')) return null;
+        if (!$resident || (int)$resident['site_node_id']!==$site || !$db->getTableSchema('world_harvest_result')
+            || !$db->getTableSchema('world_supply_claim')) return null;
         $item=(new Query())->from('craft_item')->where(['code'=>'world-carrot-seed','active'=>1])->one($db);
         if (!$item || !NpcMaintenance::salePrice(EconomyRuntime::current($db),$item['code'])) return null;
         $warehouse=NpcInfrastructure::saleStorages()->andWhere(['n.code'=>'npc-bot-warehouse','n.parent_id'=>$site,
@@ -38,7 +39,7 @@ final class NpcFirstRoot
         // The one quota root is for planting. The first public packet requires a real completed carrot harvest.
         $claim=(new Query())->from(['s'=>'world_supply_claim'])->innerJoin(['d'=>'craft_item'],'d.id=s.item_id')
             ->where(['s.world_id'=>$resident['world_id'],'s.user_id'=>$bot,'d.code'=>'world-carrot'])->min('s.created_at',$db);
-        if (!(new Query())->from(['h'=>'world_harvest_result'])->innerJoin(['c'=>'world_crop_cycle'],'h.cycle_id=c.id')
+        if (!$claim || !(new Query())->from(['h'=>'world_harvest_result'])->innerJoin(['c'=>'world_crop_cycle'],'h.cycle_id=c.id')
             ->innerJoin(['d'=>'craft_item'],'d.id=h.item_id')->innerJoin(['b'=>'world_bed'],'b.node_id=c.bed_id')
             ->innerJoin(['g'=>'world_node'],'g.id=b.garden_node_id')->where(['c.owner_user_id'=>$bot,
                 'd.code'=>'world-carrot','g.parent_id'=>$site])->andWhere(['>','h.quantity',0])
