@@ -21,6 +21,26 @@ final class NpcProductionStock
 
     public function __construct(private Connection $db, private array $npc) {}
 
+    /** Only reachable physical operator stock, excluding the market, promises and reserved units. */
+    public function surplus(string $code, array $lots, int $needed): array
+    {
+        if ($this->items === null) $this->load();
+        $free = [];
+        foreach ($this->rows as $rows) {
+            foreach ($rows as $row) {
+                if (($row['code'] ?? null) !== $code || !isset($row['id'])) continue;
+                $free[$row['id']] = (int)$row['item_quantity'] - (int)($row['reserved'] ?? 0);
+            }
+        }
+        $available = [];
+        foreach ($lots as $lot) {
+            $lot['available'] = min($lot['available'],$free[$lot['id']] ?? 0);
+            if ($lot['available'] > 0) $available[] = $lot;
+        }
+        $floor = ($this->localTargets[$code] ?? self::LOCAL_RESERVE) + ($this->marketGap[$code] ?? 0);
+        return array_sum(array_column($available,'available')) >= $floor+$needed ? $available : [];
+    }
+
     /** A new source batch is pinned to this mini-store. Harvests use the garden's normal destination. */
     public function target(int $node, array $output, bool $harvest = false, bool $shared = false): ?int
     {

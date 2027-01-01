@@ -65,7 +65,7 @@ final class CanteenSupply
     }
 
     /** Only the configured resident uses this path, after its own needs and urgent field work. */
-    public function step(int $bot, string $operation): ?array
+    public function step(int $bot, string $operation, NpcProductionStock $production): ?array
     {
         $db = $this->db;
         if (!$this->ready()) return null;
@@ -107,12 +107,9 @@ final class CanteenSupply
         $missing = 2*$roots+$seed-(int)$stock;
         if ($missing > 0) {
             // Preserve the operator's published working stock and never buy for the counter.
-            $keep = $revision['profile']['automation']['npc_local_stock']['world-carrot'] ?? null;
-            if (!$keep) return null;
             $harvest = new GardenHarvest($db,new WorldFlags($db,\Yii::$app->getModule('world')));
             $sources = $harvest->supplyLots($bot,['world-carrot'],false);
-            if (array_sum(array_column($sources,'available')) < $keep + $missing) return null;
-            foreach ($sources as $source) {
+            foreach ($production->surplus('world-carrot',$sources,$missing) as $source) {
                 if (!$source['available'] || !NodeAvailability::activePath($db,$source['node_id'])) continue;
                 if ($current['node_id'] !== $source['node_id']) return $this->approach($bot,$source['node_id'],$current);
                 $presence->requireAt($bot,$source['node_id']);

@@ -85,6 +85,10 @@ try {
     economyCheck($external[2]===(int)$hired['id'], 'the player keeps the accepted paid order at the bot source');
 
     $carrotLot = $deposit($warehouse,'world-carrot',12);
+    $harvestLots = (new \common\modules\world\models\domain\GardenHarvest($db,
+        new \common\modules\world\models\domain\WorldFlags($db,\Yii::$app->getModule('world'))))->supplyLots($bot,['world-carrot'],false);
+    economyCheck($forecast()->surplus('world-carrot',$harvestLots,1)===[],
+        'a full market counter is not kitchen surplus above the twelve local roots');
     $travel = new WorldPresence($db);
     $approach = $travel->step($bot,(int)$bed->id,$travel->current($bot));
     Clock::$at = $approach['journey']['arrives_at'] ?? Clock::$at;

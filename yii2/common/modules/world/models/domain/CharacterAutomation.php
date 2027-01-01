@@ -176,7 +176,7 @@ final class CharacterAutomation
         if ($schedule === 'shift' && $member['username'] === 'bot') {
             if ($stock && !$hungry && !(new Query())->from('world_crop_cycle')->where(['owner_user_id'=>$user,'closed_at'=>null])->exists($db)) {
                 try {
-                    $delivery = $db->transaction(fn() => (new CanteenSupply($db))->step($user,$op));
+                    $delivery = $db->transaction(fn() => (new CanteenSupply($db))->step($user,$op,$stock));
                     if ($delivery) return $delivery;
                 } catch (GameError|HttpException $e) {
                     if (($e instanceof GameError ? $e->status : $e->statusCode) >= 500) throw $e;
