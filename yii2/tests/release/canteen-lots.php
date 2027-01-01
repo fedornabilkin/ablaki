@@ -29,9 +29,7 @@ use yii\db\Query;
         $store->operationId = CharacterAutomation::operation($db,$bot);
         $bag = (new CanonicalInventory($store))->backpack($bot);
         $carrot = (new Query())->from('craft_item')->where(['code'=>'world-carrot'])->one($db);
-        $store->move($bot,$carrot,6);
         $roots = static fn()=>(int)(new Query())->from('craft_inventory')->where(['storage_id'=>$bag['id'],'item_id'=>$carrot['id']])->sum('item_quantity',$db);
-        $before = $roots();
         $db->createCommand()->update('user',['latest_activity'=>\common\services\user\UserActivity::date($start-1000)],['id'=>$bot])->execute();
         $step = static function () use ($db,$world,$bot) {
             $engine = new CharacterAutomation($db);
@@ -40,6 +38,9 @@ use yii\db\Query;
         };
         $lots = (new Query())->from(CanteenSupply::TABLE);
         $presence = new WorldPresence($db);
+        require __DIR__.'/canteen-crop.php';
+        $store->move($bot,$carrot,6);
+        $before = $roots();
         $phases = [];
         for ($i=0;$i<12;$i++) {
             $phase=$step();

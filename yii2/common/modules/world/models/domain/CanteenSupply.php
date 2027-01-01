@@ -64,6 +64,43 @@ final class CanteenSupply
         return ['food_travel',$next['journey']['target_node_id'] ?? $target,$next['journey']['arrives_at'] ?? null];
     }
 
+    /** A newly harvested batch can be split at source once the worker has actually made
+     * replacement seed. Never draw this allocation from a warehouse or market buffer.
+     * The diary is only a route hint. Re-read the lot, operator, seed and actual slot. */
+    private function cropRemainder(array $place, int $bot, int $bag, int $meal, int $seed, int $stock): ?array
+    {
+        if ($stock !== 0 && $stock !== $meal) return null;
+        $db = $this->db;
+        $recent = (new Query())->from('world_automation_log')->where(['world_id'=>$place['root_id'],'user_id'=>$bot])
+            ->andWhere(['>=','created_at',WorldTime::realAt($db,WorldTime::gameAt($db,time())-86400)])
+            ->andWhere(['not in','kind',['travel','food_travel','dose','resumed']])->orderBy(['id'=>SORT_DESC])->limit(3)->all($db);
+        if (!$recent || !in_array($recent[0]['kind'],['make_seeds','fetch_harvest'],true)) return null;
+        $bagItems = (new Query())->from(['i'=>'craft_inventory'])->innerJoin(['d'=>'craft_item'],'d.id=i.item_id')
+            ->where(['i.storage_id'=>$bag,'i.user_id'=>$bot,'d.active'=>1])->andWhere(['>','i.item_quantity',0]);
+        if (!(clone $bagItems)->andWhere(['d.code'=>'world-carrot-seed'])->exists($db)) return null;
+        if ($stock === $meal) {
+            $pinned = json_decode($recent[0]['facts_json'] ?? '{}',true)['kitchen_input'] ?? null;
+            if ($recent[0]['kind'] !== 'fetch_harvest' || !$pinned || !$bagItems->andWhere([
+                'd.code'=>'world-carrot','i.id'=>$pinned['id'],'i.revision'=>$pinned['revision'],'i.item_quantity'=>$meal,
+            ])->exists($db)) return null;
+            return ['source'=>(int)$recent[0]['node_id']];
+        }
+        if (array_column($recent,'kind') !== ['make_seeds','fetch_harvest','harvest']) return null;
+        $lot = (new Query())->select(['i.id','s.node_id'])->from(['i'=>'craft_inventory'])
+            ->innerJoin(['s'=>'craft_storage'],'s.id=i.storage_id')
+            ->innerJoin(['d'=>'craft_item'],'d.id=i.item_id')
+            ->innerJoin(['l'=>'world_harvest_lot'],'l.inventory_id=i.id')
+            ->innerJoin(['h'=>'world_harvest_result'],'h.operation_id=l.operation_id AND h.storage_id=s.id AND h.item_id=i.item_id')
+            ->innerJoin(['c'=>'world_crop_cycle'],'c.id=h.cycle_id')
+            ->where(['s.node_id'=>$recent[1]['node_id'],'s.owner_user_id'=>$bot,'s.kind'=>'stockpile','s.status'=>'active',
+                'i.user_id'=>$bot,'i.item_quantity'=>$meal,'d.code'=>'world-carrot','d.active'=>1,
+                'c.owner_user_id'=>$bot,'c.bed_id'=>$recent[2]['node_id'],'h.quantity'=>$meal+$seed])
+            ->andWhere(['between','h.created_at',(int)$recent[2]['created_at']-5,$recent[1]['created_at']])
+            ->orderBy(['h.created_at'=>SORT_DESC])->one($db);
+        if (!$lot || !NodeAvailability::activePath($db,(int)$lot['node_id'])) return null;
+        return $lot;
+    }
+
     /** Only the configured resident uses this path, after its own needs and urgent field work. */
     public function step(int $bot, string $operation, NpcProductionStock $production): ?array
     {
@@ -105,7 +142,27 @@ final class CanteenSupply
         $stock = (new Query())->from(['i'=>'craft_inventory'])->innerJoin(['d'=>'craft_item'],'d.id=i.item_id')
             ->where(['i.user_id'=>$bot,'i.storage_id'=>$bag['id'],'d.code'=>'world-carrot'])->sum('i.item_quantity',$db);
         $missing = 2*$roots+$seed-(int)$stock;
-        if ($missing > 0) {
+        $batch = $missing>0 ? $this->cropRemainder($place,$bot,(int)$bag['id'],$roots,$seed,(int)$stock) : null;
+        if (isset($batch['id'])) {
+            $source = (int)$batch['node_id'];
+            if ($current['node_id'] !== $source) return $this->approach($bot,$source,$current);
+            $presence->requireAt($bot,$source);
+            $harvest = new GardenHarvest($db,new WorldFlags($db,\Yii::$app->getModule('world')));
+            $harvest->withdraw($bot,$source,(int)$batch['id'],$roots,$operation);
+            $pinned = (new Query())->select(['i.id','i.revision'])->from(['i'=>'craft_inventory'])
+                ->innerJoin(['d'=>'craft_item'],'d.id=i.item_id')
+                ->where(['i.storage_id'=>$bag['id'],'i.user_id'=>$bot,'d.code'=>'world-carrot','i.item_quantity'=>$roots])->one($db);
+            if (!$pinned) throw new GameError('HARVEST_CHANGED','Изменился остаток партии.',409);
+            return ['fetch_harvest',$source,null,$pinned];
+        }
+        if (isset($batch['source'])) {
+            // Leave the garden through its normal entrance before crossing the yard.
+            $garden = (int)(new Query())->select('parent_id')->from('world_node')->where(['id'=>$batch['source']])->scalar($db);
+            if ($garden && in_array($current['node_id'],[$batch['source'],$garden],true)) {
+                return $this->approach($bot,(int)$place['parent_id'],$current);
+            }
+        }
+        if ($missing > 0 && !$batch) {
             // Preserve the operator's published working stock and never buy for the counter.
             $harvest = new GardenHarvest($db,new WorldFlags($db,\Yii::$app->getModule('world')));
             $sources = $harvest->supplyLots($bot,['world-carrot'],false);

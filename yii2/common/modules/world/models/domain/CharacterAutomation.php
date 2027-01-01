@@ -79,7 +79,7 @@ final class CharacterAutomation
         $names = (new WorldAccessPolicy($user))->nodeNames($db,[...array_column($entries,'node_id'),$state['job_node'] ?? null]);
         return ['enabled'=>true,'doses'=>AutomationElixir::count($db,$user),'dose_seconds'=>$rules['dose_seconds'],'until_at'=>(int)($state['until_at'] ?? 0),
             'phase'=>$state['phase'] ?? 'idle','job_node'=>isset($state['job_node'])?(int)$state['job_node']:null,'job_name'=>$names[$state['job_node'] ?? null] ?? null,'diary'=>array_map(static fn($e)=>[
-                'kind'=>$e['kind'],'facts'=>array_diff_key(json_decode($e['facts_json'] ?? '{}',true) ?: [], ['work'=>true]) ?: null,'created_at'=>(int)$e['created_at'],'node_id'=>$e['node_id']===null?null:(int)$e['node_id'],'node_name'=>$names[$e['node_id']] ?? null],$entries),'server_time'=>time()];
+                'kind'=>$e['kind'],'facts'=>array_diff_key(json_decode($e['facts_json'] ?? '{}',true) ?: [], ['work'=>true,'kitchen_input'=>true]) ?: null,'created_at'=>(int)$e['created_at'],'node_id'=>$e['node_id']===null?null:(int)$e['node_id'],'node_name'=>$names[$e['node_id']] ?? null],$entries),'server_time'=>time()];
     }
 
     private function schedule(array $rules,int $world,int $now): array
@@ -348,6 +348,7 @@ final class CharacterAutomation
                     $foodTask = (new AutomationFood($db,$user,$op,$production))->plan((int)$member['starter_site_id'],$food);
                 if ($foodTask) {
                     [$phase,$node] = $foodTask;
+                    if ($phase === 'fetch_harvest' && isset($foodTask[3])) $facts['kitchen_input']=$foodTask[3];
                     if (isset($foodTask[2])) $next = min($next,$foodTask[2]);
                 }
                 else {
