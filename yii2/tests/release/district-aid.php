@@ -35,6 +35,29 @@ use yii\db\Query;
         $state=$panel();
         economyCheck($state['balance']==='0.0050' && $base->add(Money::parse('4.0349'))->compare($wallet($user))===0
             && !isset($state['audit']),'one rounded wage contribution and private report');
+        foreach (['construction','repair'] as $job) {
+            $wage=$db->beginTransaction();
+            try {
+                $op=CharacterAutomation::operation($db,$user,$node);
+                $hold=(new \common\modules\world\modules\economy\models\domain\BudgetSpending($db))
+                    ->reserve($id,Money::parse('2'),'Труд помощника',$op);
+                $owner=(new Query())->from('world_node')->where(['id'=>$node])->one($db);
+                $db->createCommand()->insert('world_build',[
+                    'owner_user_id'=>$owner['owner_user_id'],'parent_id'=>$owner['parent_id'],'node_id'=>$node,
+                    'job_kind'=>$job,'status'=>'completed','required_seconds'=>60,'materials_json'=>'{}',
+                    'commitment_id'=>$hold,'labor_budget'=>'2.0000','created_at'=>time(),
+                ])->execute();
+                $build=\common\modules\world\models\Build::findOne($db->getLastInsertID());
+                $db->createCommand()->insert('world_build_work',['build_id'=>$build->id,'user_id'=>$user,
+                    'seconds'=>60,'started_at'=>time()-60,'last_seen_at'=>time()])->execute();
+                $before=$wallet($user);
+                \common\modules\world\models\BuildPayment::settle($build,$op,$user);
+                $line=(new Query())->from('economy_transfer')->where(['operation_id'=>$op,'kind'=>$job.'_wage'])->scalar($db);
+                DistrictAid::collect($db,(int)$line,$user);
+                economyCheck($line && $panel()['balance']==='0.0100' && $wallet($user)->compare($before->add(Money::parse('1.9950')))===0,
+                    'one contribution from settled '.$job.' wages');
+            } finally { $wage->rollBack(); }
+        }
         $temp=$db->beginTransaction();
         try {
             $db->createCommand()->update('world_node',['operational_status'=>'inactive'],['building_kind'=>'market'])->execute();
@@ -61,7 +84,7 @@ use yii\db\Query;
         $fee=static fn($paid,$cash='0',$open=true)=>DistrictAidPolicy::fee(3,Money::parse($cash),Money::parse($paid),Money::parse('80'),$open)->decimal();
         economyCheck($fee('0.0399')==='0.0000' && $fee('0.0400')==='0.0001' && $fee('8','5.9999')==='0.0001'
             && $fee('8','6.01')==='0.0000' && $fee('8','0',false)==='0.0000','floor, cap, falling population and closed market');
-        foreach (['reserve_crop','reserve_return','aid_service','aid_fee','pantry_share','freight_refund','starter_funding','personal_investment','meal_purchase'] as $kind)
+        foreach (['construction_refund','reserve_crop','reserve_return','aid_service','aid_fee','pantry_share','freight_refund','starter_funding','personal_investment','meal_purchase'] as $kind)
             economyCheck(!DistrictAidPolicy::earned($kind,'market-buyback'),'excluded '.$kind);
         $previous=['id'=>11,'starts'=>100,'meals'=>48,'nights'=>120];
         $period=DistrictAidPolicy::TERM+100;

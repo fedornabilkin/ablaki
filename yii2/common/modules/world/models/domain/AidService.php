@@ -58,7 +58,7 @@ final class AidService
         // A subsequent settled paycheck that replenished enough for this
         // service ends the hold. Refunds, grants and moving money back cannot.
         if (!$this->lastOutflow) return false;
-        return !(new Query())->from('history_balance')->where(['user_id'=>$this->aid->user,'type'=>['resource_wage','pantry_trip']])
+        return !(new Query())->from('history_balance')->where(['user_id'=>$this->aid->user,'type'=>['resource_wage','pantry_trip','world_build','world_repair']])
             ->andWhere(['>','id',$this->lastOutflow])->andWhere(['>','credit_up',0])
             ->andWhere(['>=','credit',$price])->exists($this->aid->db);
     }

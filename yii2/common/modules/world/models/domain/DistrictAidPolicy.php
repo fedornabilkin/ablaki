@@ -15,6 +15,7 @@ final class DistrictAidPolicy
     {
         return match ($kind) {
             'resource_wage','pantry_sale','pantry_trip'=>true,
+            'construction_wage','repair_wage'=>preg_match('/^builder-[1-9][0-9]*$/D',$line)===1,
             'market_trade'=>in_array($line,['market-buyback','market-owner'],true),
             'crop_purchase'=>$line==='market-pantry',
             default=>false,
