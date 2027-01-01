@@ -33,6 +33,47 @@ use yii\db\Query;
             $service->requireAt($user,$target,true);
             return $preview;
         };
+        $display=$db->beginTransaction();
+        try {
+            $workshop=$find('workshop');
+            $atlas=new \common\modules\world\models\domain\PublicAtlas($db);
+            $db->createCommand()->delete('world_presence')->execute();
+            $view=static fn()=>$atlas->figures($camp)['figures'];
+            foreach ([$mine,$workshop] as $yard) $cell($yard,0,0);
+            foreach ([1,2] as $i) { $cell($mine,-$i,0); $cell($workshop,$i,0); }
+            $start($mine,16);
+            economyCheck($view()===[['at'=>[$mine,0,0]]], 'anonymous stationary public figure');
+            $service->visit($user,$workshop,16,false);
+            $frame=$view();
+            $legs=$frame[0]['legs'] ?? [];
+            economyCheck(count($frame)===1 && array_keys($frame[0])===['at','legs'] && array_column($legs,0)===[$mine,$workshop]
+                && $legs[0][2]===$legs[1][1] && $legs[0][5]===-2.5 && $legs[1][3]===2.5
+                && $legs[1][2]-$legs[0][1]===7000, 'one 10m walk, contiguous server time across both maps');
+            $set($mine,['visibility'=>'private']);
+            economyCheck(!$view() && !$atlas->changedCamps([$mine]),'hidden origin is not a public route or hint');
+            $set($mine,['visibility'=>'public']);
+            $cell($mine,-1,0,'discovered');
+            economyCheck(!$view(),'no public chord across a non-open cell');
+            $cell($mine,-1,0);
+            $db->createCommand()->update('world_presence',['walk_path_json'=>null],['user_id'=>$user])->execute();
+            economyCheck(!$view(),'never infer the origin of an older walk from a coordinate');
+            $db->createCommand()->update('world_presence',['walk_started_at'=>time()-9,'walk_arrives_at'=>time()-2],['user_id'=>$user])->execute();
+            economyCheck($view()===[['at'=>[$workshop,0,0]]] && $atlas->changedCamps([$mine,$workshop])===[$camp],'arrival, scoped wakeup');
+            $set($camp,['visibility'=>'private']);
+            economyReject(fn()=>$view(),'NODE_NOT_FOUND');
+            $set($camp,['visibility'=>'public']);
+            $set($water,['map_width'=>7,'map_height'=>7,'map_origin_x'=>-3,'map_origin_y'=>-3]);
+            $set($storage,['position_x'=>-3,'position_y'=>1,'node_type'=>'ROOM']);
+            $cell($water,-3,0); $cell($water,-3,1);
+            $cell($mine,1,0);
+            $cell($mine,2,0);
+            $start($room,19);
+            $service->visit($user,$storage,19,false);
+            $unequal=$view()[0] ?? [];
+            economyCheck(($unequal['at'] ?? [])===[$water,-3,1] && count($unequal['legs'] ?? [])>=3,'5:7 crossing retains its real edge and destination');
+            $set($storage,['node_type'=>'CHEST']);
+            economyCheck(!$view(), 'a storage interior is never a public destination');
+        } finally { $display->rollBack(); }
         $indoors=$db->beginTransaction();
         try {
             // An owned L6 confers use of its L7 map without synthesizing ownership rows.

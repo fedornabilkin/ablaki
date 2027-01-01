@@ -204,8 +204,13 @@ final class WorldPresence
                     throw new GameError('WALK_UNEXPLORED', 'На прямом пути есть неисследованные клетки уровня 6. Сначала исследуйте проход.', 409, $offline ? ['yard'=>$yard] : []);
                 }
                 if (isset($this->db->getTableSchema('world_presence')->columns['walk_path_json'])) {
-                    $values['walk_path_json'] = !$points ? null : json_encode(['revision'=>$revision+1,'target'=>$node,
-                        'source'=>$current['node_id'] ?? $current['journey']['target_node_id'],'points'=>$points],JSON_THROW_ON_ERROR);
+                    // A straight walk has no routing snapshot. Keep a separate address witness:
+                    // world coordinates alone cannot tell a private room from the public yard.
+                    $witness = $route['duration_seconds'] && $current['node_id']
+                        ? ['visual_from'=>$current['node_id'], 'visual_revision'=>$revision+1, 'visual_to'=>$node] : null;
+                    $snapshot = $points ? ['revision'=>$revision+1,'target'=>$node,
+                        'source'=>$current['node_id'] ?? $current['journey']['target_node_id'],'points'=>$points] : $witness;
+                    $values['walk_path_json'] = $snapshot ? json_encode($snapshot,JSON_THROW_ON_ERROR) : null;
                 }
                 $values += ['walk_world_id' => $target['world_id'], 'walk_from_x_mm' => $from['x_mm'], 'walk_from_y_mm' => $from['y_mm'],
                     'walk_to_x_mm' => $target['x_mm'], 'walk_to_y_mm' => $target['y_mm'], 'walk_started_at' => $now, 'walk_arrives_at' => $now + $route['duration_seconds'],
@@ -246,7 +251,8 @@ final class WorldPresence
             }
         }
         if (!$newDestination && $place['code'] === 'npc-bot-inn') (new PublicInn($this->db))->checkIn($user,$node);
-        if ($newDestination) RealtimeWake::afterCommit($this->db);
+        // An interrupted route must disappear from its former audience as well.
+        if ($newDestination) RealtimeWake::afterCommit($this->db, movement: (int)($current['node_id'] ?? $current['journey']['target_node_id'] ?? 0));
         // The receipt describes departure at this instant. Only a new revision changes the route.
         return ['current' => isset($values['revision']) ? $this->location($user, $values, $now) : $current];
     }
@@ -290,6 +296,7 @@ final class WorldPresence
 
     public function arrive(array $arrival): void
     {
+        RealtimeWake::afterCommit($this->db, movement: (int)$arrival['node']);
         (new PublicInn($this->db))->checkIn((int)$arrival['actor']['id'], (int)$arrival['node']);
         WorldActivity::record($this->db, $arrival['operation'], $arrival['actor']['id'], $arrival['node'],
             'world.character.arrived', ['actor' => $arrival['actor']], $arrival['at']);
