@@ -84,13 +84,27 @@ WITH cfg AS (
  WHERE h.kind='food:kitchen:dinner' AND g.type='world.automation.step'
  AND g.created_at BETWEEN :t-900 AND :t
 ), paid_stays AS (
- SELECT i.operation_id, w.bot,
+ SELECT i.operation_id, w.bot, w.user_id, i.checked_in_at,
     (SELECT count(*) FROM economy_transfer t WHERE t.operation_id=i.operation_id AND t.kind='inn_purchase'
       AND t.source_user_id=g.user_id AND t.amount=i.price_cr AND t.amount>0) receipts
  FROM world_inn_stay i JOIN game_operation g ON g.id=i.operation_id
  JOIN game_actor a ON a.id=i.actor_id AND a.user_id=g.user_id JOIN waiting w ON w.user_id=g.user_id
  JOIN world_node n ON n.id=i.inn_id AND n.root_id=:w
  WHERE i.checked_in_at BETWEEN :t-900 AND :t AND g.type='world.inn.check-in'
+), shelter_assignments AS (
+ SELECT a.user_id, count(*) assigned
+ FROM actors a JOIN game_actor g ON g.user_id=a.user_id AND g.kind='player'
+ JOIN (SELECT active_actor_id FROM world_lodging_interval UNION ALL SELECT active_actor_id FROM world_housing_interval) l
+ ON l.active_actor_id=g.id
+ WHERE a.eligible GROUP BY a.user_id
+), local_canteen AS (
+ SELECT count(n.id) kitchens
+ FROM world_npc_policy p JOIN world_node n ON n.root_id=p.world_id AND n.parent_id=p.site_node_id AND n.owner_user_id=p.bot_user_id
+ JOIN world_template t ON t.id=n.template_id AND t.code='field-kitchen'
+ WHERE p.enabled=1 AND p.world_id=:w AND n.status='active' AND n.condition>0 AND n.visibility='public'
+), terms AS (
+ SELECT (p.config_json::jsonb#>>'{items,world-cooked-carrot,sale_price_cr}')::numeric dinner
+ FROM world_economy_current c JOIN world_economy_profile p ON p.id=c.profile_id WHERE c.id=1
 ), metrics AS (
  SELECT 'players' k,count(*) v FROM actors WHERE NOT bot
  UNION ALL SELECT 'dinners_worker_15m',count(*) FROM paid_meals
@@ -105,6 +119,17 @@ WITH cfg AS (
     WHERE w.bot AND h.created_at>:t-900 AND h.kind IN ('source','source_completed','repair','build','cook','harvest','sow','dig','water')
  UNION ALL SELECT 'bot_travel_15m',count(*) FROM history h JOIN waiting w ON h.user_id=w.user_id
     WHERE w.bot AND h.created_at>:t-900 AND h.kind IN ('travel','food_travel','supply_travel')
+ UNION ALL SELECT 'lodging_after_autonomous_trip_15m',count(*) FROM paid_stays p WHERE receipts=1
+   AND EXISTS(SELECT FROM history h WHERE h.user_id=p.user_id AND h.kind='travel' AND h.inn AND h.created_at BETWEEN p.checked_in_at-300 AND p.checked_in_at-1)
+ UNION ALL SELECT 'housing_assigned',count(*) FROM shelter_assignments WHERE assigned=1
+ UNION ALL SELECT 'housing_conflicting',count(*) FROM shelter_assignments WHERE assigned>1
+ UNION ALL SELECT 'resident_count',count(*) FROM actors WHERE eligible
+ UNION ALL SELECT 'no_assigned_lodging',count(*) FROM actors a LEFT JOIN shelter_assignments s ON s.user_id=a.user_id WHERE a.eligible AND s.assigned IS NULL
+ UNION ALL SELECT 'canteen_objects',kitchens FROM local_canteen
+ UNION ALL SELECT 'dinner_priced',count(*) FROM terms WHERE dinner>0
+ UNION ALL SELECT 'npc_dinner_budget_block',count(*) FROM waiting w JOIN persone p ON p.user_id=w.user_id CROSS JOIN terms t
+   WHERE w.bot AND t.dinner>0 AND p.credit<t.dinner
+ UNION ALL SELECT 'npc_inn_budget_block',count(*) FROM waiting w JOIN persone p ON p.user_id=w.user_id WHERE w.bot AND p.credit<1
  UNION ALL SELECT 'inn_players',count(*) FROM actors WHERE inn AND NOT moving AND NOT bot
  UNION ALL SELECT 'inn_bot',count(*) FROM actors WHERE inn AND NOT moving AND bot
  UNION ALL SELECT 'inn_nonmembers',count(*) FROM world_presence p JOIN world_node n ON n.id=p.node_id
