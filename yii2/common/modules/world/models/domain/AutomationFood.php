@@ -31,7 +31,7 @@ final class AutomationFood
             if ($this->current['node_id'] !== $node) {
                 if ($this->presence->timed() && !empty($this->current['position'])) {
                     $tx->rollBack();
-                    $leg = $this->db->transaction(fn() => $this->presence->step($this->user,$node,$this->current));
+                    $leg = $this->foodLeg($phase, $node);
                     return ['food_travel', $leg['journey']['target_node_id']];
                 }
                 $this->presence->visit($this->user, $node, $this->current['revision'], false, true);
@@ -44,6 +44,33 @@ final class AutomationFood
             return null;
         } finally {
             if ($tx->level === $level) $tx->rollBack();
+        }
+    }
+
+    /** A garden store can be two real exits away from the camp fire. Never
+     * try another destination for an expired order or a rejected recipe. */
+    private function foodLeg(string $phase, int $target): array
+    {
+        $walk = fn(int $node) => $this->db->transaction(
+            fn() => $this->presence->step($this->user, $node, $this->current)
+        );
+        try {
+            return $walk($target);
+        } catch (GameError $error) {
+            $outbound = $phase === 'cook';
+            $here = $this->current['node_id'];
+            if (!$here || $error->reason !== 'WALK_UNEXPLORED' || (!$outbound && $phase !== 'fetch_harvest')) throw $error;
+            // The same two gates apply in reverse when returning for seed stock.
+            $camp = (new Query())->select('garden.parent_id')->from(['garden'=>'world_node'])
+                ->innerJoin(['store'=>'world_node'], 'store.parent_id=garden.id')
+                ->innerJoin(['fire'=>'world_node'], 'fire.parent_id=garden.parent_id AND fire.root_id=garden.root_id')
+                ->where(['garden.code'=>'npc-bot-garden','garden.status'=>'active','store.status'=>'active',
+                    'store.node_type'=>'CHEST','fire.id'=>$outbound ? $target : $here,
+                    'fire.status'=>'active','fire.code'=>'npc-bot-cookfire'])
+                ->andWhere($outbound ? ['or',['garden.id'=>$here],['store.id'=>$here]] : ['store.id'=>$target])
+                ->scalar($this->db);
+            if (!$camp || !NodeAvailability::activePath($this->db, (int)$camp)) throw $error;
+            return $walk((int)$camp);
         }
     }
 

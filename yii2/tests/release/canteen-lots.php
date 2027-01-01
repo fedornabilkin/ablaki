@@ -38,6 +38,7 @@ use yii\db\Query;
         };
         $lots = (new Query())->from(CanteenSupply::TABLE);
         $presence = new WorldPresence($db);
+        require __DIR__."/canteen-resume.php";
         require __DIR__.'/canteen-crop.php';
         $store->move($bot,$carrot,6);
         $before = $roots();
