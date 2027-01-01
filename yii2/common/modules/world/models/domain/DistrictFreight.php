@@ -28,7 +28,8 @@ final class DistrictFreight
 
     public static function installed(Connection $db): bool
     {
-        return $db->getTableSchema(self::TRIP) && $db->getTableSchema(self::FARE) && WorldPantry::installed($db);
+        return isset($db->getTableSchema("user")->columns["blocked_at"])
+            && $db->getTableSchema(self::TRIP) && $db->getTableSchema(self::FARE) && WorldPantry::installed($db);
     }
 
     public static function delivered(Connection $db,array $food): bool
