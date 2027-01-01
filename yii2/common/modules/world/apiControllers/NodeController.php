@@ -70,6 +70,15 @@ class NodeController extends LegacyController
                 $user, $node, $input['inventory_id'], $input['revision'], $input['quantity'], $drop, $location));
     }
 
+    private function walkCell(int $node, mixed $value): array
+    {
+        if (!is_array($value) || count($value)!==2 || !is_int($value['x'] ?? null) || !is_int($value['y'] ?? null)
+            || abs($value['x'])>1000000 || abs($value['y'])>1000000) {
+            throw new GameError('INVALID_COMMAND','Выберите клетку на карте.',422);
+        }
+        return ['yard'=>$node,'x'=>$value['x'],'y'=>$value['y']];
+    }
+
     public function actionPresence($id): array
     {
         $this->flags()->requireFlag('world_read');
@@ -79,16 +88,36 @@ class NodeController extends LegacyController
             if (Yii::$app->request->get('view') === 'users') {
                 return $service->users($user, $node, $this->id(Yii::$app->request->get('page', 1)), $this->orderSearch());
             }
-            return $service->state($user, $node);
+            $cell=null;
+            if (Yii::$app->request->get('view')==='cell') {
+                $cell=$this->walkCell($node,[
+                    'x'=>filter_var(Yii::$app->request->get('x'),FILTER_VALIDATE_INT),
+                    'y'=>filter_var(Yii::$app->request->get('y'),FILTER_VALIDATE_INT),
+                ]);
+            }
+            return $service->state($user, $node, $cell);
         }
         if (!Yii::$app->request->isPost) throw new \yii\web\MethodNotAllowedHttpException('Используйте GET или POST.');
         $input = Yii::$app->request->bodyParams;
+        $cell=null;
+        if (is_array($input) && array_key_exists('cell',$input)) {
+            // No heartbeat in a cell command. Pre-cell servers reject this body rather than visiting its building.
+            if (array_key_exists('heartbeat',$input)) throw new GameError('INVALID_COMMAND','Выберите одно действие.',422);
+            $cell=$this->walkCell($node,$input['cell']);
+            $input['heartbeat']=false;
+        }
         if (!is_array($input) || !is_int($input['revision'] ?? null) || $input['revision'] < 0
             || !is_bool($input['heartbeat'] ?? null) || !is_string($input['request_key'] ?? null))
             throw new GameError('INVALID_COMMAND', 'Обновите данные местоположения.', 422);
+        // Presence is always self-scoped. Do not silently move the caller if a
+        // stale or forged command explicitly asks to control a different actor.
+        foreach (['user_id','actor_id','owner_user_id','character_id'] as $field) {
+            if (array_key_exists($field,$input)) throw new GameError('INVALID_COMMAND','Перемещать можно только своего персонажа.',422);
+        }
         $payload = ['node_id' => $node, 'revision' => $input['revision'], 'heartbeat' => $input['heartbeat']];
+        if ($cell) $payload['cell']=$cell;
         $result = \common\modules\world\models\Command::run($user, $input['request_key'], 'world.presence.visit', $payload,
-            fn(string $operation) => $service->visit($user, $node, $input['revision'], $input['heartbeat'], operation: $operation));
+            fn(string $operation) => $service->visit($user, $node, $input['revision'], $input['heartbeat'], operation: $operation, cell:$cell));
         $result['current'] = $service->withNames($user,$result['current']);
         return $result;
     }
@@ -123,8 +152,21 @@ class NodeController extends LegacyController
                 $id = \common\modules\world\models\domain\WorldHome::node(Yii::$app->db, (int)Yii::$app->user->id, (int)$world) ?? (int)$world;
             }
             $screen['focus_id'] = $id;
-            $screen['world'] = (new WorldQuery(Yii::$app->db, $this->policy()))->snapshot($id, Yii::$app->request->get('view') === 'path');
+            $visual = Yii::$app->request->get('view') === 'atlas' && Yii::$app->request->get('visual') === '1';
+            try {
+                $screen['world'] = (new WorldQuery(Yii::$app->db, $this->policy()))->snapshot($id, Yii::$app->request->get('view') === 'path');
+            } catch (GameError $error) {
+                if (!$visual || $error->reason !== 'NODE_NOT_FOUND') throw $error;
+                // An authenticated visitor may inspect only the same visual projection as a guest.
+                return ['visual_map'=>(new \common\modules\world\models\domain\PublicAtlas(Yii::$app->db))->page($id)];
+            }
             if (Yii::$app->request->get('view') === 'atlas') {
+                $policy = $this->policy();
+                if ($visual && !$policy->isAdmin() && isset($screen['world']['id'])) {
+                    $extras = (new \common\modules\world\models\domain\PublicAtlas(Yii::$app->db))
+                        ->visualChildren((int)$screen['world']['id'], $id, $policy->userId());
+                    if ($extras) $screen['visual_items'] = $extras;
+                }
                 $screen['camps'] = \common\modules\world\models\domain\WorldGeography::camps(
                     Yii::$app->db, $this->policy(), (int)$screen['world']['id']
                 );

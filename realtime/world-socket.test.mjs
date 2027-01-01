@@ -32,9 +32,10 @@ if (process.argv[2] === 'realtime/serve') {
       high = 7;
       data = { high, occupancy: [], changed: [{ scope: 'map', map_id: 3, user_id: null }] };
     } else if (request.action === 'changes') {
-      high = 6;
+      if (!request.walk?.length) high = 6;
       data = { high, occupancy: [], changed: [{ scope: 'object', user_id: null }] };
     }
+    if (request.action === 'changes' && request.walk?.includes(412)) data.figures = [35];
     if (request.action === 'changes' && request.users?.includes(3)) {
       assert.deepEqual(request.users, [3]);
       data.balances = {3: ['new private fingerprint', 'b']};
@@ -81,6 +82,24 @@ if (process.argv[2] === 'realtime/serve') {
     assert.equal(greeting.public_chronicle, 2);
     return { ws, read, greeting };
   }
+  // Neither a guest nor another player may submit a movement over the read channel.
+  for (const token of [undefined, '2']) {
+    const attempt = await connect(token);
+    const closed = once(attempt.ws, 'close');
+    attempt.ws.send(JSON.stringify({ op: 'visit', channel: 'figures', node: 35, user_id: 1 }));
+    assert.equal((await closed)[0], 1008);
+  }
+  const viewer = await connect();
+  assert.equal(viewer.greeting.figures, 1);
+  for (const node of [36,35]) {
+    viewer.ws.send(JSON.stringify({ op: 'sub', channel: 'figures', key: node, node }));
+    assert.deepEqual(await viewer.read(), { key: node, data: { ready: true } });
+  }
+  const motion = dgram.createSocket('udp4');
+  try {
+    motion.send('walk:412', port, '127.0.0.1');
+    assert.deepEqual(await viewer.read(), { key: 35, data: { changed: true } });
+  } finally { motion.close(); viewer.ws.close(); }
   const observer = await connect();
   observer.ws.send(JSON.stringify({ op: 'sub', key: 1, channel: 'online' }));
   const count = async () => (await observer.read()).data.count;
