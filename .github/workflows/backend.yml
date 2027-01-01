@@ -1,4 +1,4 @@
-name: Inn occupancy and offline worker · aggregate reads only
+name: Autonomous work on ordinary test · aggregate reads only
 'on':
   workflow_dispatch:
     inputs:
@@ -10,7 +10,7 @@ name: Inn occupancy and offline worker · aggregate reads only
         default: false
       target:
         type: choice
-        options: [test, production]
+        options: [test]
         default: test
       economy_test:
         type: choice
@@ -20,7 +20,7 @@ permissions:
   contents: read
 jobs:
   test_counts:
-    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/audit/20-inn-counters' && inputs.checks_only && inputs.target == 'test' && !inputs.production_audit && inputs.economy_test == 'skip' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/audit/53-automation-test' && inputs.checks_only && inputs.target == 'test' && !inputs.production_audit && inputs.economy_test == 'skip' }}
     runs-on: ubuntu-22.04
     environment: test-backend
     timeout-minutes: 4
@@ -53,37 +53,3 @@ jobs:
             echo "'''"
             cat deploy/postgresql/inn-read.py
           } | ssh "${options[@]}" -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" 'cd /var/code/ablaki && python3 -B - test' 2>/dev/null
-  production_counts:
-    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/audit/20-inn-counters' && inputs.checks_only && inputs.target == 'production' && inputs.production_audit && inputs.economy_test == 'skip' }}
-    runs-on: ubuntu-22.04
-    environment: production-backend
-    timeout-minutes: 4
-    concurrency:
-      group: production-backend
-      cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - name: Production PostgreSQL 16 read-only counts
-        shell: bash
-        env:
-          DEPLOY_HOST: ${{ secrets.BACKEND_DEPLOY_HOST }}
-          DEPLOY_PORT: ${{ secrets.BACKEND_DEPLOY_PORT }}
-          DEPLOY_USER: ${{ secrets.BACKEND_DEPLOY_USER }}
-          DEPLOY_SSH_KEY: ${{ secrets.BACKEND_DEPLOY_SSH_KEY }}
-          DEPLOY_KNOWN_HOSTS: ${{ secrets.BACKEND_DEPLOY_KNOWN_HOSTS }}
-        run: |
-          set -Eeuo pipefail
-          umask 077
-          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ && "$DEPLOY_USER" =~ ^[a-z_][a-z0-9_-]*$ && "$DEPLOY_PORT" =~ ^[0-9]{1,5}$ ]]
-          install -d -m 700 "$HOME/.ssh"
-          printf '%s\n' "$DEPLOY_SSH_KEY" | tr -d '\r' > "$HOME/.ssh/deploy_key"
-          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" | tr -d '\r' > "$HOME/.ssh/known_hosts"
-          options=(-i "$HOME/.ssh/deploy_key" -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts")
-          {
-            echo "SQL = '''"
-            cat deploy/postgresql/inn-counts.sql
-            echo "'''"
-            cat deploy/postgresql/inn-read.py
-          } | ssh "${options[@]}" -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" 'cd /var/www/api.ablakin.ru && python3 -B - production' 2>/dev/null

@@ -35,27 +35,20 @@ def guest_test(psql, container, db):
     return dict(guest_inn_visible=1, guest_inn_occupancy=info['presence_count'])
 
 def audit(target):
-    if target not in ('test','production'):
-        raise ValueError()
-    live = target == 'production'
-    base = '/var/www/api.ablakin.ru' if live else '/var/code/ablaki'
-    if os.getcwd() != base:
+    base = '/var/code/ablaki'
+    if target != 'test' or os.getcwd() != base:
         raise ValueError()
     sys.path.insert(0, 'deploy/postgresql')
-    from inventory import run, psql, PRIMARY, TEST
-    branch = 'master' if live else 'test'
-    if run(['git','-c','safe.directory='+base,'symbolic-ref','--short','HEAD']) != branch:
+    from inventory import run, psql, TEST
+    if run(['git','-c','safe.directory='+base,'symbolic-ref','--short','HEAD']) != 'test':
         raise ValueError()
-    if live:
-        value = psql(PRIMARY,'ablaki_production',SQL)
-    else:
-        from test_cluster import context, env, verify_cluster
-        db = env(verify_cluster(context()))['POSTGRES_DB']
-        value = psql(TEST,db,SQL)
+    from test_cluster import context, env, verify_cluster
+    db = env(verify_cluster(context()))['POSTGRES_DB']
+    value = psql(TEST,db,SQL)
     data = json.loads(value)
     if data.get('pg16') != 1 or data.get('readonly') != 1:
         raise ValueError()
-    if not live:
+    if target == 'test':
         try:
             data.update(guest_test(psql, TEST, db))
         except Exception:

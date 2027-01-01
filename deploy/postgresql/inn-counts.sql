@@ -91,6 +91,18 @@ WITH cfg AS (
  UNION ALL SELECT 'jobs_done_10m',count(*) FROM game_job WHERE type='world.automation.tick' AND status='done' AND finished_at>:t-600
  UNION ALL SELECT 'jobs_dead_24h',count(*) FROM game_job WHERE type='world.automation.tick' AND status='dead' AND created_at>:t-86400
  UNION ALL SELECT 'jobs_last_hour_minutes',count(distinct finished_at/60) FROM game_job WHERE type='world.automation.tick' AND status='done' AND finished_at>:t-3600
+ UNION ALL SELECT 'measured_epoch',:t
+ UNION ALL SELECT 'last_success_epoch',coalesce(max(finished_at),0) FROM game_job WHERE type='world.automation.tick' AND status='done'
+ UNION ALL SELECT 'waiting_vacancies',count(*) FROM game_job WHERE type='world.work.vacancy' AND status IN ('pending','running') AND available_at<:t-120
+ UNION ALL SELECT 'released_vacancies',count(*) FROM game_job WHERE type='world.work.vacancy' AND status='done' AND finished_at>:t-600
+ UNION ALL SELECT 'dead_vacancies',count(*) FROM game_job WHERE type='world.work.vacancy' AND status='dead'
+ UNION ALL SELECT 'travel_10m',count(*) FROM history WHERE kind IN ('travel','supply_travel','food_travel') AND created_at>:t-600
+ UNION ALL SELECT 'results_10m',count(*) FROM history WHERE kind IN ('source_completed','build_completed','repair_paid','tool_repaired','harvest','dig','sow','water','cook','gather','eating') AND created_at>:t-600
+ UNION ALL SELECT 'work_started_10m',count(*) FROM history WHERE kind IN ('source','build','repair') AND created_at>:t-600
+ UNION ALL SELECT 'active_seconds',coalesce(sum(worked_seconds),0) FROM world_source_work WHERE active_key IS NOT NULL
+ UNION ALL SELECT 'completed_batches',count(*) FROM world_source_work WHERE status='completed'
+ UNION ALL SELECT 'arrival_followed_by_work_10m',count(*) FROM history h WHERE kind IN ('source','build','repair','tool_repaired','cook','dig','harvest') AND h.created_at>:t-600 AND EXISTS (SELECT 1 FROM history z WHERE z.user_id=h.user_id AND z.kind IN ('travel','food_travel') AND z.created_at BETWEEN h.created_at-240 AND h.created_at-1)
+ UNION ALL SELECT 'cook_then_blocked_24h',count(*) FROM history h WHERE kind='blocked' AND (SELECT z.kind FROM history z WHERE z.user_id=h.user_id AND z.created_at<h.created_at AND z.kind NOT IN ('dose','needs_help','resumed') ORDER BY z.created_at DESC LIMIT 1)='cook'
  UNION ALL SELECT 'readonly', (current_setting('transaction_read_only')='on')::int
  UNION ALL SELECT 'pg16', (current_setting('server_version_num')::int/10000=16)::int
  UNION ALL SELECT 'game_hour',extract(hour from to_timestamp(game))::int FROM clock
