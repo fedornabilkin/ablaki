@@ -61,7 +61,7 @@ use yii\db\Query;
             } finally { $privacy->rollBack(); }
             $turn=$db->beginTransaction();
             try {
-                $db->createCommand()->update('world_presence',['walk_started_at'=>time()-4,'walk_arrives_at'=>time()+3],['user_id'=>$user])->execute();
+                $db->createCommand()->update('world_presence',['walk_started_at'=>Clock::$at-4,'walk_arrives_at'=>Clock::$at+3],['user_id'=>$user])->execute();
                 $reverse=$service->visit($user,$mine,17,false)['current'];
                 $return=$view();
                 economyCheck(count($return)===1 && $return[0]['at']===[$mine,0,0]
