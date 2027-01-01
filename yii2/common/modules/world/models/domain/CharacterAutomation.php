@@ -12,7 +12,7 @@ final class CharacterAutomation
 {
     private const PERIOD = 30;
     public const JOB = 'world.automation.tick';
-    private const FOOD_ACTIONS = ['dig','sow','water','mulch','harvest','cancel','cook','make_seeds','fetch_harvest','buy_supplies','buy_meal','make_shovel'];
+    private const FOOD_ACTIONS = ['dig','sow','water','mulch','harvest','cancel','cook','make_seeds','fetch_harvest','buy_supplies','buy_meal','stock_kitchen','make_shovel'];
     private const WITHOUT_TASK = ['idle','rest','lunch','waiting_food','food_recovery','crop_growing','waiting_materials','missing_tool','blocked'];
     // Travel, digging, sowing, harvesting and completed batches already publish their own domain events.
     private const CHRONICLE_ACTIONS = ['eating','buy_meal','buy_supplies','fetch_harvest','cook','make_seeds','make_shovel',
@@ -174,6 +174,15 @@ final class CharacterAutomation
         }
         if ($schedule === 'rest') return ['rest',null];
         if ($schedule === 'shift' && $member['username'] === 'bot') {
+            if ($stock && !$hungry && !(new Query())->from('world_crop_cycle')->where(['owner_user_id'=>$user,'closed_at'=>null])->exists($db)) {
+                try {
+                    $delivery = $db->transaction(fn() => (new CanteenSupply($db))->step($user,$op));
+                    if ($delivery) return $delivery;
+                } catch (GameError|HttpException $e) {
+                    if (($e instanceof GameError ? $e->status : $e->statusCode) >= 500) throw $e;
+                    // A blocked optional sale must not prevent ordinary work.
+                }
+            }
             $farm = (new AutomationFood($db,$user,$op,$stock))->plan((int)$member['starter_site_id'],$food,false,true);
             if ($farm && $farm[0] !== 'crop_growing') return $farm;
         }

@@ -195,6 +195,7 @@ try {
                 'a missing cookfire and empty wallet report the food deadlock once');
             $db->createCommand()->update('persone',['credit'=>'20.0000'],['user_id'=>$freshUser])->execute();
             $canteen = (int)NpcCanteen::place($db)['id'];
+            (require __DIR__."/fixtures/prepared-serving.php")($db);
             $walk = $presence->visit($freshUser,$canteen,$presence->current($freshUser)['revision'],false,true)['current'];
             Clock::$at = max(Clock::$at+30,($walk['journey']['arrives_at'] ?? 0)+1);
             $bought = $tick();

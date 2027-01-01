@@ -158,7 +158,7 @@ final class WorldFood
         $meal = self::mealWindow(null, $db); $current = $meal['current'];
         $used = $current && self::events($db, $user)->andWhere(['kind' => 'food:kitchen:' . $current['code']])
             ->andWhere(['>=', 'created_at', $current['starts_at']])->andWhere(['<', 'created_at', $current['ends_at']])->exists($db);
-        return ['node_id' => $node, 'meal' => $meal, 'meal_used' => (bool)$used, 'offer' => NpcCanteen::offer($db, $node), 'elixir_offer' => AutomationElixir::offer($db, $node), 'health' => self::state($db, $user), 'server_time' => time()];
+        return ['node_id' => $node, 'meal' => $meal, 'meal_used' => (bool)$used, 'elixir_offer' => AutomationElixir::offer($db, $node), 'health' => self::state($db, $user), 'server_time' => time()] + NpcCanteen::menu($db,$node,$user);
     }
     public static function consume(Connection $db, int $user, string $code, int $expected, string $operation, ?int $kitchen = null, ?array $purchase = null): array
     {
@@ -177,7 +177,7 @@ final class WorldFood
         if (!$item) throw new GameError('FOOD_UNAVAILABLE', 'Это блюдо временно недоступно.', 409);
         if ($purchase !== null) {
             if (!$meal) throw new GameError('KITCHEN_UNAVAILABLE', 'Выберите общественную столовую.', 422);
-            NpcCanteen::pay($db, $user, $meal, $code, $purchase, $operation);
+            $serving = NpcCanteen::pay($db, $user, $meal, $code, $purchase, $operation);
         } else {
             $store = new CraftStorage($db); $store->operationId = $operation; $store->move($user, $item, -1);
         }
@@ -188,6 +188,6 @@ final class WorldFood
         $db->createCommand()->insert('craft_event', ['user_id' => $user, 'action' => 'food', 'item_id' => $item['id'], 'quantity' => 1, 'credit_change' => 0, 'created_at' => time()])->execute();
         return ['health' => $result, 'restored_hp' => $result['hp'] - $state['hp'], 'food_name' => $food['name'], 'consumed_quantity' => 1, 'paid_cr' => $purchase['unit_price'] ?? null,
             'message' => $over ? 'Слишком много одинаковой еды: пищевое расстройство, −4 HP. Следите за разнообразием блюд.' : 'Порция съедена.']
-            + WorldChanges::affected($kitchen ? [$kitchen] : []);
+            + (isset($serving) ? ['serving'=>$serving] : []) + WorldChanges::affected($kitchen ? [$kitchen] : []);
     }
 }

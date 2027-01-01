@@ -9,7 +9,7 @@ use yii\db\{Connection, Query};
 
 final class NpcCanteen
 {
-    private const DISH = 'world-cooked-carrot';
+    public const DISH = 'world-cooked-carrot';
 
     /** Reuse a public field kitchen belonging to the configured bot at its camp. */
     public static function place(Connection $db): ?array
@@ -25,7 +25,7 @@ final class NpcCanteen
     }
 
     /** One prepared serving, eaten at the counter. Its price follows the published food catalog. */
-    public static function offer(Connection $db, int $node): ?array
+    public static function catalog(Connection $db, int $node): ?array
     {
         $place = self::place($db);
         if (!$place || (int)$place['id'] !== $node || !NodeAvailability::activePath($db, $node) || !WalletSchema::ready($db)) return null;
@@ -38,8 +38,24 @@ final class NpcCanteen
         return ['code' => self::DISH, 'name' => $dish['name'], 'unit_price' => $price->decimal(), 'restore_hp' => (int)$dish['restore_health']];
     }
 
+    public static function menu(Connection $db, int $node, ?int $buyer = null): array
+    {
+        $offer = self::catalog($db,$node);
+        $supply = new CanteenSupply($db);
+        if (!$offer || !$supply->ready()) return ['offer'=>$offer];
+        $place = self::place($db);
+        $stock = $supply->stock($place);
+        $own = $buyer === (int)$place['owner_user_id'];
+        return ['offer'=>$stock['available'] && !$own ? $offer : null, 'servings'=>$stock + ['own'=>$own]];
+    }
+
+    public static function offer(Connection $db, int $node): ?array
+    {
+        return self::menu($db,$node)['offer'];
+    }
+
     /** Called under the food command's player and registry locks. */
-    public static function pay(Connection $db, int $user, array $meal, string $code, array $purchase, string $operation): void
+    public static function pay(Connection $db, int $user, array $meal, string $code, array $purchase, string $operation): ?array
     {
         $offer = $meal['offer'];
         if (!$offer || $offer['code'] !== $code || $offer['unit_price'] !== $purchase['unit_price'] || $meal['meal']['current']['starts_at'] !== $purchase['starts_at']) {
@@ -48,7 +64,24 @@ final class NpcCanteen
         $price = Money::parse($offer['unit_price']);
         $balance = (new Query())->select('credit')->from('persone')->where(['user_id' => $user])->scalar($db);
         if ($balance === false || Money::parse((string)$balance)->compare($price) < 0) throw new GameError('INSUFFICIENT_CREDIT', 'На порцию не хватает кредитов.', 409);
-        (new TreasuryLedger($db))->receivePersonalPayment($user, $meal['node_id'], $price, $operation, 'Питание в столовой — ' . $offer['name'], 'meal_purchase');
+        $node = $meal['node_id'];
+        $place = self::place($db);
+        if (!$place || (int)$place['id'] !== $node || (int)$place['owner_user_id'] === $user) {
+            throw new GameError('MEAL_OFFER_CHANGED','Нельзя купить собственную порцию.',409);
+        }
+        $supply = new CanteenSupply($db);
+        $budget = static fn() => (new EconomyHierarchy($db))->accounts($node)['budget'] ?? null;
+        $before = $supply->ready() ? $budget() : null;
+        $transfer = (new TreasuryLedger($db))->receivePersonalPayment($user, $meal['node_id'], $price, $operation, 'Питание в столовой — ' . $offer['name'], 'meal_purchase');
+        if (!$supply->ready()) return null;
+        $after = $budget();
+        $net = Money::parse('0');
+        if ($before && $after && $before['id'] === $after['id']) {
+            $delta = Money::parse((string)$after['amount'])->subtract(Money::parse((string)$before['amount']));
+            if (!$delta->isNegative()) $net = $delta->compare($price) > 0 ? $price : $delta;
+        }
+        $item = (int)(new Query())->select('id')->from('craft_item')->where(['code'=>$code,'active'=>1])->scalar($db);
+        return $supply->take($place,$item,$operation,$transfer,$price,$net);
     }
 
     public static function announce(Connection $db): void

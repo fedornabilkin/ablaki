@@ -284,6 +284,7 @@ case "$1" in
   symbolic-ref) echo test ;;
   ls-files)
     printf '.installer\0'
+    if [[ -f yii2/console/world-migrations/m270101_160000_canteen_lots.php ]]; then printf 'yii2/console/world-migrations/m270101_160000_canteen_lots.php\0'; fi
     if [[ -f yii2/console/world-migrations/m261231_120000_walk_path.php ]]; then printf 'yii2/console/world-migrations/m261231_120000_walk_path.php\0'; fi
     if [[ -f yii2/console/world-migrations/m261230_191000_voluntary_discard.php ]]; then printf 'yii2/console/world-migrations/m261230_191000_voluntary_discard.php\0'; fi
     if [[ -f yii2/console/world-migrations/m261229_080000_camp_survey.php ]]; then printf 'yii2/console/world-migrations/m261229_080000_camp_survey.php\0'; fi
@@ -326,11 +327,12 @@ case "$*" in
     [[ "$*" == *'-e TELEGRAM_AUTH_INSTALL=confirmed-test-checkout '* && "$TEST_WORLD_FAIL" != catalog_telegram_error ]] ;;
   *'release/migration-status') [[ "$TEST_WORLD_FAIL" != catalog_pending ]] ;;
   *'release/test-survey-grants apply') [[ "$TEST_WORLD_FAIL" != grants_failed ]] ;;
+  *'release/test-canteen-lots') [[ "$TEST_WORLD_FAIL" != canteen_error ]] ;;
   *'release/test-walk-path') [[ "$TEST_WORLD_FAIL" != walkpath_error ]] ;;
   *'release/test-discard') [[ "$TEST_WORLD_FAIL" != discard_error ]] ;;
   *'release/test-camp-survey') [[ "$TEST_WORLD_FAIL" != survey_error ]] ;;
   *'release/test-state')
-    [[ "$TEST_WORLD_FAIL" != state && "$TEST_WORLD_FAIL" != walkpath_unready && "$TEST_WORLD_FAIL" != discard_unready && "$TEST_WORLD_FAIL" != survey_unready && "$TEST_WORLD_FAIL" != grants_unready && "$TEST_WORLD_FAIL" != catalog_unready ]] || exit 2
+    [[ "$TEST_WORLD_FAIL" != state && "$TEST_WORLD_FAIL" != canteen_unready && "$TEST_WORLD_FAIL" != walkpath_unready && "$TEST_WORLD_FAIL" != discard_unready && "$TEST_WORLD_FAIL" != survey_unready && "$TEST_WORLD_FAIL" != grants_unready && "$TEST_WORLD_FAIL" != catalog_unready ]] || exit 2
     echo '{"ready":true,"schema":44,"profile":5}' ;;
   *'release/test-install')
     [[ -e "$TEST_DEPLOY_ROOT/world-activation.pending" ]]
@@ -372,7 +374,7 @@ done
 MOCK
 chmod +x "$test_root/world-bin/"*
 export PATH="$test_root/world-bin:$PATH"
-for scenario in cold warm grants_ok grants_unready grants_changed grants_failed walkpath_ok walkpath_changed walkpath_error walkpath_unready discard_ok discard_changed discard_error discard_unready survey_ok survey_changed survey_error survey_unready relief relief_cold resume catalog_verified catalog_unready catalog_pending catalog_telegram_error catalog_changed changed profile_changed setup handlers worker label lock state profile npc http vendor_patch vendor_changed; do
+for scenario in cold warm grants_ok grants_unready grants_changed grants_failed canteen_ok canteen_changed canteen_error canteen_unready walkpath_ok walkpath_changed walkpath_error walkpath_unready discard_ok discard_changed discard_error discard_unready survey_ok survey_changed survey_error survey_unready relief relief_cold resume catalog_verified catalog_unready catalog_pending catalog_telegram_error catalog_changed changed profile_changed setup handlers worker label lock state profile npc http vendor_patch vendor_changed; do
   TEST_WORLD_FAIL=$scenario
   TEST_REPO="$test_root/world-$scenario/repo"
   TEST_DEPLOY_ROOT="$test_root/world-$scenario/deploy"
@@ -401,6 +403,10 @@ for scenario in cold warm grants_ok grants_unready grants_changed grants_failed 
   sha256sum "$TEST_REPO/yii2/common/modules/world/data/economy/closed-test-v1.json" | cut -d' ' -f1 > "$TEST_DEPLOY_ROOT/world-profile.sha256"
   case "$scenario" in
     cold|setup|handlers|worker|profile) rm "$TEST_DEPLOY_ROOT/world-installation.sha256" ;;
+    canteen_*)
+      mkdir -p "$TEST_DEPLOY_ROOT/postgresql16" "$TEST_REPO/yii2/console/world-migrations"
+      touch "$TEST_DEPLOY_ROOT/postgresql16/active" "$TEST_REPO/yii2/console/world-migrations/m270101_160000_canteen_lots.php"
+      if [[ "$scenario" = canteen_changed ]]; then echo changed >> "$TEST_REPO/.installer"; fi ;;
     walkpath_*)
       mkdir -p "$TEST_DEPLOY_ROOT/postgresql16" "$TEST_REPO/yii2/console/world-migrations"
       touch "$TEST_DEPLOY_ROOT/postgresql16/active" "$TEST_REPO/yii2/console/world-migrations/m261231_120000_walk_path.php"
@@ -429,6 +435,7 @@ for scenario in cold warm grants_ok grants_unready grants_changed grants_failed 
   status=0
   base=''
   if [[ "$scenario" = grants_* ]]; then base=77b52ce99250788378fa0e6d3d866a777ebf740f; fi
+  if [[ "$scenario" = canteen_* ]]; then base=72c0357e495054cdb282310f5351f68e5ed42aea; fi
   if [[ "$scenario" = walkpath_* ]]; then base=8de748fdd322b1299f8961a028df1b8796ca98e4; fi
   if [[ "$scenario" = discard_* ]]; then base=50314e2961d5b53a2b30988a7e319fe76e749962; fi
   if [[ "$scenario" = survey_* ]]; then base=249897ff20f1f0cbff928d3edce3347629126ee8; fi
@@ -451,6 +458,20 @@ for scenario in cold warm grants_ok grants_unready grants_changed grants_failed 
       elif grep -q 'release/test-survey-grants' "$TEST_LOG"; then exit 1; fi
       cmp "$TEST_REPO/.env" "$TEST_REPO/env-before"
       if grep -Eq 'release/test-install|compose stop|docker stop|release/test-terrain|release/test-camp-survey' "$TEST_LOG"; then exit 1; fi ;;
+    canteen_*)
+      if [[ "$scenario" = canteen_ok ]]; then
+        [[ "$status" = 0 ]]
+        grep -q 'READY ' "$TEST_REPO/output.log"
+      else
+        [[ "$status" != 0 && ! -e "$TEST_DEPLOY_ROOT/world-activation.pending" ]]
+      fi
+      if [[ "$scenario" = canteen_changed ]]; then
+        ! grep -q 'release/test-canteen-lots' "$TEST_LOG"
+      else
+        [[ "$(grep -c 'release/test-canteen-lots' "$TEST_LOG")" = 1 ]]
+      fi
+      cmp "$TEST_REPO/.env" "$TEST_REPO/env-before"
+      ! grep -Eq 'release/test-install|compose stop|docker stop|release/test-terrain|release/test-worker' "$TEST_LOG" ;;
     walkpath_*)
       if [[ "$scenario" = walkpath_ok ]]; then
         [[ "$status" = 0 ]]

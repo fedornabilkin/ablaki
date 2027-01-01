@@ -27,6 +27,14 @@ switch ($argv[1] ?? '') {
             $db->createCommand()->createTable('user', ['id' => 'integer NOT NULL PRIMARY KEY'])->execute();
         }
         break;
+    case 'old-canteen':
+        $db->createCommand('CREATE TABLE craft_inventory (id INTEGER PRIMARY KEY, item_quantity INTEGER)')->execute();
+        $db->createCommand()->insert('craft_inventory',['id'=>1,'item_quantity'=>3])->execute();
+        break;
+    case 'read-canteen':
+        echo json_encode([(int)(new yii\db\Query())->from('craft_inventory')->sum('item_quantity',$db),
+            (int)(new yii\db\Query())->from('world_canteen_lot')->count('*',$db)]);
+        break;
     case 'old-walk':
         $db->createCommand('CREATE TABLE world_presence (user_id INTEGER PRIMARY KEY, node_id INTEGER NOT NULL, revision INTEGER, walk_arrives_at BIGINT, walk_to_x_mm BIGINT)')->execute();
         $db->createCommand()->insert('world_presence', ['user_id'=>17, 'node_id'=>1, 'revision'=>9, 'walk_arrives_at'=>2100000000, 'walk_to_x_mm'=>-8000])->execute();

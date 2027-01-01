@@ -806,11 +806,12 @@ echo 'Node-context, single-builder and one-click lodging checks passed.' . PHP_E
             $maintenance = new \common\modules\world\models\domain\NpcMaintenance($db);
             $maintenance->perform(['world_id' => $policy['world_id']], ['owner_user_id' => $npcUser]);
             $newNode = (int)NpcCanteen::place($db)['id'];
-            economyCheck($newNode !== $node && NpcCanteen::offer($db, $newNode) !== null, 'the periodic NPC sweep equips a previously installed camp');
+            economyCheck($newNode !== $node && NpcCanteen::catalog($db, $newNode) !== null, 'the periodic NPC sweep equips a previously installed camp');
         } finally { $previousWorld->rollBack(); }
         Clock::$at = (new DateTimeImmutable('2026-10-23 06:00:00', new DateTimeZone('Europe/Moscow')))->getTimestamp();
         $db->createCommand()->update('world_player_health', ['hp' => 50], ['user_id' => $freshUser])->execute();
         $db->createCommand()->delete('world_health_event', ['user_id' => $freshUser])->execute();
+        (require __DIR__."/fixtures/prepared-serving.php")($db,2);
         $menu = WorldFood::kitchen($db, $freshUser, $node);
         $offer = $menu['offer'];
         $purchase = ['unit_price' => $offer['unit_price'], 'starts_at' => $menu['meal']['current']['starts_at']];

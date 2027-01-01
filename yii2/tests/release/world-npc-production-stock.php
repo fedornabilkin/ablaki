@@ -39,6 +39,7 @@ try {
         return (int)(new Query())->select('id')->from('craft_inventory')->where(['storage_id'=>$storage['id'],
             'slot'=>$plan['grant'][0]['position']])->scalar($db);
     };
+    require __DIR__."/canteen-lots.php";
     $forecast = static fn()=>new NpcProductionStock($db,$policy);
     $waterTarget = static fn()=>$forecast()->target((int)$water->id,['classic-water'=>4]);
     $carrotTarget = static fn()=>$forecast()->target($garden,['world-carrot'=>6],true,true);
