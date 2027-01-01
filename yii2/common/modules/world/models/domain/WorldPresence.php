@@ -129,7 +129,8 @@ final class WorldPresence
     /** Both the view and a fresh command use the same permission-filtered geometry. */
     private function passage(int $user, array $current, array &$route, ?array &$points, ?array &$segments=null): ?int
     {
-        $points = (new WalkPassage($this->db,$user))->path($current,$route,$segments);
+        $points = (new WalkPassage($this->db,$user))->path($current,$route,$segments,$via);
+        if ($via) return $via;
         if ($points === null) return (new YardCrossing($this->db))->barrier($current,$route);
         if (!$points || !isset($this->db->getTableSchema('world_presence')->columns['walk_path_json'])) return 0;
         $distance = WorldWalk::length($points);
@@ -284,9 +285,11 @@ final class WorldPresence
             if ($error->status >= 500) throw $error;
             return null;
         }
-        $centre = (new Query())->from('world_map_cell')->where(['parent_id'=>$yard,'x'=>0,'y'=>0])->all($this->db);
-        $equipment = (new PlacementProvisioner($this->db))->equipmentCells($yard);
-        if (!(new TerritoryCentre($this->db))->binding($map,$camp,$centre,$equipment)) return null;
+        if (($map['plot_kind'] ?? null)!=='campsite') {
+            $centre = (new Query())->from('world_map_cell')->where(['parent_id'=>$yard,'x'=>0,'y'=>0])->all($this->db);
+            $equipment = (new PlacementProvisioner($this->db))->equipmentCells($yard);
+            if (!(new TerritoryCentre($this->db))->binding($map,$camp,$centre,$equipment)) return null;
+        }
         $point = (new WorldWalk($this->db))->anchor($yard);
         $route = WorldWalk::route($current['position'],$point,$yard,false);
         if ($this->passage($user,$current,$route,$points)!==null) return null;

@@ -16,7 +16,7 @@ final class WalkPassage
     public function __construct(private Connection $db, private int $user) {}
 
     /** null = existing straight route, [] = no authorised passage, otherwise an ordered line in millimetres. */
-    public function path(array $current, array $route, ?array &$segments=null): ?array
+    public function path(array $current, array $route, ?array &$segments=null, ?int &$via=null): ?array
     {
         $cellTrip=isset($current['cell']) || isset($route['cell']);
         if (!$current['position'] || !isset($this->db->getTableSchema('world_map_cell')->columns['survey_json'],
@@ -101,6 +101,10 @@ final class WalkPassage
                     $graph=new YardRoute($this->db,$this->user,$this->origins[$camp]);
                     $path=$graph->find($camp,$start,$finish,isset($current['cell']) ? null : ($from===$camp ? $start[0] : $from),
                         isset($route['cell']) ? null : $to,$segments);
+                    // Going up to the common L5 campsite remains an explicit, separately timed
+                    // option between disconnected hubs. Never apply it to an inner room or tile.
+                    if (!$path && !$cellTrip && $start[0]===$from && $finish[0]===$to && $from!==$to
+                        && $graph->connectsToCamp($camp,$from) && $graph->connectsToCamp($camp,$to)) $via=$camp;
                     if (!$path || $path[0]!==$left || end($path)!==$right) return [];
                     return $path;
                 }

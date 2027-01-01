@@ -560,6 +560,14 @@ try {
     economyCheck($departure['phase']==='travel','accepted employment in another city requires travel');
     Clock::$at = $travel->current($freshUser)['journey']['arrives_at'];
     $resumed=$tick();
+    if ($resumed['phase']==='travel') {
+        $last = $travel->current($freshUser)['journey'];
+        economyCheck($last['target_node_id']===(int)$water->id && $last['arrives_at']>Clock::$at
+            && $last['from']===(new \common\modules\world\models\domain\WorldWalk($db))->anchor((int)$water->parent_id),
+            'disconnected canteen and water meet at the common campsite before resuming employment');
+        Clock::$at = $last['arrives_at'];
+        $resumed=$tick();
+    }
     economyCheck(!$resumed['until_at'] && !$resumed['doses'], 'unboosted character starts extracting on arrival');
     economyCheck($resumed['phase']==='source' && $resumed['job_node']===(int)$water->id,'accepted hired extraction resumes ahead of another vacancy ('.$resumed['phase'].', job '.($resumed['job_node'] ?? 0).')');
     economyCheck(\common\modules\world\models\domain\AutomationWork::freePlaces($water,9010)===$rules['source_places']-1,'accepted batch and retained job occupy exactly one place');

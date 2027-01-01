@@ -92,6 +92,20 @@ final class YardRoute
             && (!isset($this->occupied[$key]) || $this->occupied[$key]===$object);
     }
 
+    /** An existing L5 meeting point is a separate trip, never an invented L6 edge.
+     * Only established, open entrances of standard single-tile yards can use it. */
+    public function connectsToCamp(int $camp, int $id): bool
+    {
+        $n=$this->maps[$id] ?? null;
+        if (!$n || $n['map_width']!=5 || $n['map_height']!=5 || $n['map_origin_x']!=-2 || $n['map_origin_y']!=-2
+            || (!$n['position_x'] && !$n['position_y']) || !$this->allows([$id,0,0],$id)) return false;
+        foreach (WalkGeometry::SIDES as [$dx,$dy]) {
+            if ($this->allows([$id,$dx,$dy]) && $this->allows([$id,2*$dx,2*$dy])
+                && isset($this->floor[self::key($camp,$n['position_x']+$dx,$n['position_y']+$dy)])) return true;
+        }
+        return false;
+    }
+
     /** Dijkstra with true millimetre costs across unequal borders. Only endpoints may be occupied. */
     public function find(int $camp, array $from, array $to, ?int $source, ?int $target, ?array &$segments): array
     {

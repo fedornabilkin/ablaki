@@ -116,6 +116,22 @@ use yii\db\Query;
             $set($storage,['node_type'=>'CHEST']);
             economyCheck(($view()[0]['at'] ?? [])===[$water,-3,1], 'storage has a position but no inventory or storage ID on the wire');
         } finally { $display->rollBack(); }
+        $hub=$db->beginTransaction();
+        try {
+            $canteen=$find('canteen');
+            $start($canteen,24);
+            $offer=$service->state($user,$water)['destination'];
+            economyCheck(($offer['via']['node_id'] ?? null)===$camp && $offer['via']['duration_seconds']>0,
+                'unconnected surveyed entrances offer a separate trip to their shared L5 campsite');
+            economyReject(fn()=>$service->visit($user,$water,24,false),'WALK_UNEXPLORED');
+            $cell($water,-1,0,'closed');
+            economyCheck(empty($service->state($user,$water)['destination']['via']),'no alternative through a closed entrance');
+            economyReject(fn()=>$service->step($user,$water,$service->current($user)),'WALK_UNEXPLORED');
+            $cell($water,-1,0);
+            $leg=$service->step($user,$water,$service->current($user))['journey'];
+            economyCheck($leg['target_node_id']===$camp && $leg['arrives_at']===Clock::$at+$offer['via']['duration_seconds'],
+                'autonomy stops at the offered campsite and has to check the second leg separately');
+        } finally { $hub->rollBack(); }
         $indoors=$db->beginTransaction();
         try {
             // An owned L6 confers use of its L7 map without synthesizing ownership rows.
