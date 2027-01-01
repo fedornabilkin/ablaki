@@ -199,6 +199,7 @@ class Build extends Record
             if (Node::updateAllCounters(['revision' => 1], ['id' => $this->parent_id]) !== 1)
                 throw new \RuntimeException('Cancelled build parent update failed.');
         }
+        if ($this->commitment_id) domain\WorkSlot::vacancy((int)$node->id,'build-close:'.$this->id);
         if ($cancel) return;
         if (!$this->isRepair()) (new domain\WorldFinds(self::getDb()))->construction($this);
         if ($this->isRepair()) {
@@ -227,6 +228,7 @@ class Build extends Record
     public function announceHiringIfOpen(string $operation): void
     {
         if (!$this->hasPaidOpening()) return;
+        domain\WorkSlot::vacancy((int)$this->node_id,'opening:'.$operation);
         $this->publishActivity($operation, $this->isRepair() ? 'world.repair.hiring' : 'world.build.hiring',
             ['labor_budget' => Money::parse((string)$this->labor_budget)->decimal()], 'force');
     }

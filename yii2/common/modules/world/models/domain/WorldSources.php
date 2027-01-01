@@ -268,6 +268,10 @@ final class WorldSources
                     if ($db->createCommand()->update('world_source_work', ['status' => 'completed', 'target_storage_id' => (int)$target['id'], 'active_key' => null, 'blocked_code' => null, 'blocked_message' => null, 'completed_at' => time(), 'operation_id' => $delivery], ['id' => $work['id'], 'status' => 'pending'])->execute() !== 1) {
                         throw new \RuntimeException('Source completion write failed.');
                     }
+                    if (isset($definition['employment']) && $db->getTableSchema('world_automation')
+                        && !(new Query())->from('world_automation')->where(['user_id'=>$user,'job_node'=>$node])->exists($db)) {
+                        WorkSlot::vacancy($node,'delivered:'.$work['id']);
+                    }
                     $context = WorldActivity::context($db, $node);
                     if ($db->getTableSchema('world_automation_log')) {
                         $context['diary_user'] = $user;

@@ -475,6 +475,7 @@ try {
     $db->createCommand()->update('world_player_health',['hp'=>100],$key)->execute();
     // Two actual nodes in the same instruction tree, both in need of repair.
     $db->createCommand()->update('world_node',['condition'=>1],['id'=>[$siteId,$forestId]])->execute();
+    require __DIR__.'/automation-vacancy-cases.php';
     $engine->discover();
     economyCheck((new Query())->from('game_job')->where(['type'=>CharacterAutomation::JOB,'owner_user_id'=>$freshUser])->exists($db),'worker discovers an offline player carrying a dose');
     $manualWalk = $db->beginTransaction();

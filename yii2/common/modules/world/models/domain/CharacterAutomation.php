@@ -79,7 +79,7 @@ final class CharacterAutomation
         $names = (new WorldAccessPolicy($user))->nodeNames($db,[...array_column($entries,'node_id'),$state['job_node'] ?? null]);
         return ['enabled'=>true,'doses'=>AutomationElixir::count($db,$user),'dose_seconds'=>$rules['dose_seconds'],'until_at'=>(int)($state['until_at'] ?? 0),
             'phase'=>$state['phase'] ?? 'idle','job_node'=>isset($state['job_node'])?(int)$state['job_node']:null,'job_name'=>$names[$state['job_node'] ?? null] ?? null,'diary'=>array_map(static fn($e)=>[
-                'kind'=>$e['kind'],'facts'=>isset($e['facts_json']) ? json_decode($e['facts_json'],true) : null,'created_at'=>(int)$e['created_at'],'node_id'=>$e['node_id']===null?null:(int)$e['node_id'],'node_name'=>$names[$e['node_id']] ?? null],$entries),'server_time'=>time()];
+                'kind'=>$e['kind'],'facts'=>array_diff_key(json_decode($e['facts_json'] ?? '{}',true) ?: [], ['work'=>true]) ?: null,'created_at'=>(int)$e['created_at'],'node_id'=>$e['node_id']===null?null:(int)$e['node_id'],'node_name'=>$names[$e['node_id']] ?? null],$entries),'server_time'=>time()];
     }
 
     private function schedule(array $rules,int $world,int $now): array
@@ -148,28 +148,7 @@ final class CharacterAutomation
         if (!empty($current['journey'])) {
             return ['travel',$current['journey']['target_node_id'],null];
         }
-        $trial = $this->db->beginTransaction();
-        $level = $trial->level;
-        try {
-            $choice = (new AutomationWork($this->db))->choose($user,$site,$state,$op,$stock);
-            [$phase,$node] = $choice;
-            if ($node && in_array($phase,['source','build','repair','furnishing','chest','tool_repaired'],true)) {
-                $place = Node::findOne($node);
-                $location = $place && $place->status === 'constructing' ? (int)$place->parent_id : $node;
-                if ($presence->timed() && $current['position'] && $current['node_id'] !== $location) {
-                    $trial->rollBack();
-                    $leg = $this->move($user,$location);
-                    return ['travel',$leg['journey']['target_node_id'],null];
-                }
-                $this->move($user,$location);
-            }
-            $trial->commit();
-            return $choice;
-        } catch (\Throwable $error) {
-            if ($trial->level === $level) $trial->rollBack();
-            if ($error instanceof GameError && $error->reason === 'WALK_UNEXPLORED') return ['blocked',null,null];
-            throw $error;
-        }
+        return (new AutomationWork($this->db))->choose($user,$site,$state,$op,$stock,$current);
     }
 
     private function needs(int $user,array $member,array $food,string $schedule,string $op, ?NpcProductionStock $stock): ?array
@@ -226,6 +205,9 @@ final class CharacterAutomation
             'waiting_materials'=>'Для ремонта не хватает материалов. Пополните запас на объекте.',
             'storage_full'=>'Мини-склад заполнен. Персонаж продолжит работу, когда появится место.',
             'storage_missing'=>'Мини-склад недоступен. Персонаж ждёт восстановления склада.',
+            'route_unavailable'=>'Нет прохода к месту работы. Проверьте вход и исследованные клетки.',
+            'work_cooldown'=>'Источник восстанавливается. Персонаж проверит его позднее.',
+            'work_limit'=>'Дневной лимит добычи исчерпан. Персонаж проверит работу в следующий игровой день.',
             'blocked'=>'Персонаж исчерпал доступные варианты работы. Проверьте рабочее место и запасы.',
             'no_lodging'=>'Назначьте кровать в своём укрытии или проверьте свободные места и баланс для общественного ночлега.',
         ];
@@ -364,6 +346,7 @@ final class CharacterAutomation
                         ? (new GroundCleanup($db))->step($user,(int)$member['starter_site_id'],$op,$member['username'] === 'bot',$seen) : null;
                     $choice = $cleanup ?? $this->chooseWork($user,(int)$member['starter_site_id'],$state,$op,$production);
                     [$phase,$node,$step] = $choice;
+                    if ($phase==='travel' && isset($choice[4])) $facts['work']=$choice[4];
                     if (in_array($phase,self::WITHOUT_TASK,true) && !$food['can_eat']) {
                         $foodTask = (new AutomationFood($db,$user,$op,$production))->plan((int)$member['starter_site_id'],$food);
                         if ($foodTask) {
@@ -432,12 +415,19 @@ final class CharacterAutomation
                     $arrival = $this->move($user,$site)['journey']['arrives_at'] ?? null;
                     if ($arrival) $next = min($next,$arrival);
                 }
-                if ($reasons) $this->assistance($world,$member,$seen,implode('+',$reasons),$node,$op);
+                if ($phase==='blocked' && isset($choice[3])) $facts['reason']=$choice[3];
+                if ($phase==='blocked' && empty($state['job_node']) && $state['phase']==='blocked'
+                    && !isset($facts['home_eta']) && !isset($arrival)) {
+                    // Vacancies can wake this actor early. Never delay a shift boundary or a journey.
+                    $delay = min(180, max(self::PERIOD,(int)$state['due_at']-(int)$state['tick_at'])*2);
+                    if ($next===$now+self::PERIOD) $next=min($now+$delay,$boundary,$until ?: PHP_INT_MAX);
+                }
+                if ($reasons) $this->assistance($world,$member,$seen,implode('+',array_unique($reasons)),$node,$op);
                 elseif ($phase === 'idle') $this->assistance($world,$member,$seen,null,$node,$op);
             } elseif (!in_array($phase,['travel','food_travel','supply_travel'],true)) $this->assistance($world,$member,$seen,null,$node,$op);
         }
         $changed = $state['phase'] !== $phase || (int)$state['target_id'] !== (int)$node || (int)$state['step_id'] !== (int)$step;
-        if ($changed || str_starts_with($phase,'yard_') || in_array($phase,self::FOOD_ACTIONS,true) || in_array($phase,['gather','eating','tool_repaired','chest','furnishing'],true)) {
+        if ($changed || isset($facts['work']) || str_starts_with($phase,'yard_') || in_array($phase,self::FOOD_ACTIONS,true) || in_array($phase,['gather','eating','tool_repaired','chest','furnishing'],true)) {
             self::log($db,$world,$user,$phase,$node,null,$facts);
             if (in_array($phase,self::CHRONICLE_ACTIONS,true) || ($phase === 'rest' && ($facts['reason'] ?? '') === 'at_lodging')) {
                 $place = $node ?: (new WorldPresence($db))->current($user)['node_id'] ?: (int)$member['starter_site_id'];
