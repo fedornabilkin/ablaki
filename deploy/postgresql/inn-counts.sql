@@ -39,12 +39,18 @@ WITH cfg AS (
    AND j.business_key=concat_ws(':',:w,u.id,'due',coalesce(s.tick_at,:t/30),coalesce(s.due_at,0))
  WHERE m.world_id=:w
 ), history AS (
- SELECT l.kind,l.user_id,l.created_at,l.facts_json::jsonb->>'reason' reason,n.code='npc-bot-inn' inn
+ SELECT l.id,l.kind,l.user_id,l.created_at,l.facts_json::jsonb->>'reason' reason,n.code='npc-bot-inn' inn
  FROM world_automation_log l LEFT JOIN world_node n ON n.id=l.node_id
  WHERE l.world_id=:w AND l.created_at BETWEEN :t-86400 AND :t
 ), acts AS (
  SELECT event_type,occurred_at FROM world_activity a JOIN world_node n ON a.node_id=n.id
  WHERE a.world_id=:w AND a.scope='object' AND n.code='npc-bot-inn' AND occurred_at BETWEEN :t-86400 AND :t
+), waiting AS (
+ SELECT a.phase, a.tick_at, a.step_id,
+ (SELECT CASE WHEN z.kind='needs_help' AND z.reason ~ '^[a-z_+]{2,62}$' THEN replace(z.reason,'+','_') END
+   FROM history z WHERE z.user_id=a.user_id AND z.kind IN ('needs_help','resumed','manual')
+   ORDER BY z.id DESC LIMIT 1) AS help
+ FROM actors a WHERE eligible AND NOT recent
 ), metrics AS (
  SELECT 'players' k,count(*) v FROM actors WHERE NOT bot
  UNION ALL SELECT 'inn_players',count(*) FROM actors WHERE inn AND NOT moving AND NOT bot
@@ -66,6 +72,12 @@ WITH cfg AS (
  UNION ALL SELECT 'inn_arrived_1h',count(*) FROM actors WHERE inn AND walk_arrives_at BETWEEN :t-3600 AND :t
  UNION ALL SELECT 'inn_stationary_6h',count(*) FROM actors WHERE inn AND walk_arrives_at<:t-21600
  UNION ALL SELECT 'inn_work',count(*) FROM actors WHERE inn AND NOT moving AND step_id IS NOT NULL
+ UNION ALL SELECT 'offline_phase_'||phase,count(*) FROM waiting WHERE phase ~ '^[a-z_]{2,35}$' GROUP BY phase
+ UNION ALL SELECT 'offline_help_'||help,count(*) FROM waiting WHERE help IS NOT NULL GROUP BY help
+ UNION ALL SELECT 'offline_step',count(*) FROM waiting WHERE step_id IS NOT NULL
+ UNION ALL SELECT 'offline_tick_4m',count(*) FROM waiting WHERE tick_at>:t-240
+ UNION ALL SELECT 'autonomous_starts_1h',count(*) FROM history WHERE kind IN ('source','build','repair') AND created_at>:t-3600
+ UNION ALL SELECT 'autonomous_results_1h',count(*) FROM history WHERE kind IN ('source_completed','build_completed','harvest','cook','eating') AND created_at>:t-3600
  UNION ALL SELECT 'eligible_offline',count(*) FROM actors WHERE eligible AND NOT recent
  UNION ALL SELECT 'offline_overdue_2m',count(*) FROM actors WHERE eligible AND NOT recent AND coalesce(due_at,0)<:t-120
  UNION ALL SELECT 'offline_overdue_10m',count(*) FROM actors WHERE eligible AND NOT recent AND coalesce(due_at,0)<:t-600
