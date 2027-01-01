@@ -12,11 +12,11 @@ final class CharacterAutomation
 {
     private const PERIOD = 30;
     public const JOB = 'world.automation.tick';
-    private const FOOD_ACTIONS = ['dig','sow','water','harvest','cancel','cook','make_seeds','fetch_harvest','buy_supplies','buy_meal','make_shovel'];
+    private const FOOD_ACTIONS = ['dig','sow','water','mulch','harvest','cancel','cook','make_seeds','fetch_harvest','buy_supplies','buy_meal','make_shovel'];
     private const WITHOUT_TASK = ['idle','rest','lunch','waiting_food','food_recovery','crop_growing','waiting_materials','missing_tool','blocked'];
     // Travel, digging, sowing, harvesting and completed batches already publish their own domain events.
     private const CHRONICLE_ACTIONS = ['eating','buy_meal','buy_supplies','fetch_harvest','cook','make_seeds','make_shovel',
-        'water','cancel','source','build','repair','tool_repaired','furnishing','chest'];
+        'water','mulch','cancel','source','build','repair','tool_repaired','furnishing','chest'];
     // An event type acquires a scope, predicate and priority when its handler is implemented.
     public const EVENT_RULES = ['fire'=>null,'flood'=>null,'conversation'=>null,'caravan'=>null,'festival'=>null];
 

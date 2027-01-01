@@ -51,7 +51,7 @@ final class AutomationFood
     {
         $result = $this->attempt($action, $bed, fn() => $this->garden->tend($this->user, $action,
             ['bed_id' => $bed, 'top_up' => true] + $input, $this->operation));
-        if ($result && $result[0] === $action && in_array($action, ['sow','water'], true)) {
+        if ($result && $result[0] === $action && in_array($action, ['sow','water','mulch'], true)) {
             $cycle = $this->garden->inspect($this->user, $bed)['cycle'];
             $result[] = min($cycle['ready_at'], $cycle['water_due_at'] ?? PHP_INT_MAX);
         }
@@ -96,28 +96,15 @@ final class AutomationFood
     private function supplies(array $missing, bool $buy = false): ?array
     {
         if (!$missing) return null;
-        $lots = (new Query())->select(['i.id','s.node_id','d.code','i.item_quantity'])->from(['i'=>'craft_inventory'])
-            ->innerJoin(['s'=>'craft_storage'], 's.id=i.storage_id')->innerJoin(['d'=>'craft_item'], 'd.id=i.item_id')
-            ->where(['s.owner_user_id'=>$this->user, 's.kind'=>'stockpile', 's.status'=>'active', 'd.code'=>array_keys($missing)])
-            ->andWhere(['>','i.item_quantity',0])->orderBy(['i.id'=>SORT_ASC])->all($this->db);
         $harvest = new GardenHarvest($this->db, $this->flags);
-        foreach ($lots as $lot) {
-            $quantity = min((int)$lot['item_quantity'], $missing[$lot['code']]);
-            $result = $this->attempt('fetch_harvest', (int)$lot['node_id'],
-                fn() => $harvest->withdraw($this->user, (int)$lot['node_id'], (int)$lot['id'], $quantity, $this->operation));
-            if ($result) return $result;
-        }
-        if ($buy) {
-            $offers = (new Query())->select(['i.id','s.node_id','d.code','i.item_quantity'])->from(['i'=>'craft_inventory'])
-                ->innerJoin(['s'=>'craft_storage'],'s.id=i.storage_id')->innerJoin(['d'=>'craft_item'],'d.id=i.item_id')
-                ->innerJoin(['l'=>'world_harvest_lot'],'l.inventory_id=i.id')
-                ->where(['s.status'=>'active','s.kind'=>'stockpile','d.code'=>array_keys($missing)])
-                ->andWhere(['>','l.price',0])->andWhere(['>','i.item_quantity',0])->andWhere(['<>','s.owner_user_id',$this->user])
-                ->orderBy(['l.price'=>SORT_ASC,'i.id'=>SORT_ASC])->all($this->db);
-            foreach ($offers as $lot) {
-                $node = (int)$lot['node_id'];
-                $quantity = min((int)$lot['item_quantity'], $missing[$lot['code']]);
-                $result = $this->attempt('buy_supplies',$node,fn() => $harvest->buy($this->user,$node,(int)$lot['id'],$quantity,$this->operation));
+        foreach ($buy ? [false,true] : [false] as $purchase) {
+            foreach ($harvest->supplyLots($this->user, array_keys($missing), $purchase) as $lot) {
+                $node = $lot['node_id'];
+                $quantity = min($lot['available'], $missing[$lot['code']]);
+                if ($quantity < 1) continue;
+                $result = $purchase
+                    ? $this->attempt('buy_supplies',$node,fn() => $harvest->buy($this->user,$node,$lot['id'],$quantity,$this->operation))
+                    : $this->attempt('fetch_harvest',$node,fn() => $harvest->withdraw($this->user,$node,$lot['id'],$quantity,$this->operation));
                 if ($result) return $result;
             }
         }
@@ -188,6 +175,8 @@ final class AutomationFood
             $cycle = $state['cycle'];
             if (!isset($crops[$cycle['crop_revision_id']])) continue;
             $action = ['needs_water'=>'water','ripe'=>'harvest','expired'=>'cancel'][$cycle['state']] ?? null;
+            // Only spend existing fibre on the owner's eligible cycle. No purchases or extra trip on failure.
+            if ($action === 'water' && isset($cycle['mulch_fibre']) && ($result = $this->tend('mulch', $bed))) return $result;
             if ($action && ($result = $this->tend($action, $bed))) return $result;
             $crop = $crops[$cycle['crop_revision_id']];
             if ($action === 'water' && $crop['water'] && ($result = $this->supplies([$crop['water']=>(int)$crop['water_quantity']], true))) return $result;

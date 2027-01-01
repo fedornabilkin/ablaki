@@ -46,7 +46,7 @@ final class AbsenceSummary
             elseif (in_array($row['kind'], ['source_completed', 'build_completed', 'tool_repaired', 'furnishing', 'chest'], true)) $work += $n;
             elseif (in_array($row['kind'], ['eating','buy_meal'], true)) $meals += $n;
             elseif ($row['kind'] === 'gather') $supplies += $n;
-            elseif (in_array($row['kind'], ['dig', 'sow', 'water', 'harvest', 'cook', 'make_seeds', 'fetch_harvest'], true)) $garden += $n;
+            elseif (in_array($row['kind'], ['dig', 'sow', 'water', 'mulch', 'harvest', 'cook', 'make_seeds', 'fetch_harvest'], true)) $garden += $n;
             elseif ($row['kind'] === 'world.item.found') $finds += $n;
             elseif ($row['kind'] === 'world.item.left') $left += $n;
             elseif ($row['kind'] === 'world.item.lost') $lost += $n;
