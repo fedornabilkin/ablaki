@@ -103,7 +103,9 @@ WITH cfg AS (
  JOIN world_template t ON t.id=n.template_id AND t.code='field-kitchen'
  WHERE p.enabled=1 AND p.world_id=:w AND n.status='active' AND n.condition>0 AND n.visibility='public'
 ), terms AS (
- SELECT (p.config_json::jsonb#>>'{items,world-cooked-carrot,sale_price_cr}')::numeric dinner
+ SELECT (p.config_json::jsonb#>>'{items,world-cooked-carrot,sale_price_cr}')::numeric dinner,
+   (p.config_json::jsonb#>>'{recipes,world-cooked-carrot,ingredients,world-carrot}')::int roots,
+   (p.config_json::jsonb#>>'{recipes,starter-carrot-seeds,ingredients,world-carrot}')::int seed_roots
  FROM world_economy_current c JOIN world_economy_profile p ON p.id=c.profile_id WHERE c.id=1
 ), public_supply AS (
  -- Public, active stockpiles only. This is an upper bound before any walk,
@@ -145,6 +147,17 @@ WITH cfg AS (
  UNION ALL SELECT 'resident_count',count(*) FROM actors WHERE eligible
  UNION ALL SELECT 'no_assigned_lodging',count(*) FROM actors a LEFT JOIN shelter_assignments s ON s.user_id=a.user_id WHERE a.eligible AND s.assigned IS NULL
  UNION ALL SELECT 'canteen_objects',kitchens FROM local_canteen
+ UNION ALL SELECT 'npc_meal_deficit_units',coalesce(sum(greatest(0,round((t.dinner-p.credit)*10000))),0)
+   FROM waiting w JOIN persone p ON p.user_id=w.user_id CROSS JOIN terms t WHERE w.bot AND t.dinner>0
+ UNION ALL SELECT 'npc_night_deficit_units',coalesce(sum(greatest(0,round((1-p.credit)*10000))),0)
+   FROM waiting w JOIN persone p ON p.user_id=w.user_id WHERE w.bot
+ UNION ALL SELECT 'recipe_roots',coalesce(max(roots),0) FROM terms
+ UNION ALL SELECT 'recipe_seed_roots',coalesce(max(seed_roots),0) FROM terms
+ UNION ALL SELECT 'crop_'||kind,value FROM (
+   SELECT r.seed_quantity seeds,r.water_quantity water,r.yield_quantity harvest,r.grow_seconds grow,r.water_interval_seconds gap
+   FROM world_crop_revision r JOIN craft_item i ON i.id=r.yield_item_id AND i.code='world-carrot'
+   WHERE r.status='published' ORDER BY r.id DESC LIMIT 1
+ ) z CROSS JOIN LATERAL (VALUES ('seeds',seeds),('water',water),('harvest',harvest),('grow',grow),('gap',gap)) a(kind,value)
  UNION ALL SELECT 'dinner_priced',count(*) FROM terms WHERE dinner>0
  UNION ALL SELECT 'npc_dinner_budget_block',count(*) FROM waiting w JOIN persone p ON p.user_id=w.user_id CROSS JOIN terms t
    WHERE w.bot AND t.dinner>0 AND p.credit<t.dinner
