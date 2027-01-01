@@ -107,6 +107,18 @@ WITH cfg AS (
    (p.config_json::jsonb#>>'{recipes,world-cooked-carrot,ingredients,world-carrot}')::int roots,
    (p.config_json::jsonb#>>'{recipes,starter-carrot-seeds,ingredients,world-carrot}')::int seed_roots
  FROM world_economy_current c JOIN world_economy_profile p ON p.id=c.profile_id WHERE c.id=1
+), sowing AS (
+ SELECT coalesce((r.config_json::jsonb#>>'{fees,sow}')::numeric,0) sow,
+    coalesce((r.config_json::jsonb#>>'{fees,water}')::numeric,0) water,
+    coalesce((r.config_json::jsonb#>>'{fees,harvest}')::numeric,0) harvest,
+    coalesce((r.config_json::jsonb#>>'{fees,dig}')::numeric,0) dig
+ FROM world_crop_revision r JOIN craft_item i ON i.id=r.yield_item_id AND i.code='world-carrot'
+ WHERE r.status='published' ORDER BY r.id DESC LIMIT 1
+), supply_money AS (
+ SELECT greatest(0, a.amount-a.reserved) AS free, s.*
+ FROM world_npc_policy p JOIN world_node n ON n.parent_id=p.site_node_id AND n.code='npc-bot-garden' AND n.owner_user_id=p.bot_user_id
+ JOIN economy_subject b ON b.node_id=n.id JOIN economy_account a ON a.subject_id=b.id AND a.role='budget' AND a.currency='Cr'
+ CROSS JOIN sowing s WHERE p.world_id=:w AND p.enabled=1 AND n.status='active'
 ), public_supply AS (
  -- Public, active stockpiles only. This is an upper bound before any walk,
  -- reservation or personal purchase. Never equate a price with physical food.
@@ -158,6 +170,21 @@ WITH cfg AS (
    FROM world_crop_revision r JOIN craft_item i ON i.id=r.yield_item_id AND i.code='world-carrot'
    WHERE r.status='published' ORDER BY r.id DESC LIMIT 1
  ) z CROSS JOIN LATERAL (VALUES ('seeds',seeds),('water',water),('harvest',harvest),('grow',grow),('gap',gap)) a(kind,value)
+ UNION ALL SELECT 'kitchen_available',count(*) FROM world_canteen_lot l CROSS JOIN clock c
+   WHERE l.world_id=:w AND l.state='ready' AND l.remaining=1 AND l.expires_game_at>c.game
+ UNION ALL SELECT 'kitchen_in_transit',count(*) FROM world_canteen_lot l CROSS JOIN clock c
+   WHERE l.world_id=:w AND l.state='carried' AND l.remaining=1 AND l.expires_game_at>c.game
+ UNION ALL SELECT 'kitchen_paid',count(*) FROM world_canteen_lot l JOIN economy_transfer t ON t.id=l.transfer_id
+   AND t.operation_id=l.sale_op AND t.kind='meal_purchase' AND t.amount=l.paid_cr WHERE l.world_id=:w AND l.state='eaten' AND l.remaining=0
+ UNION ALL SELECT 'freight_open',count(*) FROM world_canteen_freight WHERE world_id=:w AND state='open'
+ UNION ALL SELECT 'garden_checked',count(*) FROM supply_money
+ UNION ALL SELECT 'garden_cycle_units',coalesce(max(round((sow+water+harvest+dig)*10000)),0) FROM supply_money
+ UNION ALL SELECT 'garden_shortfall_units',coalesce(max(greatest(0,round((sow+water+harvest+dig-free)*10000))),0) FROM supply_money
+ UNION ALL SELECT 'garden_two_water',count(*) FROM (
+    SELECT w.user_id FROM waiting w JOIN craft_storage s ON s.owner_user_id=w.user_id AND s.status='active' AND s.kind IN ('backpack','stockpile')
+    JOIN craft_inventory i ON i.storage_id=s.id AND i.user_id=w.user_id AND i.item_quantity>0
+    JOIN craft_item d ON d.id=i.item_id AND d.active=1 AND d.code='classic-water' WHERE w.bot GROUP BY w.user_id HAVING sum(i.item_quantity)>=2
+ ) wet
  UNION ALL SELECT 'dinner_priced',count(*) FROM terms WHERE dinner>0
  UNION ALL SELECT 'npc_dinner_budget_block',count(*) FROM waiting w JOIN persone p ON p.user_id=w.user_id CROSS JOIN terms t
    WHERE w.bot AND t.dinner>0 AND p.credit<t.dinner
