@@ -317,8 +317,27 @@ WITH RECURSIVE cfg AS (
  FROM raw_offer CROSS JOIN fundable WHERE same_day AND base>0 AND available>0 AND incoming>0
 ), cheapest AS (
  SELECT code,qty,price*qty total FROM purchases WHERE available>=qty ORDER BY price*qty,code LIMIT 1
+), npc_entry AS (
+ SELECT n.code, coalesce(a.amount-a.reserved,0) free,
+    coalesce((r.config_json::jsonb#>>'{npc,reward_cr}')::numeric,p.reward_cr) wage,
+    n.owner_user_id=p.bot_user_id managed,n.id
+ FROM world_npc_policy p JOIN world_node n ON n.root_id=p.world_id
+ JOIN world_economy_current e ON e.id=1 JOIN world_economy_profile r ON r.id=e.profile_id
+ LEFT JOIN economy_subject b ON b.node_id=n.id LEFT JOIN economy_account a ON a.subject_id=b.id AND a.role='budget' AND a.currency='Cr'
+ WHERE p.world_id=:w AND p.enabled=1 AND n.status='active' AND n.condition>0
+ AND (n.id=p.city_node_id OR (n.parent_id=p.site_node_id AND n.owner_user_id=p.bot_user_id
+ AND n.settings_json::jsonb->>'npc_role'='source'))
 ), metrics AS (
  SELECT 'players' k,count(*) v FROM actors WHERE NOT bot
+ UNION ALL SELECT 'entry_city_free',coalesce(sum(free*10000),0)::bigint FROM npc_entry n JOIN world_npc_policy p ON n.id=p.city_node_id WHERE managed
+ UNION ALL SELECT 'entry_wage',coalesce(max(wage*10000),0)::bigint FROM npc_entry
+ UNION ALL SELECT 'entry_sources_paid',count(*) FROM npc_entry n WHERE managed AND free>=wage AND code LIKE 'npc-bot-%' AND NOT EXISTS (SELECT FROM world_npc_policy WHERE city_node_id=n.id)
+ UNION ALL SELECT 'entry_water_free',coalesce(sum(free*10000),0)::bigint FROM npc_entry WHERE code='npc-bot-water'
+ UNION ALL SELECT 'entry_meadow_free',coalesce(sum(free*10000),0)::bigint FROM npc_entry WHERE code='npc-bot-meadow'
+ UNION ALL SELECT 'entry_water_stock',coalesce(sum(i.item_quantity),0)::bigint FROM world_npc_policy p JOIN craft_inventory i ON i.user_id=p.bot_user_id JOIN craft_item d ON d.id=i.item_id AND d.code='classic-water' WHERE p.enabled=1 AND p.world_id=:w AND i.item_quantity>0
+ UNION ALL SELECT 'entry_water_wages',count(*) FROM economy_transfer t JOIN economy_account a ON t.source_account_id=a.id JOIN economy_subject b ON b.id=a.subject_id JOIN npc_entry n ON n.id=b.node_id AND n.code='npc-bot-water' WHERE t.kind='resource_wage' AND t.created_at>=:t-86400
+ UNION ALL SELECT 'entry_bot_carrot_claims_24h',count(*) FROM world_supply_claim c JOIN craft_item d ON d.id=c.item_id JOIN world_npc_policy p ON p.world_id=c.world_id AND c.user_id=p.bot_user_id WHERE p.world_id=:w AND p.enabled=1 AND d.code='world-carrot' AND c.created_at>=:t-86400
+ UNION ALL SELECT 'entry_new_funding',count(*) FROM economy_transfer t WHERE t.kind='npc_entry_funding' AND t.created_at>=:t-86400
  UNION ALL SELECT 'dinners_worker_15m',count(*) FROM paid_meals
  UNION ALL SELECT 'dinners_single_receipt_15m',count(*) FROM paid_meals WHERE receipts=1
  UNION ALL SELECT 'dinners_bot_receipt_15m',count(*) FROM paid_meals WHERE bot AND receipts=1
