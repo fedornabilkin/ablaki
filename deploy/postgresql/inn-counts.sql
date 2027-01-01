@@ -51,6 +51,19 @@ WITH cfg AS (
    FROM history z WHERE z.user_id=a.user_id AND z.kind IN ('needs_help','resumed','manual')
    ORDER BY z.id DESC LIMIT 1) AS help
  FROM actors a WHERE eligible AND NOT recent
+), camp AS (
+ SELECT w.user_id, n.id node, n.status, t.code FROM waiting w
+ JOIN world_node n ON n.owner_user_id=w.user_id AND n.root_id=:w
+ JOIN world_template t ON t.id=n.template_id
+ WHERE w.bot AND n.status='active'
+), supplies AS (
+ SELECT d.code, bool_or(s.kind='backpack') bag, bool_or(s.kind='stockpile') store, bool_or(coalesce(e.durability,0)>0) good
+ FROM waiting w JOIN craft_storage s ON s.owner_user_id=w.user_id
+ JOIN craft_inventory i ON i.storage_id=s.id AND i.item_quantity>0 AND i.user_id=w.user_id
+ JOIN craft_item d ON d.id=i.item_id AND d.active=1
+ LEFT JOIN craft_equipment_instance e ON e.inventory_id=i.id AND e.status='active'
+ WHERE w.bot AND s.status='active' AND s.kind IN ('stockpile','backpack') AND d.code IN ('world-shovel','world-carrot','world-carrot-seed','classic-water','world-cooked-carrot')
+ GROUP BY d.code
 ), metrics AS (
  SELECT 'players' k,count(*) v FROM actors WHERE NOT bot
  UNION ALL SELECT 'inn_players',count(*) FROM actors WHERE inn AND NOT moving AND NOT bot
@@ -74,6 +87,15 @@ WITH cfg AS (
  UNION ALL SELECT 'inn_work',count(*) FROM actors WHERE inn AND NOT moving AND step_id IS NOT NULL
  UNION ALL SELECT 'offline_phase_'||phase,count(*) FROM waiting WHERE phase ~ '^[a-z_]{2,35}$' GROUP BY phase
  UNION ALL SELECT 'offline_help_'||help,count(*) FROM waiting WHERE help IS NOT NULL GROUP BY help
+ UNION ALL SELECT 'bot_kitchen',count(*) FROM camp WHERE code='cookfire'
+ UNION ALL SELECT 'bot_beds',count(*) FROM camp c JOIN world_bed b ON b.node_id=c.node AND b.unlocked=1
+ UNION ALL SELECT 'bot_growing',count(*) FROM camp c JOIN world_bed_active_cycle b ON b.bed_id=c.node
+ UNION ALL SELECT 'bot_bag_'||replace(code,'-','_'),1 FROM supplies WHERE bag
+ UNION ALL SELECT 'bot_store_'||replace(code,'-','_'),1 FROM supplies WHERE store
+ UNION ALL SELECT 'bot_has_shovel',count(*) FROM supplies WHERE good AND bag AND code='world-shovel'
+ UNION ALL SELECT 'accepted_at_'||w.phase,count(*) FROM waiting w JOIN world_source_work r ON r.user_id=w.user_id AND r.active_key IS NOT NULL WHERE w.phase ~ '^[a-z_]{2,20}$' GROUP BY w.phase
+ UNION ALL SELECT 'accepted_own',count(*) FROM waiting w JOIN world_source_work r ON r.user_id=w.user_id AND r.active_key IS NOT NULL JOIN world_node n ON n.id=r.node_id WHERE n.owner_user_id=w.user_id
+ UNION ALL SELECT 'accepted_inactive',count(*) FROM waiting w JOIN world_source_work r ON r.user_id=w.user_id AND r.active_key IS NOT NULL JOIN world_node n ON n.id=r.node_id WHERE n.status<>'active'
  UNION ALL SELECT 'offline_fixed_job',count(*) FROM waiting w JOIN world_automation a ON a.user_id=w.user_id AND a.world_id=:w WHERE a.job_node IS NOT NULL
  UNION ALL SELECT 'waiting_bot_'||phase,count(*) FROM waiting WHERE bot AND phase ~ '^[a-z_]{2,35}$' GROUP BY phase
  UNION ALL SELECT 'offline_source_'||lower(coalesce(r.blocked_code,'accepted')),count(*) FROM waiting w JOIN world_source_work r ON r.user_id=w.user_id AND r.active_key IS NOT NULL
