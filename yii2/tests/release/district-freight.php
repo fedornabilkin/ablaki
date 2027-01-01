@@ -24,6 +24,11 @@ use yii\db\Query;
             $copy->setAttributes(['code'=>$key,'slug'=>$key,'parent_id'=>$parent,'owner_user_id'=>$owner,
                 'position_x'=>$x,'position_y'=>$y,'visibility'=>'public','active_project_id'=>null]+array_diff_key($ref->attributes,['id'=>true]),false);
             economyCheck($copy->save(false),'second settlement fixture address');
+            $db=Node::getDb();
+            $cell=['parent_id'=>$parent,'x'=>$x,'y'=>$y];
+            if (!(new Query())->from('world_map_cell')->where($cell)->exists($db)) {
+                $db->createCommand()->insert('world_map_cell',$cell+['price'=>0,'created_at'=>time(),'updated_at'=>time(),'state'=>'open'])->execute();
+            }
             return (int)$copy->id;
         };
         $world=(int)$town->root_id;
@@ -100,10 +105,13 @@ use yii\db\Query;
         economyCheck(!empty($position->current($driver)['journey']) && $wallet($driver)->compare($carrier)===0,'real departure before payment');
         Clock::$at=$start['arrives_at']+1;
         $finish=static fn()=>FreightReceipt::perform($db,['phase'=>'walking','trip'=>$trip['operation_id']]);
-        foreach (['reroute','private','expired'] as $case) {
+        foreach (['reroute','private','expired','missing_cell','blocked_user'] as $case) {
             $fail=$db->beginTransaction();
             try {
                 if ($case==='reroute') $db->createCommand()->update('world_presence',['revision'=>99],['user_id'=>$driver])->execute();
+                if ($case==='missing_cell') $db->createCommand()->delete('world_map_cell',
+                    ['parent_id'=>Node::findOne($target)->parent_id,'x'=>0,'y'=>0])->execute();
+                if ($case==='blocked_user') $db->createCommand()->update('user',['blocked_at'=>time()],['id'=>$two])->execute();
                 if ($case==='private') $db->createCommand()->update('world_node',['visibility'=>'private'],['id'=>$target])->execute();
                 if ($case==='expired') $db->createCommand()->update('world_pantry_portion',['expires'=>1],['state'=>'shipping'])->execute();
                 $finish();

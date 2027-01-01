@@ -39,6 +39,9 @@ final class DistrictRoute
      * 6–9 transport units and three units of loading. Never shorten the actual walk. */
     public function plan(int $origin,int $dest,int $carrier): ?array
     {
+        // A missing/stale physical address must never become a payable shortcut.
+        $visible=(new PublicAtlas($this->db))->storyTargets($this->world,[$origin,$dest]);
+        if (!isset($visible[$origin],$visible[$dest])) return null;
         $from=$this->kitchen($origin);
         $to=$this->kitchen($dest);
         if (!$from || !$to || $from['id']===$to['id'] || !NpcCanteen::catalog($this->db,$origin)) return null;

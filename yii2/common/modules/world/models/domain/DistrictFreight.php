@@ -28,7 +28,7 @@ final class DistrictFreight
 
     public static function installed(Connection $db): bool
     {
-        return isset($db->getTableSchema("user")->columns["blocked_at"])
+        return isset($db->getTableSchema('user')->columns['blocked_at'])
             && $db->getTableSchema(self::TRIP) && $db->getTableSchema(self::FARE) && WorldPantry::installed($db);
     }
 
@@ -180,7 +180,7 @@ final class DistrictFreight
             return $result+WorldChanges::affected([$this->node,$payload['origin']]);
         }
         $receipt=new FreightReceipt($db,$trip);
-        $result+=WorldChanges::affected([(int)$trip['origin'],(int)$trip['destination'],$this->node]);
+        $result+=WorldChanges::affected($action==='recall' ? [$this->node] : [(int)$trip['origin'],(int)$trip['destination'],$this->node]);
         if ($action==='recall') {
             $receipt->cancel($this->user);
             return $result+['returned_cr'=>$view['held']??'0.0000'];
