@@ -327,8 +327,22 @@ WITH RECURSIVE cfg AS (
  WHERE p.world_id=:w AND p.enabled=1 AND n.status='active' AND n.condition>0
  AND (n.id=p.city_node_id OR (n.parent_id=p.site_node_id AND n.owner_user_id=p.bot_user_id
  AND n.settings_json::jsonb->>'npc_role'='source'))
+), npc_entry_stock AS (
+ SELECT d.code,coalesce(sum(i.item_quantity) FILTER (WHERE s.kind='stockpile' AND (n.node_type='CHEST' OR n.building_kind='warehouse'
+ OR s.identity_key LIKE 'stockpile:object:%') AND n.status='active' AND s.status='active' AND n.condition>0
+ AND NOT EXISTS (SELECT FROM world_npc_market m WHERE m.storage_id=s.id)),0) AS local,
+ coalesce(sum(i.item_quantity) FILTER (WHERE EXISTS (SELECT FROM world_npc_market m WHERE m.storage_id=s.id)),0) AS market
+ FROM world_npc_policy p JOIN craft_inventory i ON i.user_id=p.bot_user_id
+ JOIN craft_item d ON d.id=i.item_id AND d.code IN ('classic-water','classic-herb','classic-fibre','world-magic-herb','world-carrot','world-carrot-seed')
+ JOIN craft_storage s ON s.id=i.storage_id AND s.owner_user_id=i.user_id LEFT JOIN world_node n ON n.id=s.node_id
+ WHERE p.enabled=1 AND p.world_id=:w AND i.item_quantity>0 GROUP BY d.code
 ), metrics AS (
  SELECT 'players' k,count(*) v FROM actors WHERE NOT bot
+ UNION ALL SELECT 'entry_local_'||replace(code,'-','_'),local FROM npc_entry_stock
+ UNION ALL SELECT 'entry_market_'||replace(code,'-','_'),market FROM npc_entry_stock
+ UNION ALL SELECT 'entry_salestarget',coalesce((p.config_json::jsonb#>>'{market,stock_per_item}')::integer,0) FROM world_economy_current c JOIN world_economy_profile p ON p.id=c.profile_id
+ UNION ALL SELECT 'entry_cargo_open',count(*) FROM world_drying_cargo c WHERE c.active_root IS NOT NULL AND c.expires_at>:t
+ UNION ALL SELECT 'entry_worker_wages',count(*) FROM economy_transfer t JOIN economy_account a ON t.source_account_id=a.id JOIN economy_subject b ON b.id=a.subject_id JOIN npc_entry n ON n.id=b.node_id WHERE t.kind='resource_wage' AND t.created_at>=:t-86400
  UNION ALL SELECT 'entry_city_free',coalesce(sum(free*10000),0)::bigint FROM npc_entry n JOIN world_npc_policy p ON n.id=p.city_node_id WHERE managed
  UNION ALL SELECT 'entry_wage',coalesce(max(wage*10000),0)::bigint FROM npc_entry
  UNION ALL SELECT 'entry_sources_paid',count(*) FROM npc_entry n WHERE managed AND free>=wage AND code LIKE 'npc-bot-%' AND NOT EXISTS (SELECT FROM world_npc_policy WHERE city_node_id=n.id)
