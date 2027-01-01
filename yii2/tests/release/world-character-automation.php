@@ -100,14 +100,16 @@ try {
     try {
         $site = Node::requireOne($siteId);
         $manualPickup();
-        $create = static function (string $code, Node $parent) use ($db,$freshUser) {
+        $create = static function (string $code, Node $parent, ?array $at=null) use ($db,$freshUser) {
             $node = \common\modules\world\models\NodeFactory::create(\common\modules\world\models\NodeTemplate::requireOne(['code'=>$code]),
-                $parent,$freshUser,$code,'offline-test-'.$code,null,'constructing');
+                $parent,$freshUser,$code,'offline-test-'.$code,$at,'constructing');
             $db->createCommand()->update('world_node',['status'=>'active','condition'=>$node->max_condition,'unlocked'=>1],['id'=>$node->id])->execute();
             $node->refresh();
             return $node;
         };
-        $shelter = $create('starter-shelter',$site);
+        // This fixture bypasses building completion. Place three adjacent yards on the
+        // unused north edge and give them real walkable interiors, not a diagonal jump.
+        $shelter = $create('starter-shelter',$site,['x'=>-1,'y'=>-2]);
         $actor = (int)(new Query())->select('id')->from('game_actor')->where(['user_id'=>$freshUser])->scalar($db);
         $db->createCommand()->insert('world_housing_place',['room_id'=>$shelter->id,'plot_id'=>$siteId,'operation_id'=>$op,'created_at'=>$start])->execute();
         $place = (int)$db->getLastInsertID();
@@ -155,12 +157,16 @@ try {
             economyCheck($scopes === [$start, $returned], 'the same unresolved shortage is requested once again after the next departure');
         } finally { $visit->rollBack(); Clock::$at = $beforeVisit; }
 
-        $garden = $create('garden',$site);
+        $garden = $create('garden',$site,['x'=>0,'y'=>-2]);
         // This fixture completes construction by hand. Materialise the same entry as a completed garden.
         \common\modules\world\models\domain\CampSurvey::forNode($db,$garden->getAttributes())->provision();
         $bed = $create('garden-bed',$garden);
-        $fire = $create('cookfire',$site);
+        $fire = $create('cookfire',$site,['x'=>1,'y'=>-2]);
         $mini = $create('mini-storage-level-'.((int)$garden->hierarchy_level+1),$garden);
+        $maps = new \common\modules\world\models\domain\PlacementProvisioner($db);
+        foreach ([$shelter,$garden,$fire] as $yard) $maps->openInteriorMap($yard);
+        $pathToBed = $presence->state($freshUser,(int)$bed->id)['destination'];
+        economyCheck(empty($pathToBed['blocked']) && $pathToBed['duration_seconds']>0,'a surveyed passage links the shelter to the crop');
         $db->createCommand()->insert('craft_storage',['identity_key'=>'stockpile:offline-garden','kind'=>'stockpile','node_id'=>$mini->id,
             'owner_user_id'=>$freshUser,'capacity'=>5])->execute();
         $db->createCommand()->insert('world_build',['node_id'=>$bed->id,'parent_id'=>$garden->id,'owner_user_id'=>$freshUser,'status'=>'completed',
