@@ -1,6 +1,6 @@
 <?php
 use common\modules\world\models\domain\{CharacterAutomation, GardenHarvest, HarvestPurchase, PaidCropJournal, WorldFlags};
-use common\modules\world\modules\craft\models\domain\{CanonicalInventory, CraftInventory, CraftStorage};
+use common\modules\world\modules\craft\models\domain\{CanonicalInventory, CraftInventory, CraftStorage, ProductionReservations};
 use WorldInteractionFixture\Clock;
 use yii\db\Query;
 
@@ -71,6 +71,23 @@ use yii\db\Query;
             if (!$free) throw new RuntimeException('Synthetic buyer has no spare test slot.');
             $slot=min($free);
             $store->operationId=CharacterAutomation::operation($db,$freshUser);
+            $hold=$db->beginTransaction();
+            try {
+                $order=['owner_user_id'=>$freshUser,'operation_id'=>$store->operationId];
+                $db->createCommand()->insert('production_order',$order+[
+                    'actor_id'=>(new Query())->select('id')->from('game_actor')->where(['user_id'=>$freshUser,'kind'=>'player'])->scalar($db),
+                    'recipe_id'=>(new Query())->select('id')->from('craft_recipe')->where(['code'=>'world-cooked-carrot'])->scalar($db),
+                    'node_id'=>$lot['node_id'],'quantity'=>1,'output_storage_id'=>$pack['id'],
+                    'status'=>'running','recipe_snapshot_json'=>'{}','terms_json'=>'{}',
+                    'started_at'=>$now,'finish_at'=>$now+60,
+                ])->execute();
+                $order['id']=(int)$db->getLastInsertID();
+                $reserve=new ProductionReservations($db);
+                $reserve->reserve($order,[$row=>2],[],$store->operationId);
+                economyCheck(!$tracked() && !$batch([$first,$next]),'production hold excludes the stack from both projections');
+                $reserve->release($order['id']);
+                economyCheck($tracked()===$units,'release returns the same unexpired paid units');
+            } finally { $hold->rollBack(); }
             $move=$inv->transfer($freshUser,$row,(int)$pack['id'],$slot,1);
             $apart=$tracked();
             economyCheck(count($apart)===2 && $apart[0]['active_inventory']===$move['inventory_id']

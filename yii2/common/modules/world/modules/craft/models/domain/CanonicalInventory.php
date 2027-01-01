@@ -93,12 +93,14 @@ class CanonicalInventory
         foreach ($changed as $row) $this->write((int)$row['id'], ['slot' => $row['slot']]);
         $this->touch([(int)$this->backpack($user)['id']]);
     }
-    private function write(int $id, array $values, bool $moving=false): void
+    private function write(int $id, array $values, ?string $itemCode=null, bool $moving=false): void
     {
         (new ProductionReservations($this->db))->assertWrite($id, $values);
         $values['revision'] = new Expression('[[revision]]+1');
         if ($this->db->createCommand()->update('craft_inventory', $values, ['id' => $id])->execute() !== 1) throw new \RuntimeException('Inventory row write failed.');
-        if (!$moving) PaidCropJournal::changed($this->db,$id);
+        // The server already knows the product for common writes. Only
+        // inspect the index when it can be a paid root or the type is unknown.
+        if (!$moving && ($itemCode === null || $itemCode === 'world-carrot')) PaidCropJournal::changed($this->db,$id);
     }
     private function touch(array $ids): void
     {
@@ -228,7 +230,7 @@ class CanonicalInventory
                 if (!$take) continue;
                 $this->equipment->consume(array_map('intval', array_column(array_slice($available, 0, $take), 'id')));
                 $left = (int)$row['item_quantity'] - $take;
-                $this->write((int)$row['id'], ['item_quantity' => $left, 'item_id' => $left ? $row['item_id'] : null, 'slot' => $left ? $row['slot'] : null]);
+                $this->write((int)$row['id'], ['item_quantity' => $left, 'item_id' => $left ? $row['item_id'] : null, 'slot' => $left ? $row['slot'] : null], $item['code'] ?? null);
                 if (!$left && ($item['storage_kind'] ?? '') === 'chest') $this->db->createCommand()->update('craft_storage', ['status' => 'retired', 'revision' => new Expression('[[revision]]+1')], ['container_inventory_id' => $row['id']])->execute();
                 $this->record($user, $row, $take, (int)$storage['id'], null, 'consume');
                 $needed -= $take;
@@ -246,7 +248,7 @@ class CanonicalInventory
                 $row = $this->insert($user, $storage, $item, $add, $grant['position']);
             } else {
                 $row = $rows[$grant['inventory_id']];
-                $this->write((int)$row['id'], ['item_quantity' => (int)$row['item_quantity'] + $add]);
+                $this->write((int)$row['id'], ['item_quantity' => (int)$row['item_quantity'] + $add], $item['code'] ?? null);
             }
             $this->equipment->create($row, $item, $add);
             if ($grant['inventory_id'] === null && ($item['storage_kind'] ?? '') === 'chest') {
@@ -444,7 +446,7 @@ class CanonicalInventory
             } else {
                 $row = (new Query())->from('craft_inventory')->where(['id' => $grant['inventory_id'], 'user_id' => $user, 'storage_id' => $target['id'], 'item_id' => $output['id']])->one($this->db);
                 if (!$row) throw new ConflictHttpException('Место выдачи изменилось.');
-                $this->write((int)$row['id'], ['item_quantity' => (int)$row['item_quantity'] + $grant['quantity']]);
+                $this->write((int)$row['id'], ['item_quantity' => (int)$row['item_quantity'] + $grant['quantity']], $output['code'] ?? null);
             }
             $this->equipment->create($row, $output, $grant['quantity']);
             $this->record($user, $row, $grant['quantity'], null, (int)$target['id'], $reason . '.output');
@@ -507,10 +509,10 @@ class CanonicalInventory
             $this->write($inventory, ['storage_id' => $destination, 'slot' => $position, 'container_id' => null]); $out = $row;
         } else {
             $left = (int)$row['item_quantity'] - $quantity;
-            $this->write($inventory, ['item_quantity' => $left, 'item_id' => $left ? $row['item_id'] : null, 'slot' => $left ? $row['slot'] : null], true);
-            if ($out) $this->write((int)$out['id'], ['item_quantity' => (int)$out['item_quantity'] + $quantity]);
+            $this->write($inventory, ['item_quantity' => $left, 'item_id' => $left ? $row['item_id'] : null, 'slot' => $left ? $row['slot'] : null], moving: true);
+            if ($out) $this->write((int)$out['id'], ['item_quantity' => (int)$out['item_quantity'] + $quantity], $item['code']);
             else $out = $this->insert($user, $target, $item, $quantity, $position);
-            PaidCropJournal::changed($this->db,$inventory,(int)$out['id']);
+            if ($item['code'] === 'world-carrot') PaidCropJournal::changed($this->db,$inventory,(int)$out['id']);
             $this->equipment->move($p['unit_ids'], (int)$out['id']);
         }
         if ($target['kind'] === 'chest' && $source['id'] !== $target['id']) {
