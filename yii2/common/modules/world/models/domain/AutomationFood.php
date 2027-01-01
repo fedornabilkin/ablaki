@@ -253,8 +253,17 @@ final class AutomationFood
                 if ($result) return $result;
             }
         }
-        $seeds = array_values(array_filter(array_column($crops,'seed'),fn($seed) => empty($stock[$seed])));
-        return $this->cooking($site, $profile['recipes'], $seeds, $bag, $stock)
-            ?? $this->supplies($farm ? array_fill_keys($seeds,1) : $missing, true);
+        $shortSeeds = [];
+        foreach ($crops as $crop) {
+            $seed = $crop['seed'];
+            $need = (int)$crop['seed_quantity'] - ($stock[$seed] ?? 0);
+            if ($need > 0) $shortSeeds[$seed] = min($shortSeeds[$seed] ?? $need, $need);
+        }
+        $seeds = array_values(array_filter(array_keys($shortSeeds), static fn($seed) => empty($stock[$seed])));
+        if ($result = $this->cooking($site, $profile['recipes'], $seeds, $bag, $stock)) return $result;
+        // A meal has priority. When ingredients are unavailable, a hungry
+        // worker can still fetch their own seeds for one real planting.
+        if ($farm) return $this->supplies(array_fill_keys($seeds, 1), true);
+        return $this->supplies($missing, true) ?? $this->supplies($shortSeeds);
     }
 }

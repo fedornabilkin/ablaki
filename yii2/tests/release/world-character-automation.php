@@ -201,6 +201,7 @@ try {
             economyCheck($bought['phase']==='buy_meal' && (float)(new Query())->select('credit')->from('persone')->where(['user_id'=>$freshUser])->scalar($db)===12.0
                 && WorldFood::state($db,$freshUser)['hp']>35, 'the hungry character buys and eats one canteen serving when cooking is unavailable');
         } finally { $noKitchen->rollBack(); Clock::$at=$beforeTest; }
+        require __DIR__.'/automation-seed-stock.php';
         putenv('WORLD_GARDEN_MULCH_FIBRE=2');
         $actions = [];
         for ($i=0;$i<55;$i++) {
