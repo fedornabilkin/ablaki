@@ -167,6 +167,28 @@ WITH cfg AS (
    WHERE (seg->>'game_at')::bigint<=c.game-604800 ORDER BY k DESC LIMIT 1) q ON true
  WHERE p.enabled=1 AND p.world_id=:w AND n.status='active' AND n.condition>0 AND n.visibility='public'
  ORDER BY n.id LIMIT 1
+), district AS (
+ SELECT count(*) AS residents FROM world_membership m
+ WHERE m.world_id=:w AND EXISTS (
+   SELECT FROM world_npc_policy p JOIN world_node_closure c ON c.ancestor_id=p.city_node_id
+   WHERE p.world_id=:w AND p.enabled=1 AND c.descendant_id=m.starter_site_id
+ )
+), funding_room AS (
+ SELECT f.share_bps, f.eligible_cr>0 AS had_revenue, f.enabled, f.site_id,
+  greatest(0, f.daily_limit_cr - CASE WHEN f.day_key=to_char(to_timestamp(:t),'YYYY-MM-DD')
+     THEN f.day_spent_cr ELSE 0 END) AS left_today,
+  least(greatest(0,f.eligible_cr),greatest(0,p.credit)) AS liquid
+ FROM world_npc_policy n JOIN world_npc_funding f ON f.site_id=n.site_node_id
+ JOIN persone p ON p.user_id=n.bot_user_id WHERE n.world_id=:w AND n.enabled=1
+), dry_receipts AS (
+ SELECT j.finish_op, j.price,
+  (SELECT count(*) FROM world_pantry_input i JOIN world_paid_root_unit u ON u.id=i.root_id
+     WHERE i.receipt=j.finish_op AND u.world_id=:w AND u.active_inventory IS NULL) AS consumed,
+  (SELECT sum(u.cost_cr) FROM world_pantry_input i JOIN world_paid_root_unit u ON u.id=i.root_id
+     WHERE i.receipt=j.finish_op AND u.world_id=:w) AS paid,
+  (SELECT count(*) FROM world_pantry_portion o WHERE o.receipt=j.finish_op AND o.world_id=:w) AS portions,
+  (SELECT sum(o.cost) FROM world_pantry_portion o WHERE o.receipt=j.finish_op AND o.world_id=:w) AS stored_cost
+ FROM world_pantry_job j WHERE j.world_id=:w AND j.intent='dry' AND j.state='done'
 ), seed_access AS (
  -- Aggregate readiness only. No action, transfer, disclosure of individual stores or accounts.
  SELECT a.user_id, bool_or(d.code='world-carrot-seed') has_seed,
@@ -252,6 +274,31 @@ WITH cfg AS (
    JOIN world_node n ON n.id=g.node_id AND n.root_id=:w AND n.visibility='public' AND n.status='active'
    JOIN craft_inventory i ON i.id=g.inventory_id AND i.item_quantity>0
    JOIN craft_item d ON d.id=i.item_id AND d.active=1 AND d.code IN ('world-carrot-seed','world-carrot')
+ UNION ALL SELECT 'funding_enabled',count(*) FROM funding_room WHERE enabled
+ UNION ALL SELECT 'funding_share_bps',coalesce(max(share_bps),0) FROM funding_room WHERE enabled
+ UNION ALL SELECT 'funding_unspent_revenue',count(*) FROM funding_room WHERE enabled AND had_revenue
+ UNION ALL SELECT 'funding_day_open',count(*) FROM funding_room WHERE enabled AND left_today>0
+ UNION ALL SELECT 'funding_now_upper_units',coalesce(round(sum(least(liquid,left_today))*10000),0)
+   FROM funding_room WHERE enabled
+ UNION ALL SELECT 'funding_new_sales_24h',count(*) FROM world_npc_revenue t
+   JOIN funding_room f ON f.site_id=t.site_id WHERE t.created_at>:t-86400 AND t.amount_cr>0
+ UNION ALL SELECT 'district_residents',residents FROM district
+ UNION ALL SELECT 'district_inn_sites_upper',count(*) FROM world_node n WHERE n.root_id=:w
+   AND n.code='npc-bot-inn' AND n.status='active' AND n.condition>0 AND NOT EXISTS (
+     SELECT FROM world_node_closure r JOIN world_node a ON a.id=r.ancestor_id
+     WHERE r.descendant_id=n.id AND (a.status<>'active' OR a.condition<1))
+ UNION ALL SELECT 'district_reserve_cash_short_units',round(greatest(0,64*residents-free)*10000)::bigint
+   FROM kitchen_cost CROSS JOIN district
+ UNION ALL SELECT 'district_reserve_room_upper_units',round(greatest(0,free-greatest(64*residents,raw*21,spent))*10000)::bigint
+   FROM kitchen_cost CROSS JOIN district
+ UNION ALL SELECT 'dry_active_roots_upper',count(*) FROM world_paid_root_unit WHERE world_id=:w AND active_inventory IS NOT NULL
+ UNION ALL SELECT 'dry_pending',count(*) FROM world_pantry_job WHERE world_id=:w AND state='pending'
+ UNION ALL SELECT 'dry_finished',count(*) FROM dry_receipts
+ UNION ALL SELECT 'dry_mismatch',count(*) FROM dry_receipts WHERE consumed<>10 OR portions<>4
+   OR paid IS DISTINCT FROM price OR stored_cost IS DISTINCT FROM paid
+ UNION ALL SELECT 'dry_stock',count(*) FROM world_pantry_portion o CROSS JOIN clock c
+   WHERE o.world_id=:w AND o.state='stored' AND o.expires>c.game
+ UNION ALL SELECT 'dry_sold',count(*) FROM world_pantry_portion WHERE world_id=:w AND sale_op IS NOT NULL
  UNION ALL SELECT 'kitchen_priced',count(*) FROM kitchen_cost WHERE raw>0 AND haul>0
  UNION ALL SELECT 'kitchen_trip_units',round(haul*10000)::bigint FROM kitchen_cost
  UNION ALL SELECT 'kitchen_min_net_units',round((raw+haul)*10000)::bigint FROM kitchen_cost
