@@ -673,6 +673,30 @@ WITH RECURSIVE cfg AS (
  UNION ALL SELECT 'completed_batches',count(*) FROM world_source_work WHERE status='completed'
  UNION ALL SELECT 'arrival_followed_by_work_10m',count(*) FROM history h WHERE kind IN ('source','build','repair','tool_repaired','cook','dig','harvest') AND h.created_at>:t-600 AND EXISTS (SELECT 1 FROM history z WHERE z.user_id=h.user_id AND z.kind IN ('travel','food_travel') AND z.created_at BETWEEN h.created_at-240 AND h.created_at-1)
  UNION ALL SELECT 'cook_then_blocked_24h',count(*) FROM history h WHERE kind='blocked' AND (SELECT z.kind FROM history z WHERE z.user_id=h.user_id AND z.created_at<h.created_at AND z.kind NOT IN ('dose','needs_help','resumed') ORDER BY z.created_at DESC LIMIT 1)='cook'
+ UNION ALL SELECT 'estate_enabled_'||t.code::text,count(*) FROM world_template t JOIN world_economy_current r ON r.id=1
+   JOIN world_economy_profile p ON p.id=r.profile_id
+   WHERE t.code IN ('house','estate') AND t.enabled=1 AND t.player_buildable=1
+    AND p.config_json::jsonb->'objects'->t.code IS NOT NULL GROUP BY t.code
+ UNION ALL SELECT 'estate_active_sites', count(*) FROM world_membership m JOIN world_node s ON m.starter_site_id=s.id
+    JOIN world_template t ON t.id=s.template_id AND t.code='starter-site'
+    WHERE m.world_id=:w AND s.root_id=m.world_id AND s.status='active' AND m.user_id=s.owner_user_id
+ UNION ALL SELECT 'estate_owned_houses',count(*) FROM world_membership m
+    JOIN world_node h ON h.parent_id=m.starter_site_id AND h.owner_user_id=m.user_id
+    JOIN world_template t ON t.id=h.template_id AND t.code='house'
+    WHERE m.world_id=:w AND h.status='active'
+ UNION ALL SELECT 'estate_prior_house_charges',count(DISTINCT h.id) FROM world_membership m
+    JOIN world_node h ON h.parent_id=m.starter_site_id AND h.owner_user_id=m.user_id
+    JOIN world_template t ON t.id=h.template_id AND t.code='house'
+    JOIN world_build b ON b.node_id=h.id AND b.parent_id=h.parent_id AND b.job_kind='construction' AND b.status='completed' AND b.owner_user_id=m.user_id
+    JOIN game_operation o ON h.code='build-'||o.id AND o.type='world.build.create' AND o.user_id=m.user_id
+    JOIN economy_transfer f ON f.operation_id=o.id AND f.kind='mandatory_fee' AND f.amount>0
+    WHERE m.world_id=:w AND h.status='active'
+ UNION ALL SELECT 'estate_incompatible_sites',count(DISTINCT s.id) FROM world_membership m JOIN world_node s ON s.id=m.starter_site_id
+    JOIN world_template st ON st.id=s.template_id AND st.code='starter-site'
+    JOIN world_node h ON h.parent_id=m.starter_site_id AND h.status<>'archived'
+    JOIN world_template t ON t.code='estate'
+    WHERE m.world_id=:w AND s.status='active' AND NOT EXISTS
+     (SELECT 1 FROM world_template_parent p WHERE p.template_id=h.template_id AND p.parent_template_id=t.id)
  UNION ALL SELECT 'readonly', (current_setting('transaction_read_only')='on')::int
  UNION ALL SELECT 'pg16', (current_setting('server_version_num')::int/10000=16)::int
  UNION ALL SELECT 'game_hour',extract(hour from to_timestamp(game))::int FROM clock
