@@ -64,6 +64,17 @@ WITH cfg AS (
  LEFT JOIN craft_equipment_instance e ON e.inventory_id=i.id AND e.status='active'
  WHERE w.bot AND s.status='active' AND s.kind IN ('stockpile','backpack') AND d.code IN ('world-shovel','world-carrot','world-carrot-seed','classic-water','world-cooked-carrot')
  GROUP BY d.code
+), seed_offers AS (
+ SELECT DISTINCT i.id
+ FROM world_membership m JOIN "user" u ON u.id=m.user_id AND u.username='bot'
+ JOIN world_node home ON home.id=m.starter_site_id
+ JOIN world_node_closure area ON area.ancestor_id=home.parent_id
+ JOIN world_node n ON n.id=area.descendant_id AND n.status='active' AND n.visibility='public'
+ JOIN craft_storage s ON s.node_id=n.id AND s.kind='stockpile' AND s.status='active' AND s.owner_user_id<>m.user_id
+ JOIN craft_inventory i ON i.storage_id=s.id AND i.item_quantity>0
+ JOIN craft_item d ON d.id=i.item_id AND d.active=1 AND d.code IN ('world-carrot-seed','world-carrot')
+ JOIN world_harvest_lot l ON l.inventory_id=i.id AND l.price>0
+ WHERE m.world_id=:w AND coalesce(n.settings_json::jsonb->>'allow_sales','false')='true'
 ), metrics AS (
  SELECT 'players' k,count(*) v FROM actors WHERE NOT bot
  UNION ALL SELECT 'inn_players',count(*) FROM actors WHERE inn AND NOT moving AND NOT bot
@@ -96,6 +107,7 @@ WITH cfg AS (
  UNION ALL SELECT 'accepted_at_'||w.phase,count(*) FROM waiting w JOIN world_source_work r ON r.user_id=w.user_id AND r.active_key IS NOT NULL WHERE w.phase ~ '^[a-z_]{2,20}$' GROUP BY w.phase
  UNION ALL SELECT 'accepted_own',count(*) FROM waiting w JOIN world_source_work r ON r.user_id=w.user_id AND r.active_key IS NOT NULL JOIN world_node n ON n.id=r.node_id WHERE n.owner_user_id=w.user_id
  UNION ALL SELECT 'accepted_inactive',count(*) FROM waiting w JOIN world_source_work r ON r.user_id=w.user_id AND r.active_key IS NOT NULL JOIN world_node n ON n.id=r.node_id WHERE n.status<>'active'
+ UNION ALL SELECT 'local_seed_or_crop_offer_exists',exists(SELECT 1 FROM seed_offers)::int
  UNION ALL SELECT 'offline_fixed_job',count(*) FROM waiting w JOIN world_automation a ON a.user_id=w.user_id AND a.world_id=:w WHERE a.job_node IS NOT NULL
  UNION ALL SELECT 'waiting_bot_'||phase,count(*) FROM waiting WHERE bot AND phase ~ '^[a-z_]{2,35}$' GROUP BY phase
  UNION ALL SELECT 'offline_source_'||lower(coalesce(r.blocked_code,'accepted')),count(*) FROM waiting w JOIN world_source_work r ON r.user_id=w.user_id AND r.active_key IS NOT NULL
