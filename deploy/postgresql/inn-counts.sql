@@ -46,7 +46,7 @@ WITH cfg AS (
  SELECT event_type,occurred_at FROM world_activity a JOIN world_node n ON a.node_id=n.id
  WHERE a.world_id=:w AND a.scope='object' AND n.code='npc-bot-inn' AND occurred_at BETWEEN :t-86400 AND :t
 ), waiting AS (
- SELECT a.phase, a.tick_at, a.step_id,
+ SELECT a.user_id, a.phase, a.tick_at, a.step_id, a.bot,
  (SELECT CASE WHEN z.kind='needs_help' AND z.reason ~ '^[a-z_+]{2,62}$' THEN replace(z.reason,'+','_') END
    FROM history z WHERE z.user_id=a.user_id AND z.kind IN ('needs_help','resumed','manual')
    ORDER BY z.id DESC LIMIT 1) AS help
@@ -74,6 +74,13 @@ WITH cfg AS (
  UNION ALL SELECT 'inn_work',count(*) FROM actors WHERE inn AND NOT moving AND step_id IS NOT NULL
  UNION ALL SELECT 'offline_phase_'||phase,count(*) FROM waiting WHERE phase ~ '^[a-z_]{2,35}$' GROUP BY phase
  UNION ALL SELECT 'offline_help_'||help,count(*) FROM waiting WHERE help IS NOT NULL GROUP BY help
+ UNION ALL SELECT 'offline_fixed_job',count(*) FROM waiting w JOIN world_automation a ON a.user_id=w.user_id AND a.world_id=:w WHERE a.job_node IS NOT NULL
+ UNION ALL SELECT 'waiting_bot_'||phase,count(*) FROM waiting WHERE bot AND phase ~ '^[a-z_]{2,35}$' GROUP BY phase
+ UNION ALL SELECT 'offline_source_'||lower(coalesce(r.blocked_code,'accepted')),count(*) FROM waiting w JOIN world_source_work r ON r.user_id=w.user_id AND r.active_key IS NOT NULL
+   WHERE coalesce(r.blocked_code,'ACCEPTED') ~ '^[A-Z_]{2,52}$' GROUP BY r.blocked_code
+ UNION ALL SELECT 'offline_completions_24h',count(*) FROM waiting w JOIN history h ON h.user_id=w.user_id WHERE h.kind='source_completed'
+ UNION ALL SELECT 'offline_held_slots',count(*) FROM waiting w JOIN world_mining_worker r ON r.user_id=w.user_id
+ UNION ALL SELECT 'offline_held_build',count(*) FROM waiting w JOIN world_builder r ON r.user_id=w.user_id
  UNION ALL SELECT 'offline_step',count(*) FROM waiting WHERE step_id IS NOT NULL
  UNION ALL SELECT 'offline_tick_4m',count(*) FROM waiting WHERE tick_at>:t-240
  UNION ALL SELECT 'autonomous_starts_1h',count(*) FROM history WHERE kind IN ('source','build','repair') AND created_at>:t-3600
