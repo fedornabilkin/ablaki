@@ -86,6 +86,11 @@ class NodeController extends LegacyController
         if (!is_array($input) || !is_int($input['revision'] ?? null) || $input['revision'] < 0
             || !is_bool($input['heartbeat'] ?? null) || !is_string($input['request_key'] ?? null))
             throw new GameError('INVALID_COMMAND', 'Обновите данные местоположения.', 422);
+        // Presence is always self-scoped. Do not silently move the caller if a
+        // stale or forged command explicitly asks to control a different actor.
+        foreach (['user_id','actor_id','owner_user_id','character_id'] as $field) {
+            if (array_key_exists($field,$input)) throw new GameError('INVALID_COMMAND','Перемещать можно только своего персонажа.',422);
+        }
         $payload = ['node_id' => $node, 'revision' => $input['revision'], 'heartbeat' => $input['heartbeat']];
         $result = \common\modules\world\models\Command::run($user, $input['request_key'], 'world.presence.visit', $payload,
             fn(string $operation) => $service->visit($user, $node, $input['revision'], $input['heartbeat'], operation: $operation));
@@ -123,8 +128,21 @@ class NodeController extends LegacyController
                 $id = \common\modules\world\models\domain\WorldHome::node(Yii::$app->db, (int)Yii::$app->user->id, (int)$world) ?? (int)$world;
             }
             $screen['focus_id'] = $id;
-            $screen['world'] = (new WorldQuery(Yii::$app->db, $this->policy()))->snapshot($id, Yii::$app->request->get('view') === 'path');
+            $visual = Yii::$app->request->get('view') === 'atlas' && Yii::$app->request->get('visual') === '1';
+            try {
+                $screen['world'] = (new WorldQuery(Yii::$app->db, $this->policy()))->snapshot($id, Yii::$app->request->get('view') === 'path');
+            } catch (GameError $error) {
+                if (!$visual || $error->reason !== 'NODE_NOT_FOUND') throw $error;
+                // An authenticated visitor may inspect only the same visual projection as a guest.
+                return ['visual_map'=>(new \common\modules\world\models\domain\PublicAtlas(Yii::$app->db))->page($id)];
+            }
             if (Yii::$app->request->get('view') === 'atlas') {
+                $policy = $this->policy();
+                if ($visual && !$policy->isAdmin() && isset($screen['world']['id'])) {
+                    $extras = (new \common\modules\world\models\domain\PublicAtlas(Yii::$app->db))
+                        ->visualChildren((int)$screen['world']['id'], $id, $policy->userId());
+                    if ($extras) $screen['visual_items'] = $extras;
+                }
                 $screen['camps'] = \common\modules\world\models\domain\WorldGeography::camps(
                     Yii::$app->db, $this->policy(), (int)$screen['world']['id']
                 );

@@ -66,7 +66,8 @@ function checkPublicPlacement(int $site, int $child): void
         }
         foreach (['closed','discovered'] as $state) {
             $db->createCommand()->update('world_map_cell', ['state'=>$state], $cell)->execute();
-            $deny();
+            economyCheck(!$denied($site) && !$denied($child), 'survey and ownership never block the visual map');
+            $plain();
         }
         $db->createCommand()->update('world_map_cell', ['state'=>'open', 'x'=>900000], $cell)->execute();
         $deny();

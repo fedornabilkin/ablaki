@@ -21,6 +21,13 @@ function checkPresenceApiCases(Connection $db, string $token, int $siteId, int $
         $db->createCommand()->insert('world_presence', [
             'user_id' => 9001, 'node_id' => $forestId, 'revision' => 1, 'seen_at' => time() - 600,
         ])->execute();
+        $other = 9001;
+        $before = (new Query())->from('world_presence')->where(['user_id'=>$other])->one(Yii::$app->db);
+        [$status, , $error] = fixtureApiRequest('POST', "v1/world/nodes/$siteId/presence", 'fresh-member', [],
+            ['user_id'=>$other, 'revision'=>0, 'heartbeat'=>false, 'request_key'=>'foreign-actor-atlas']);
+        economyCheck($status===422 && $error->code==='INVALID_COMMAND' &&
+            $before===(new Query())->from('world_presence')->where(['user_id'=>$other])->one(Yii::$app->db),
+            'the map never delegates control of another character');
         checkPresenceReplay($db, $token, $siteId, $forestId);
         [$status, , $presence] = fixtureApiRequest('GET', $presencePath, $token);
         $counts = array_column($presence->items, 'count', 'node_id');

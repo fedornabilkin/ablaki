@@ -41,6 +41,11 @@ use yii\db\Query;
             $view=static fn()=>$atlas->figures($camp)['figures'];
             foreach ([$mine,$workshop] as $yard) $cell($yard,0,0);
             foreach ([1,2] as $i) { $cell($mine,-$i,0); $cell($workshop,$i,0); }
+            $stone=$find('stone');
+            $start($stone,14);
+            $service->step($user,$mine,$service->current($user));
+            economyCheck(array_column($view()[0]['legs'] ?? [],0)===[$stone,$mine],
+                'the offline step preserves both halves of a diagonal walk between L5 centres');
             $start($mine,16);
             economyCheck($view()===[['at'=>[$mine,0,0]]], 'anonymous stationary public figure');
             $service->visit($user,$workshop,16,false);
@@ -52,12 +57,18 @@ use yii\db\Query;
             $privacy=$db->beginTransaction();
             try {
                 $set($workshop,['visibility'=>'private','owner_user_id'=>$user]);
-                economyCheck(!$view() && !$atlas->changedCamps([$workshop]), 'a revoked destination disappears during the walk');
+                economyCheck($view()[0]['at']===[$workshop,0,0] && $atlas->changedCamps([$workshop])===[$camp],
+                    'changing ownership or visibility does not hide the walk');
+                $extras=$atlas->visualChildren((int)Node::requireOne(['id'=>$camp])->root_id,$camp,0);
+                $visual=array_column($extras,null,'id')[$workshop] ?? [];
+                economyCheck(($visual['id'] ?? 0)===$workshop && !array_intersect(['owner','owner_user_id','budget','permissions','actions','storage'],array_keys($visual))
+                    && !in_array($workshop,array_column($atlas->visualChildren((int)Node::requireOne(['id'=>$camp])->root_id,$camp,$user),'id'),true),
+                    'only the observer gets an additional anonymous map card');
                 $start($mine,411);
                 $entered=$service->visit($user,$workshop,411,false)['current'];
-                economyCheck($entered['journey'] && !$view(), 'no private leg even when the actor may enter');
+                economyCheck($entered['journey'] && count($view()[0]['legs'])===2, 'the owner walks while everyone can watch');
                 $db->createCommand()->update('world_presence',['walk_started_at'=>time()-9,'walk_arrives_at'=>time()-2],['user_id'=>$user])->execute();
-                economyCheck(!$view(),'no public marker at a private destination');
+                economyCheck($view()===[['at'=>[$workshop,0,0]]],'arrival shows just the cell even in private property');
             } finally { $privacy->rollBack(); }
             $turn=$db->beginTransaction();
             try {
@@ -69,20 +80,22 @@ use yii\db\Query;
                     && $return[0]['legs'][0][3]===($reverse['journey']['from']['x_mm']-$reverse['journey']['to']['x_mm']+10000)/2000,
                     'reroute replaces the old walk at its actual intermediate position');
                 $set($workshop,['visibility'=>'private']);
-                economyCheck(!$view(),'the turn never reveals a closed former endpoint');
+                economyCheck(isset($view()[0]['legs']),'turn remains visible across a private yard');
             } finally { $turn->rollBack(); }
             $set($mine,['visibility'=>'private']);
-            economyCheck(!$view() && !$atlas->changedCamps([$mine]),'hidden origin is not a public route or hint');
+            economyCheck(isset($view()[0]['legs']) && $atlas->changedCamps([$mine])===[$camp],'private source triggers a map hint');
             $set($mine,['visibility'=>'public']);
             $cell($mine,-1,0,'discovered');
-            economyCheck(!$view(),'no public chord across a non-open cell');
+            economyCheck(isset($view()[0]['legs']),'an existing walk stays visible across a discovered cell');
+            $cell($mine,-1,0,'closed');
+            economyCheck(isset($view()[0]['legs']),'a visibility change cannot erase the recorded walk');
             $cell($mine,-1,0);
             $db->createCommand()->update('world_presence',['walk_path_json'=>null],['user_id'=>$user])->execute();
             economyCheck(!$view(),'never infer the origin of an older walk from a coordinate');
             $db->createCommand()->update('world_presence',['walk_started_at'=>time()-9,'walk_arrives_at'=>time()-2],['user_id'=>$user])->execute();
             economyCheck($view()===[['at'=>[$workshop,0,0]]] && $atlas->changedCamps([$mine,$workshop])===[$camp],'arrival, scoped wakeup');
             $set($camp,['visibility'=>'private']);
-            economyReject(fn()=>$view(),'NODE_NOT_FOUND');
+            economyCheck($view()===[['at'=>[$workshop,0,0]]],'private campsite remains on the map');
             $set($camp,['visibility'=>'public']);
             $set($water,['map_width'=>7,'map_height'=>7,'map_origin_x'=>-3,'map_origin_y'=>-3]);
             $set($storage,['position_x'=>-3,'position_y'=>1,'node_type'=>'ROOM']);
@@ -94,7 +107,7 @@ use yii\db\Query;
             $unequal=$view()[0] ?? [];
             economyCheck(($unequal['at'] ?? [])===[$water,-3,1] && count($unequal['legs'] ?? [])>=3,'5:7 crossing retains its real edge and destination');
             $set($storage,['node_type'=>'CHEST']);
-            economyCheck(!$view(), 'a storage interior is never a public destination');
+            economyCheck(($view()[0]['at'] ?? [])===[$water,-3,1], 'storage has a position but no inventory or storage ID on the wire');
         } finally { $display->rollBack(); }
         $indoors=$db->beginTransaction();
         try {

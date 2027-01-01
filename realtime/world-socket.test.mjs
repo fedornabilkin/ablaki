@@ -82,6 +82,13 @@ if (process.argv[2] === 'realtime/serve') {
     assert.equal(greeting.public_chronicle, 2);
     return { ws, read, greeting };
   }
+  // Neither a guest nor another player may submit a movement over the read channel.
+  for (const token of [undefined, '2']) {
+    const attempt = await connect(token);
+    const closed = once(attempt.ws, 'close');
+    attempt.ws.send(JSON.stringify({ op: 'visit', channel: 'figures', node: 35, user_id: 1 }));
+    assert.equal((await closed)[0], 1008);
+  }
   const viewer = await connect();
   assert.equal(viewer.greeting.figures, 1);
   for (const node of [36,35]) {

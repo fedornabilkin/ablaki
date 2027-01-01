@@ -10,7 +10,6 @@ final class PublicWalks
     private array $yards = [];
     private array $tiles = [];
     private array $addresses = [];
-    private array $open = [];
     private array $origin;
     private int $pitch;
 
@@ -42,10 +41,11 @@ final class PublicWalks
         }
         $frame = ['figures'=>[]];
         if (!$this->yards || !isset($this->db->getTableSchema('world_presence')->columns['walk_path_json'])) return $frame;
-        $cells = (new Query())->select(['parent_id','x','y'])->from('world_map_cell')
-            ->where(['parent_id'=>array_keys($this->yards),'state'=>'open'])->limit(5001)->all($this->db);
-        if (count($cells)>5000) return $frame;
-        foreach ($cells as $c) $this->open[$c['parent_id']][$c['x']][$c['y']] = true;
+        // The command has already checked passage. The drawing follows that
+        // committed path, never the current purchase state of individual tiles.
+        if (isset($this->tiles['0:0']) && $this->tiles['0:0']) {
+            $this->addresses[$camp] = [$this->tiles['0:0'],0,0];
+        }
         $people = (new Query())->from('world_presence')->where(['node_id'=>array_keys($this->addresses)])
             ->select(['node_id','revision','walk_world_id','walk_started_at','walk_arrives_at','walk_path_json',
                 'walk_from_x_mm','walk_from_y_mm','walk_to_x_mm','walk_to_y_mm'])
@@ -53,7 +53,7 @@ final class PublicWalks
         $now = (int)round(microtime(true)*1000);
         foreach ($people as $row) {
             $end = $this->addresses[$row['node_id']];
-            if (!$this->allowed(...$end)) continue;
+            if (!$this->inBounds(...$end)) continue;
             $left = (int)$row['walk_arrives_at']*1000-$now;
             if ($left<=0) {
                 $frame['figures'][] = ['at'=>$end];
@@ -65,9 +65,9 @@ final class PublicWalks
         return $frame;
     }
 
-    private function allowed(int $yard, int $x, int $y): bool
+    private function inBounds(int $yard, int $x, int $y): bool
     {
-        return isset($this->open[$yard][$x][$y]) && WorldLayout::contains($this->yards[$yard],$x,$y);
+        return isset($this->yards[$yard]) && WorldLayout::contains($this->yards[$yard],$x,$y);
     }
 
     private function absolute(int $id, int $x, int $y): array
@@ -110,9 +110,9 @@ final class PublicWalks
             $refs = self::turn($row);
             if (!$refs) return [];
             foreach ($refs as $id) {
-                if (!isset($this->addresses[$id]) || !$this->allowed(...$this->addresses[$id])) return [];
+                if (!isset($this->addresses[$id]) || !$this->inBounds(...$this->addresses[$id])) return [];
             }
-            // Every previous address is still public in this camp. Only then
+            // Every previous address is still placed in this camp. Only then
             // resolve the server's turn point, never an old target or a chord.
             $key = floor(($a[0]-$this->origin['x_mm'])/$this->pitch+.5).':'.floor(($a[1]-$this->origin['y_mm'])/$this->pitch+.5);
             $startYard = $this->tiles[$key] ?? null;
@@ -120,7 +120,7 @@ final class PublicWalks
         } else {
             $source = $data[$snapshot ? 'source' : 'visual_from'] ?? null;
             $start = is_int($source) ? ($this->addresses[$source] ?? null) : null;
-            if (!$start || !$this->allowed(...$start) || $this->absolute(...$start)!==$a) return [];
+            if (!$start || !$this->inBounds(...$start) || $this->absolute(...$start)!==$a) return [];
             $startYard = $start[0];
         }
         $points = $snapshot ? ($snapshot['points'] ?? null) : [$a,$b];
@@ -155,7 +155,7 @@ final class PublicWalks
         return $legs;
     }
 
-    /** Split at physical cell boundaries; never draw a chord across a missing or closed cell. */
+    /** Split the actual route at physical cell boundaries, retaining every server bend. */
     private function segment(array &$legs, int $from, int $to, int $x, int $y, int $dx, int $dy, float $time, float $span): bool
     {
         $step = $this->yards[$from]['step'];
@@ -171,7 +171,6 @@ final class PublicWalks
         }
         sort($cuts);
         $group = null;
-        $previous = null;
         for ($i=1; $i<count($cuts); $i++) {
             $u = $cuts[$i-1];
             $v = $cuts[$i];
@@ -189,13 +188,9 @@ final class PublicWalks
             $point = static fn($t)=>[($x+$t*$dx-$ox)/$step,($y+$t*$dy-$oy)/$step];
             [$cx,$cy] = $point($mid);
             $cell = [(int)floor($cx+.5),(int)floor($cy+.5)];
-            if (!$this->allowed($id,...$cell)) return false;
-            if ($previous) {
-                if ($id===$group && !WalkGeometry::clear($previous,$cell,fn($a,$b)=>$this->allowed($id,$a,$b))) return false;
-                if ($id!==$group && abs($this->yards[$id]['position_x']-$this->yards[$group]['position_x'])
-                    + abs($this->yards[$id]['position_y']-$this->yards[$group]['position_y'])!==1) return false;
-            }
-            $previous = $cell;
+            if (!$this->inBounds($id,...$cell)) return false;
+            // A server-approved L5 diagonal may change both tile indices at once.
+            // Rendering that exact line is not permission to enter a neighbouring cell.
             if ($group!==$id) {
                 $legs[] = [$id,(int)round($time+$span*$u),0,...$point($u),0,0];
                 $group = $id;

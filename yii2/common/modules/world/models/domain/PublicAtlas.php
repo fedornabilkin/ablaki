@@ -10,9 +10,9 @@ final class PublicAtlas
 {
     public function __construct(private readonly Connection $db) {}
 
-    private function placed(int $root, bool $story = false, bool $activeOnly = false): Query
+    private function placed(int $root, bool $story = false): Query
     {
-        // Every physical step must have both an open anchor and its actual
+        // Every physical step must have both a recorded anchor and its actual
         // parent in this path. Only the active root has no parent placement.
         // Virtual survey tiles have no world_node and are never link targets.
         $blocked = (new Query())->select('path.descendant_id')->from(['path' => 'world_node_closure'])
@@ -27,13 +27,13 @@ final class PublicAtlas
                 ['a.visibility'=>null], ['not in','a.visibility',['public','private']],
                 ['a.status'=>null], ['not in','a.status',['active','planned','constructing']],
                 ['and', ['a.id'=>$root], ['or', ['<>','a.node_type','WORLD'], ['not', ['a.parent_id'=>null]]]],
-                ['and', ['<>','a.id',$root], ['or', ['up.ancestor_id'=>null], ['cell.state'=>null], ['<>','cell.state','open'],
+                ['and', ['<>','a.id',$root], ['or', ['up.ancestor_id'=>null], ['cell.state'=>null], ['not in','cell.state',['closed','discovered','open']],
                     ['parent.id'=>null], 'a.position_x < parent.map_origin_x OR a.position_x >= parent.map_origin_x + parent.map_width',
                     'a.position_y < parent.map_origin_y OR a.position_y >= parent.map_origin_y + parent.map_height']]];
         // Geometry is public. A location in the activity feed still needs its own
         // audience check, including on replay of an already published story.
-        if ($activeOnly) $invalid[] = ['<>','a.status','active'];
         if ($story) {
+            $invalid[] = ['<>','cell.state','open'];
             $invalid[] = ['a.visibility'=>'private'];
             $invalid[] = ['a.node_type'=>['CHEST','BED']];
             $invalid[] = ['a.code'=>Casino::CODE];
@@ -58,24 +58,44 @@ final class PublicAtlas
             ->andWhere(['n.id'=>array_unique($ids)])->column($this->db), true);
     }
 
-    /** Internal post-commit hints, batched once for all viewers. Never return a private address. */
+    /** Complete an authorised Atlas page with geometry only. The private tree
+     * and its commands are never hydrated for visitors. */
+    public function visualChildren(int $root, int $parent, int $viewer): array
+    {
+        $rows = $this->placed($root)->andWhere(['n.parent_id'=>$parent, 'n.visibility'=>'private'])
+            ->andWhere(['or', ['n.owner_user_id'=>null], ['<>','n.owner_user_id',$viewer]])
+            ->leftJoin(['t'=>'world_template'], 't.id=n.template_id')
+            ->select(['n.id','n.node_type','n.status','n.position_x','n.position_y','n.map_width','n.map_height',
+                'n.map_origin_x','n.map_origin_y','n.footprint_json','n.template_id','n.plot_kind','label'=>'t.name'])
+            ->orderBy('n.id')->limit(500)->all($this->db);
+        if (!$rows) return [];
+        $kinds = (new WorldQuery($this->db,new WorldAccessPolicy(0)))->mapKinds($rows);
+        return array_map(static function ($row) use ($kinds) {
+            $row['label'] = $row['label'] ?: 'Объект';
+            $card = self::card($row,$kinds[$row['template_id']] ?? null,0,false);
+            unset($card['presence_count'], $card['working']);
+            return $card;
+        },$rows);
+    }
+
+    /** Internal post-commit hints, batched once for all viewers. Never send a personal identifier or an action. */
     public function changedCamps(array $nodes): array
     {
         if (!$nodes || !($root = Registry::worldId())) return [];
-        $ids = $this->placed($root, true, true)->select('camp.id')->distinct()
+        $ids = $this->placed($root)->select('camp.id')->distinct()
             ->innerJoin(['d'=>'world_node_closure'], 'd.descendant_id=n.id')
             ->innerJoin(['camp'=>'world_node'], 'camp.id=d.ancestor_id')
-            ->andWhere(['n.id'=>$nodes, 'd.distance'=>[1,2], 'camp.node_type'=>'PLOT', 'camp.plot_kind'=>'campsite'])
+            ->andWhere(['n.id'=>$nodes, 'd.distance'=>[0,1,2], 'camp.node_type'=>'PLOT', 'camp.plot_kind'=>'campsite'])
             ->column($this->db);
         return array_map('intval', $ids);
     }
 
-    /** A single campsite. Private geometry on the spectator map is not a presence grant. */
+    /** One visual campsite, independent of the personal presence and travel APIs. */
     public function figures(?int $id): array
     {
         $root = Registry::worldId();
         if (!$id || !$root) throw new GameError('NODE_NOT_FOUND', 'Карта недоступна.', 404);
-        return (new PublicWalks($this->db))->frame($this->placed($root, true, true), $id);
+        return (new PublicWalks($this->db))->frame($this->placed($root), $id);
     }
 
     public function page(?int $id, bool $stalls = false, bool $ground = false): array
@@ -120,6 +140,17 @@ final class PublicAtlas
         if (count($items) > 500 || count($cells) > 2500) {
             throw new GameError('MAP_LIMIT', 'Карта слишком велика для просмотра.', 422);
         }
+        // An occupied tile is drawable even without a purchase. Do not expose
+        // which recorded placements were closed or discovered to the visitor.
+        $drawn = [];
+        foreach ($cells as $cell) $drawn[$cell['x'].':'.$cell['y']] = $cell;
+        foreach ($items as $item) {
+            $drawn[$item['position_x'].':'.$item['position_y']] ??= [
+                'x'=>$item['position_x'], 'y'=>$item['position_y'], 'state'=>'open',
+            ];
+        }
+        if (count($drawn)>2500) throw new GameError('MAP_LIMIT', 'Карта слишком велика для просмотра.', 422);
+        $cells = array_values($drawn);
         $rows = [...$path, ...$items];
         $ids = array_column($rows, 'id');
         // A private branch contributes its actual template and geometry, never
