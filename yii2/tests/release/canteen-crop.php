@@ -26,7 +26,10 @@ use yii\db\Query;
             $phases[]=$phase;
             $trip=$presence->current($bot)['journey'];
             $cycle=(new Query())->from('world_crop_cycle')->where(['owner_user_id'=>$bot,'closed_at'=>null])->one($db);
-            if ($phase==='harvest') economyCheck($tally()===3 && !$seeds(),'one actual harvest yields three roots');
+            if ($phase==='harvest') {
+                economyCheck($tally()===3 && !$seeds(),'one actual harvest yields three roots');
+                require __DIR__.'/pantry-purchase.php';
+            }
             if ($phase==='make_seeds') economyCheck($tally()===2 && $seeds()===2,'one root becomes two actual seeds');
             if ($phase==='stock_kitchen' || $phase==='none') break;
             Clock::$at = ($trip['arrives_at'] ?? Clock::$at)+31;
