@@ -153,6 +153,20 @@ WITH cfg AS (
  LEFT JOIN LATERAL (SELECT base_quantity,ordinal,grant_limit FROM world_supply_claim
    WHERE world_id=:w AND user_id=a.user_id AND item_id=d.id ORDER BY ordinal DESC LIMIT 1) prev ON true
  WHERE a.bot AND d.active=1 AND d.code IN ('world-carrot-seed','world-carrot')
+), kitchen_cost AS (
+ SELECT a.amount-a.reserved free, t.roots*(v#>>'{items,world-carrot,sale_price_cr}')::numeric AS raw,
+   t.roots*ceil((v#>>'{items,world-carrot,reference_price_cr}')::numeric*(v#>>'{market,delivery_bps}')::numeric)/10000 AS haul,
+   coalesce((SELECT sum(y.amount) FROM economy_transfer y WHERE y.source_account_id=a.id AND
+     y.created_at>=coalesce((q.seg->>'real_at')::bigint,0)+ceil((c.game-604800-coalesce((q.seg->>'game_at')::bigint,0))::numeric/coalesce((q.seg->>'rate')::int,1))),0) AS spent
+ FROM world_npc_policy p JOIN world_node n ON n.root_id=p.world_id AND n.parent_id=p.site_node_id AND n.owner_user_id=p.bot_user_id
+ JOIN world_template r ON r.id=n.template_id AND r.code='field-kitchen'
+ JOIN economy_subject b ON b.node_id=n.id JOIN economy_account a ON a.subject_id=b.id AND a.role='budget' AND a.currency='Cr'
+ CROSS JOIN terms t CROSS JOIN clock c
+ CROSS JOIN (SELECT x.config_json::jsonb v FROM world_economy_current e JOIN world_economy_profile x ON e.profile_id=x.id WHERE e.id=1) profile
+ LEFT JOIN LATERAL (SELECT seg FROM jsonb_array_elements(c.settings->'world_clock_segments') WITH ORDINALITY j(seg,k)
+   WHERE (seg->>'game_at')::bigint<=c.game-604800 ORDER BY k DESC LIMIT 1) q ON true
+ WHERE p.enabled=1 AND p.world_id=:w AND n.status='active' AND n.condition>0 AND n.visibility='public'
+ ORDER BY n.id LIMIT 1
 ), metrics AS (
  SELECT 'players' k,count(*) v FROM actors WHERE NOT bot
  UNION ALL SELECT 'dinners_worker_15m',count(*) FROM paid_meals
@@ -200,6 +214,13 @@ WITH cfg AS (
    JOIN world_node n ON n.id=g.node_id AND n.root_id=:w AND n.visibility='public' AND n.status='active'
    JOIN craft_inventory i ON i.id=g.inventory_id AND i.item_quantity>0
    JOIN craft_item d ON d.id=i.item_id AND d.active=1 AND d.code IN ('world-carrot-seed','world-carrot')
+ UNION ALL SELECT 'kitchen_priced',count(*) FROM kitchen_cost WHERE raw>0 AND haul>0
+ UNION ALL SELECT 'kitchen_trip_units',round(haul*10000)::bigint FROM kitchen_cost
+ UNION ALL SELECT 'kitchen_min_net_units',round((raw+haul)*10000)::bigint FROM kitchen_cost
+ UNION ALL SELECT 'kitchen_hold_floor_units',round((greatest(raw*21,spent)+haul)*10000)::bigint FROM kitchen_cost
+ UNION ALL SELECT 'kitchen_pre_sale_short_units',greatest(0,round((greatest(raw*21,spent)+haul-free)*10000))::bigint FROM kitchen_cost
+ UNION ALL SELECT 'root_drying_recipes',count(*) FROM world_economy_current c JOIN world_economy_profile x ON c.profile_id=x.id
+   CROSS JOIN LATERAL jsonb_each(x.config_json::jsonb->'recipes') r WHERE c.id=1 AND r.value#>>'{ingredients,world-carrot}'='10'
  UNION ALL SELECT 'freight_open',count(*) FROM world_canteen_freight WHERE world_id=:w AND state='open'
  UNION ALL SELECT 'garden_checked',count(*) FROM supply_money
  UNION ALL SELECT 'garden_cycle_units',coalesce(max(round((sow+water+harvest+dig)*10000)),0) FROM supply_money
