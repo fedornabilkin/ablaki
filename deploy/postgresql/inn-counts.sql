@@ -138,6 +138,21 @@ WITH cfg AS (
    AND n.visibility='public' AND i.item_quantity>0 AND d.code IN ('world-carrot','world-carrot-seed')
    AND NOT EXISTS (SELECT FROM world_node_closure x JOIN world_node z ON z.id=x.ancestor_id
       WHERE x.descendant_id=n.id AND (z.status<>'active' OR z.visibility<>'public' OR z.condition<1))
+), seed_allowance AS (
+ -- Upper bound before access, travel and backpack checks. Preserve FiniteSupplies overrides.
+ SELECT d.code,
+   coalesce((x.v->'daily'->'fixed_items'->>d.code)::int,prev.base_quantity,(x.v->'daily'->'items'->>d.code)::int,
+     CASE WHEN (x.v->'items'->d.code) IS NULL THEN d.gather_quantity ELSE 0 END) AS base,
+   (x.v->'daily'->'fixed_items'->d.code) IS NOT NULL fixed,
+   coalesce((x.v->'daily'->>'minimum_quantity')::int,1) minimum,
+   coalesce(prev.ordinal,0) < coalesce(prev.grant_limit,greatest(1,least(30,coalesce((x.v->'daily'->>'claim_limit')::int,5)))) credit_left,
+   EXISTS (SELECT 1 FROM world_supply_claim h WHERE h.user_id=a.user_id AND h.world_id=:w AND h.item_id=d.id
+     AND h.period_key::text=to_char(to_timestamp(c.game),'YYYYMMDD')) used_today
+ FROM actors a CROSS JOIN clock c CROSS JOIN craft_item d
+ CROSS JOIN (SELECT p.config_json::jsonb v FROM world_economy_current r JOIN world_economy_profile p ON p.id=r.profile_id WHERE r.id=1) x
+ LEFT JOIN LATERAL (SELECT base_quantity,ordinal,grant_limit FROM world_supply_claim
+   WHERE world_id=:w AND user_id=a.user_id AND item_id=d.id ORDER BY ordinal DESC LIMIT 1) prev ON true
+ WHERE a.bot AND d.active=1 AND d.code IN ('world-carrot-seed','world-carrot')
 ), metrics AS (
  SELECT 'players' k,count(*) v FROM actors WHERE NOT bot
  UNION ALL SELECT 'dinners_worker_15m',count(*) FROM paid_meals
@@ -176,6 +191,15 @@ WITH cfg AS (
    WHERE l.world_id=:w AND l.state='carried' AND l.remaining=1 AND l.expires_game_at>c.game
  UNION ALL SELECT 'kitchen_paid',count(*) FROM world_canteen_lot l JOIN economy_transfer t ON t.id=l.transfer_id
    AND t.operation_id=l.sale_op AND t.kind='meal_purchase' AND t.amount=l.paid_cr WHERE l.world_id=:w AND l.state='eaten' AND l.remaining=0
+ UNION ALL SELECT 'freight_paid',count(*) FROM world_canteen_freight f JOIN world_canteen_trip t ON t.freight_id=f.id
+   WHERE f.world_id=:w AND f.state='paid' AND t.paid_op IS NOT NULL
+ UNION ALL SELECT 'freight_active',count(*) FROM world_canteen_trip WHERE world_id=:w AND active_worker IS NOT NULL
+ UNION ALL SELECT 'seed_daily_possible',count(*) FROM seed_allowance WHERE base>0 AND (credit_left OR fixed OR minimum>0)
+ UNION ALL SELECT 'seed_daily_now',count(*) FROM seed_allowance WHERE base>0 AND (credit_left OR fixed OR minimum>0) AND NOT used_today
+ UNION ALL SELECT 'seed_public_ground',count(*) FROM world_ground_item g
+   JOIN world_node n ON n.id=g.node_id AND n.root_id=:w AND n.visibility='public' AND n.status='active'
+   JOIN craft_inventory i ON i.id=g.inventory_id AND i.item_quantity>0
+   JOIN craft_item d ON d.id=i.item_id AND d.active=1 AND d.code IN ('world-carrot-seed','world-carrot')
  UNION ALL SELECT 'freight_open',count(*) FROM world_canteen_freight WHERE world_id=:w AND state='open'
  UNION ALL SELECT 'garden_checked',count(*) FROM supply_money
  UNION ALL SELECT 'garden_cycle_units',coalesce(max(round((sow+water+harvest+dig)*10000)),0) FROM supply_money
