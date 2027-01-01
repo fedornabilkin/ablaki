@@ -90,6 +90,7 @@ use yii\db\Query;
         $hold=$holds->one($db);
         economyCheck((int)$holds->count('*',$db)===1 && (int)$hold['source_transfer']===(int)$receipt['transfer_id']
             && $reserved()===1.5 && $reserved()<=(float)$receipt['net_cr'],'one delivery hold from a new sale without charging the customer again');
+        require __DIR__."/canteen-reserve.php";
         Clock::$at=(int)$hold['expires_game_at'];
         $supply=new CanteenSupply($db);
         $supply->expire($world); $supply->expire($world);
