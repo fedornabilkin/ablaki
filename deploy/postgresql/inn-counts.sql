@@ -173,6 +173,14 @@ WITH RECURSIVE cfg AS (
    WHERE (seg->>'game_at')::bigint<=c.game-604800 ORDER BY k DESC LIMIT 1) q ON true
  WHERE p.enabled=1 AND p.world_id=:w AND n.status='active' AND n.condition>0 AND n.visibility='public'
  ORDER BY n.id LIMIT 1
+), eligible_wages AS (
+ SELECT t.id, floor(t.amount*25)::bigint AS ceiling_units
+ FROM economy_transfer t
+ JOIN world_membership m ON m.world_id=:w AND m.user_id=t.destination_user_id
+ WHERE t.created_at BETWEEN :t-86400 AND :t AND t.kind='resource_wage' AND t.amount>0
+ AND t.source_account_id IS NOT NULL AND t.destination_account_id IS NULL
+ AND EXISTS (SELECT FROM world_npc_policy p JOIN world_node_closure c ON c.ancestor_id=p.city_node_id
+   WHERE p.world_id=:w AND p.enabled=1 AND c.descendant_id=m.starter_site_id)
 ), district AS (
  SELECT count(*) AS residents FROM world_membership m
  WHERE m.world_id=:w AND EXISTS (
@@ -384,6 +392,18 @@ WITH RECURSIVE cfg AS (
  UNION ALL SELECT 'funding_single_offer_cost_units',coalesce(max(total),0)::bigint FROM cheapest
  UNION ALL SELECT 'funding_single_offer_quantity',coalesce(max(qty),0)::bigint FROM cheapest
  UNION ALL SELECT 'funding_single_offer_'||replace(code,'-','_'),1 FROM cheapest WHERE code ~ '^[a-z][a-z0-9-]{1,49}$'
+ UNION ALL SELECT 'garden_stale_slots',count(*) FROM craft_inventory i JOIN craft_storage s ON s.id=i.storage_id
+   JOIN world_node n ON n.id=s.node_id AND n.root_id=:w
+   WHERE s.kind='stockpile' AND s.status='active' AND i.slot IS NOT NULL AND i.item_quantity<=0
+ UNION ALL SELECT 'reserve_decisions',count(*) FROM world_reserve_entry WHERE world_id=:w AND kind='fund'
+ UNION ALL SELECT 'reserve_funded_units',coalesce(sum(amount)*10000,0)::bigint FROM world_reserve_entry WHERE world_id=:w AND kind='fund'
+ UNION ALL SELECT 'reserve_arrivals',count(*) FROM world_reserve_entry WHERE world_id=:w AND kind='delivery'
+ UNION ALL SELECT 'reserve_served',count(*) FROM world_reserve_entry WHERE world_id=:w AND kind='return'
+ UNION ALL SELECT 'reserve_expired',count(*) FROM world_reserve_entry WHERE world_id=:w AND kind='loss'
+ UNION ALL SELECT 'reserve_ready_pairs',count(*) FROM world_reserve_pair WHERE world_id=:w AND state='stock' AND expires_at>:t
+ UNION ALL SELECT 'reserve_unmatched_pairs',count(*) FROM world_reserve_pair p WHERE world_id=:w AND NOT EXISTS (
+   SELECT FROM world_reserve_entry e JOIN economy_transfer t ON t.id=e.transfer_id
+   WHERE e.world_id=p.world_id AND e.node_id=p.node_id AND e.operation=p.order_op AND e.kind='delivery')
  UNION ALL SELECT 'funding_enabled',count(*) FROM funding_room WHERE enabled
  UNION ALL SELECT 'funding_share_bps',coalesce(max(share_bps),0) FROM funding_room WHERE enabled
  UNION ALL SELECT 'funding_unspent_revenue',count(*) FROM funding_room WHERE enabled AND had_revenue
@@ -392,6 +412,17 @@ WITH RECURSIVE cfg AS (
    FROM funding_room WHERE enabled
  UNION ALL SELECT 'funding_new_sales_24h',count(*) FROM world_npc_revenue t
    JOIN funding_room f ON f.site_id=t.site_id WHERE t.created_at>:t-86400 AND t.amount_cr>0
+ UNION ALL SELECT 'district_active_settlements',count(*) FROM world_node n
+   WHERE n.root_id=:w AND n.node_type='SETTLEMENT' AND n.status='active'
+ UNION ALL SELECT 'district_occupied_settlements',count(DISTINCT n.id) FROM world_node n
+   JOIN world_node_closure c ON c.ancestor_id=n.id JOIN world_membership m ON m.world_id=:w AND m.starter_site_id=c.descendant_id
+   WHERE n.root_id=:w AND n.node_type='SETTLEMENT' AND n.status='active'
+ UNION ALL SELECT 'district_active_operators',count(DISTINCT city_node_id) FROM world_npc_policy WHERE enabled=1 AND world_id=:w
+ UNION ALL SELECT 'district_public_kitchens',kitchens FROM local_canteen
+ UNION ALL SELECT 'district_stocked_sites',count(DISTINCT o.node_id) FROM world_pantry_portion o CROSS JOIN clock c
+   WHERE o.world_id=:w AND o.state='stored' AND o.expires>c.game
+ UNION ALL SELECT 'district_wage_receipts_24h',count(*) FROM eligible_wages
+ UNION ALL SELECT 'district_wage_levy_upper_units',coalesce(sum(ceiling_units),0)::bigint FROM eligible_wages
  UNION ALL SELECT 'district_residents',residents FROM district
  UNION ALL SELECT 'district_inn_sites_upper',count(*) FROM world_node n WHERE n.root_id=:w
    AND n.code='npc-bot-inn' AND n.status='active' AND n.condition>0 AND NOT EXISTS (
