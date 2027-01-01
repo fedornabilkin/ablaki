@@ -86,7 +86,7 @@ final class PaidCropJournal
     public static function current(Connection $db, int $world, int $user, int $storage): array
     {
         if (!self::installed($db) || !$db->getTableSchema('inventory_reservation')) return [];
-        $units=(new Query())->select(['u.transfer_id','u.ordinal','u.harvested_at','u.cost_cr','u.active_inventory'])
+        $units=(new Query())->select(['u.id','u.source_node','u.transfer_id','u.ordinal','u.harvested_at','u.cost_cr','u.active_inventory'])
             ->from(['u'=>self::TABLE])
             ->innerJoin(['i'=>'craft_inventory'],'i.id=u.active_inventory AND i.item_id=u.item_id AND i.user_id=u.buyer_id
                  AND i.revision=u.row_revision AND i.storage_id=u.location_id AND i.item_quantity=u.stack_size')

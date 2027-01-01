@@ -31,6 +31,12 @@ switch ($argv[1] ?? '') {
         $db->createCommand('CREATE TABLE craft_inventory (id INTEGER PRIMARY KEY, item_quantity INTEGER)')->execute();
         $db->createCommand()->insert('craft_inventory',['id'=>1,'item_quantity'=>3])->execute();
         break;
+    case 'read-pantry':
+        echo json_encode([(int)(new yii\db\Query())->from('craft_inventory')->sum('item_quantity',$db),
+            (int)(new yii\db\Query())->from('world_pantry_job')->count('*',$db),
+            (int)(new yii\db\Query())->from('world_pantry_input')->count('*',$db),
+            (int)(new yii\db\Query())->from('world_pantry_portion')->count('*',$db)]);
+        break;
     case 'read-paid-roots':
         echo json_encode((int)(new yii\db\Query())->from('world_paid_root_unit')->count('*',$db));
         break;

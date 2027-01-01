@@ -150,7 +150,7 @@ final class WorldFood
     {
         if (!$protected && EconomyRuntime::current($db)) self::change($db, $user, -15, 'unprotected_night', $operation);
     }
-    public static function kitchen(Connection $db, int $user, int $node): array
+    public static function kitchen(Connection $db, int $user, int $node, bool $shelf=true): array
     {
         $place = Node::visibleTo($user)->andWhere(['id' => $node, 'root_id' => EconomyRuntime::world($db), 'status' => 'active'])->asArray()->one($db);
         $isKitchen = $place && (new Query())->from('world_template')->where(['id' => $place['template_id'], 'code' => 'field-kitchen'])->exists($db);
@@ -158,8 +158,25 @@ final class WorldFood
         $meal = self::mealWindow(null, $db); $current = $meal['current'];
         $used = $current && self::events($db, $user)->andWhere(['kind' => 'food:kitchen:' . $current['code']])
             ->andWhere(['>=', 'created_at', $current['starts_at']])->andWhere(['<', 'created_at', $current['ends_at']])->exists($db);
-        return ['node_id' => $node, 'meal' => $meal, 'meal_used' => (bool)$used, 'elixir_offer' => AutomationElixir::offer($db, $node), 'health' => self::state($db, $user), 'server_time' => time()] + NpcCanteen::menu($db,$node,$user);
+        $menu=NpcCanteen::menu($db,$node,$user);
+        if ($shelf && isset($menu['servings']) && WorldPantry::installed($db)) {
+            $price=$menu['offer']['unit_price']??NpcCanteen::catalog($db,$node)['unit_price'];
+            $menu['pantry']=(new WorldPantry($db,$user,$node))->menu($price);
+        }
+        return ['node_id' => $node, 'meal' => $meal, 'meal_used' => (bool)$used, 'elixir_offer' => AutomationElixir::offer($db, $node), 'health' => self::state($db, $user), 'server_time' => time()] + $menu;
     }
+    /** A paid dry serving occupies the same meal window as a freshly cooked one. */
+    public static function dryMeal(Connection $db,int $user,int $node,string $operation): array
+    {
+        $meal=self::kitchen($db,$user,$node,false);
+        $window=$meal['meal']['current'];
+        $food=NpcCanteen::catalog($db,$node);
+        if (!$food || !$window || $meal['meal_used']) throw new GameError('MEAL_UNAVAILABLE','Сейчас нельзя использовать порцию.',409);
+        self::hunger($db,$user);
+        $health=self::change($db,$user,$food['restore_hp'],'food:kitchen:'.$window['code'],$operation);
+        return ['health'=>$health,'consumed_quantity'=>1];
+    }
+
     public static function consume(Connection $db, int $user, string $code, int $expected, string $operation, ?int $kitchen = null, ?array $purchase = null): array
     {
         $revision = EconomyRuntime::current($db); $food = $revision['profile']['items'][$code] ?? null;
@@ -170,7 +187,7 @@ final class WorldFood
         $state = self::state($db, $user);
         $selected = null; foreach ($state['foods'] as $candidate) if ($candidate['code'] === $code) $selected = $candidate;
         if ($purchase === null && (!$selected || !$selected['quantity'])) throw new GameError('FOOD_UNAVAILABLE', 'Положите порцию этого блюда в рюкзак.', 409);
-        $meal = $kitchen === null ? null : self::kitchen($db, $user, $kitchen);
+        $meal = $kitchen === null ? null : self::kitchen($db, $user, $kitchen, false);
         if ($meal && (!$meal['meal']['current'] || $meal['meal_used'])) throw new GameError('MEAL_UNAVAILABLE', $meal['meal_used'] ? 'Этот приём пищи уже использован сегодня.' : 'Кухня принимает гостей в часы завтрака, обеда и ужина.', 409);
         if (!$meal && $state['disorder_until']) throw new GameError('FOOD_DISORDER', 'Пищевое расстройство: дождитесь восстановления или поешьте в полевой кухне.', 409);
         $item = (new Query())->from('craft_item')->where(['code' => $code, 'active' => 1, 'kind' => 'consumable'])->one($db);

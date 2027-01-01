@@ -48,19 +48,27 @@ class ReleaseController extends \yii\console\Controller
         ]);
     }
 
-    private function testFoodSchema(string $version, array $expected): int
+    public function actionTestPantry(): int
+    {
+        return $this->testFoodSchema(['m270101_180000_paid_root_units','m270101_190000_dry_pantry'], [
+            'world_paid_root_unit'=>'active_inventory', 'world_pantry_job'=>'allowance',
+            'world_pantry_input'=>'root_id', 'world_pantry_portion'=>'sale_op',
+        ]);
+    }
+
+    private function testFoodSchema(string|array $versions, array $expected): int
     {
         $this->testGeographyContext();
         $db = Yii::$app->db;
         $pending = $this->pending();
-        if ($pending && $pending !== [$version]) throw new \RuntimeException('Unexpected canteen migration list.');
-        require_once dirname(__DIR__).'/world-migrations/'.$version.'.php';
-        $db->transaction(function () use ($db, $pending, $version, $expected) {
+        $versions=(array)$versions;
+        if ($pending !== array_values(array_intersect($versions, $pending))) throw new \RuntimeException('Unexpected canteen migration list.');
+        foreach ($versions as $version) require_once dirname(__DIR__).'/world-migrations/'.$version.'.php';
+        $db->transaction(function () use ($db, $pending, $expected) {
             $db->createCommand("SET LOCAL lock_timeout='2s'")->execute();
             $db->createCommand("SET LOCAL statement_timeout='5s'")->execute();
-            $migration = new $version(['db'=>$db, 'compact'=>true]);
-            if ($pending) {
-                $migration->safeUp();
+            foreach ($pending as $version) {
+                (new $version(['db'=>$db,'compact'=>true]))->safeUp();
                 $db->createCommand()->insert('{{%migration}}', ['version'=>$version,'apply_time'=>time()])->execute();
             }
             foreach ($expected as $table=>$key) {

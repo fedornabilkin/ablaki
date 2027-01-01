@@ -145,7 +145,13 @@ final class AutomationFood
         $node = (int)$place['id'];
         $meal = WorldFood::kitchen($this->db,$this->user,$node);
         $window = $meal['meal']['current'];
-        if (!$window || !$meal['offer'] || $meal['meal_used']) return null;
+        if (!$window || $meal['meal_used']) return null;
+        if ($first=$meal['pantry']['first']??null) {
+            $pantry=new WorldPantry($this->db,$this->user,$node);
+            // attempt() rolls the check back before a walk and rechecks on arrival.
+            if ($eaten=$this->attempt('eating',$node,fn()=>$pantry->consume($first['token'],$this->operation))) return $eaten;
+        }
+        if (!$meal['offer']) return null;
         $offer = $meal['offer'];
         return $this->attempt('buy_meal',$node,fn() => WorldFood::consume($this->db,$this->user,$offer['code'],
             $food['revision'],$this->operation,$node,['unit_price'=>$offer['unit_price'],'starts_at'=>$window['starts_at']]));

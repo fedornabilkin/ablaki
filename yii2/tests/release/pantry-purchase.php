@@ -45,6 +45,7 @@ use yii\db\Query;
             && !$batch([$first]) && !$batch([$next])[0]['isolated'] && !$batch([$next,$next]),
             'two paid roots merge with separate receipts and one physical quantity');
         $units=$tracked();
+        require __DIR__.'/pantry-cycle.php';
         economyCheck(count($units)===2 && array_column($units,'transfer_id')===array_column($joint,'receipt')
             && !PaidCropJournal::current($db,$world,$bot,(int)$pack['id']),'two new receipts only for their actual buyer');
         $split=$db->beginTransaction();
