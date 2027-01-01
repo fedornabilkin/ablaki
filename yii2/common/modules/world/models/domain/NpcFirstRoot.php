@@ -52,7 +52,9 @@ final class NpcFirstRoot
             $free=(int)$row['item_quantity']-(int)($holds[$row['id']]??0);
             if ($free>0) { $qty+=$free; $origin=(int)$row['id']; }
         }
-        if ($qty<2) return null;
+        if (!$qty) return null;
+        // Hold one for sowing. A null origin means the surplus must still be crafted.
+        if ($qty===1) $origin=null;
         return ['node'=>(int)$warehouse['node_id'],'store'=>(int)$warehouse['id'],'item'=>$item,'origin'=>$origin];
     }
 
