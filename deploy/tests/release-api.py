@@ -100,6 +100,16 @@ class ReleaseApi(unittest.TestCase):
         self.cli('migrate', 'm261106_120000_telegram_settings')
         self.assertEqual(config(), {'telegram': {'enabled': True}})
 
+    def test_m270102_020000_district_aid(self):
+        self.cli('old-canteen')
+        self.cli('migrate', 'm270101_190000_dry_pantry')
+        for version in (None, 'm270102_020000_district_aid', 'm270102_020000_district_aid'):
+            if version:
+                self.cli('migrate', version)
+                self.assertEqual(json.loads(self.cli('read-aid')), [0, 0])
+            self.http('POST', '/v1/world/economy/food', 401, error_code='WORLD_REQUEST_REJECTED')
+            self.assertEqual(json.loads(self.cli('read-pantry')), [3, 0, 0, 0])
+
     def test_m270102_010000_district_freight(self):
         self.cli('old-canteen')
         self.cli('migrate', 'm270101_190000_dry_pantry')

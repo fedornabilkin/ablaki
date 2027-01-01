@@ -48,6 +48,13 @@ class ReleaseController extends \yii\console\Controller
         ]);
     }
 
+    public function actionTestAid(): int
+    {
+        return $this->testFoodSchema('m270102_020000_district_aid', [
+            'world_aid_choice'=>'after_transfer', 'world_aid_entry'=>'need','world_canteen_lot'=>'transfer_id',
+        ]);
+    }
+
     public function actionTestFreight(): int
     {
         return $this->testFoodSchema('m270102_010000_district_freight', [

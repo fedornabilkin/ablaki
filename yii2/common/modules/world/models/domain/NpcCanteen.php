@@ -63,7 +63,9 @@ final class NpcCanteen
         }
         $price = Money::parse($offer['unit_price']);
         $balance = (new Query())->select('credit')->from('persone')->where(['user_id' => $user])->scalar($db);
-        if ($balance === false || Money::parse((string)$balance)->compare($price) < 0) throw new GameError('INSUFFICIENT_CREDIT', 'На порцию не хватает кредитов.', 409);
+        $share=$purchase['share']??'0.0000';
+        $short=$balance===false || Money::parse((string)$balance)->compare($price)<0;
+        if (!$short && $share!=='0.0000') throw new GameError('AID_CHANGED','Обновите сумму к оплате.',409);
         $node = $meal['node_id'];
         $place = self::place($db);
         if (!$place || (int)$place['id'] !== $node || (int)$place['owner_user_id'] === $user) {
@@ -72,7 +74,18 @@ final class NpcCanteen
         $supply = new CanteenSupply($db);
         $budget = static fn() => (new EconomyHierarchy($db))->accounts($node)['budget'] ?? null;
         $before = $supply->ready() ? $budget() : null;
-        $transfer = (new TreasuryLedger($db))->receivePersonalPayment($user, $meal['node_id'], $price, $operation, 'Питание в столовой — ' . $offer['name'], 'meal_purchase');
+        $purpose='Питание в столовой — '.$offer['name'];
+        if ($short) {
+            $aid=$supply->ready() && ($share!=='0.0000' || !empty($purchase['automatic'])) ? DistrictAid::open($db,$user,$node) : null;
+            if (!$aid) throw new GameError('INSUFFICIENT_CREDIT','На порцию не хватает кредитов.',409);
+            $service=new AidService($aid,true);
+            if (!empty($purchase['automatic'])) $share=$service->quote('meal',$offer['unit_price'])['share'];
+            $grant=$service->settle($node,'meal',(string)$purchase['starts_at'],$operation,$offer['unit_price'],$share,$purpose);
+            $item=(int)(new Query())->from('craft_item')->where(['code'=>$code,'active'=>1])->select('id')->scalar($db);
+            return $supply->take($place,$item,$operation,$grant['transfer'],$price,Money::parse('0'))
+                +['personal'=>$grant['personal'],'share'=>$grant['share']];
+        }
+        $transfer=(new TreasuryLedger($db))->receivePersonalPayment($user,$node,$price,$operation,$purpose,'meal_purchase');
         if (!$supply->ready()) return null;
         $after = $budget();
         $net = Money::parse('0');

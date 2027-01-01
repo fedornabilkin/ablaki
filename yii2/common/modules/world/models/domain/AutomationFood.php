@@ -186,7 +186,7 @@ final class AutomationFood
         }
         $offer = $meal['offer'];
         return $this->attempt('buy_meal',$node,fn() => WorldFood::consume($this->db,$this->user,$offer['code'],
-            $food['revision'],$this->operation,$node,['unit_price'=>$offer['unit_price'],'starts_at'=>$window['starts_at']]));
+            $food['revision'],$this->operation,$node,['unit_price'=>$offer['unit_price'],'starts_at'=>$window['starts_at'],'automatic'=>true]));
     }
 
     public function plan(int $site, array $food, bool $maintainOnly = false, bool $farm = false): ?array

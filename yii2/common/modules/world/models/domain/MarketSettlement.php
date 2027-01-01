@@ -21,6 +21,7 @@ final class MarketSettlement
         $this->db->createCommand()->insert('economy_transfer', ['operation_id' => $operation, 'line_code' => 'market-' . $line,
             'kind' => $kind, 'source_user_id' => $payer, 'destination_user_id' => $recipient, 'amount' => $amount->decimal(),
             'source_after' => $after, 'destination_after' => $destination, 'purpose' => $label . ': ' . $line, 'created_at' => time()])->execute();
+        if ($recipient) DistrictAid::collect($this->db,(int)$this->db->getLastInsertID(),$recipient);
     }
 
     public function settle(array $market, int $user, string $direction, array $prices, int $quantity, string $operation): Money

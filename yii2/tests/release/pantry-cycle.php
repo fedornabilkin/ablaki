@@ -74,6 +74,7 @@ use yii\db\Query;
             && $cash->compare($wallet($freshUser))===0 && (int)$portion->count('*',$db)===4
             && Money::parse((string)$portion->sum('cost',$db))->decimal()===$quote['price'],'one conversion, four physical servings, no second charge');
         require __DIR__.'/district-freight.php';
+        require __DIR__.'/district-aid.php';
         $first=$read($freshUser)['first'];
         $buyer=(int)(new Query())->from('world_membership')->select('user_id')->where(['<>','user_id',$freshUser])->orderBy('id')->scalar($db);
         $here($buyer);

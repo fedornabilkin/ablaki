@@ -86,6 +86,15 @@ fi
 # Reject other installer changes and never fall through to a full installation on failure.
 camp_upgrade=false
 # On an existing test installation only the reviewed additive DDL may run.
+aid_upgrade=false
+if [[ "${3:-}" = d13eb5bd756ced89070bb2e81b6b680cef4bc5fa ]]; then
+  [[ "$world" = true && -f "$deploy_root/postgresql16/active" && ! -e "$pending" && -f "$marker" && -z "${TEST_PREVIOUS_LOCK:-}" ]]
+  grep -Fxq 'WORLD_SOCKET_WAKE_HOST=world-socket' .env
+  previous=$(printf '%s\n' "$inputs" | grep -vF '  yii2/console/world-migrations/m270102_020000_district_aid.php' | sha256sum | cut -d' ' -f1)
+  [[ "$(cat "$marker")" = "$previous" || "$(cat "$marker")" = "$fingerprint" ]]
+  aid_upgrade=true
+  cli release/test-aid
+fi
 freight_upgrade=false
 if [[ "${3:-}" = 4628a60aefd25ee4610fdfd96525026e0af0ba48 ]]; then
   [[ "$world" = true && -f "$deploy_root/postgresql16/active" && ! -e "$pending" && -f "$marker" && -z "${TEST_PREVIOUS_LOCK:-}" ]]
@@ -170,7 +179,7 @@ if [[ ! -e "$pending" && -f "$marker" && ( "$(cat "$marker")" = "$fingerprint" |
   setup=false
   printf '[test-release] Installation already current; no seed, backfill or application stop\n'
 fi
-if [[ ( "$haul_upgrade" = true || "$pantry_upgrade" = true || "$freight_upgrade" = true || "$cargo_upgrade" = true || "$reserve_upgrade" = true ) && "$setup" != false ]]; then
+if [[ ( "$haul_upgrade" = true || "$pantry_upgrade" = true || "$aid_upgrade" = true || "$freight_upgrade" = true || "$cargo_upgrade" = true || "$reserve_upgrade" = true ) && "$setup" != false ]]; then
   echo '::error::Canteen upgrade requires a healthy test installation'
   exit 1
 fi

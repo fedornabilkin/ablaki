@@ -98,6 +98,7 @@ final class BudgetDisbursement
         }
         $transfer = (int)$this->db->getLastInsertID();
         $spending->recordAllocation($transfer, $allocations);
+        if ($kind==='resource_wage') \common\modules\world\models\domain\DistrictAid::collect($this->db,$transfer,$user);
         if ($hold) {
             $left = Money::parse((string)$hold['remaining_amount'])->subtract($amount);
             $written = $this->db->createCommand()->update('economy_spending_commitment', [
