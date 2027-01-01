@@ -210,6 +210,12 @@ final class WorldPresence
                         ? ['visual_from'=>$current['node_id'], 'visual_revision'=>$revision+1, 'visual_to'=>$node] : null;
                     $snapshot = $points ? ['revision'=>$revision+1,'target'=>$node,
                         'source'=>$current['node_id'] ?? $current['journey']['target_node_id'],'points'=>$points] : $witness;
+                    if ($current['journey'] && $route['duration_seconds']) {
+                        $previous = (new Query())->select(['node_id','revision','walk_path_json'])->from('world_presence')
+                            ->where(['user_id'=>$user,'revision'=>$revision])->one($this->db);
+                        $snapshot ??= ['visual_revision'=>$revision+1, 'visual_to'=>$node];
+                        $snapshot['visual_turn'] = $previous ? PublicWalks::turn($previous) : [];
+                    }
                     $values['walk_path_json'] = $snapshot ? json_encode($snapshot,JSON_THROW_ON_ERROR) : null;
                 }
                 $values += ['walk_world_id' => $target['world_id'], 'walk_from_x_mm' => $from['x_mm'], 'walk_from_y_mm' => $from['y_mm'],

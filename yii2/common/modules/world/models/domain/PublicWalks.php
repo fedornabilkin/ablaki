@@ -77,19 +77,52 @@ final class PublicWalks
             $this->origin['y_mm']+$this->pitch*$yard['position_y']+$yard['step']*$y];
     }
 
+    /** Keep the earlier address witnesses across turns without nesting old route JSON.
+     * An empty list means that a prior leg cannot be attested. Never start a new
+     * public trace halfway through a legacy or unverified journey. */
+    public static function turn(array $row): array
+    {
+        $data = WorldWalk::snapshot($row);
+        if (!$data) {
+            $data = json_decode($row['walk_path_json'] ?? '',true);
+            if (($data['visual_revision'] ?? null)!==(int)$row['revision']
+                || ($data['visual_to'] ?? null)!==(int)$row['node_id']) return [];
+        }
+        $refs = $data['visual_turn'] ?? [$data['visual_from'] ?? $data['source'] ?? null];
+        if (!$refs || !is_array($refs) || count($refs)>8) return [];
+        foreach ($refs as $ref) if (!is_int($ref) || $ref<=0) return [];
+        $refs[] = (int)$row['node_id'];
+        $refs = array_values(array_unique($refs));
+        return count($refs)<=8 ? $refs : [];
+    }
+
     private function movement(array $row, array $end, int $now): array
     {
         $snapshot = WorldWalk::snapshot($row);
         $data = $snapshot ?? json_decode($row['walk_path_json'] ?? '',true);
         if (!$snapshot && (($data['visual_revision'] ?? null)!==(int)$row['revision']
             || ($data['visual_to'] ?? null)!==(int)$row['node_id'])) return [];
-        $source = $data[$snapshot ? 'source' : 'visual_from'] ?? null;
-        $start = is_int($source) ? ($this->addresses[$source] ?? null) : null;
-        if (!$start || !$this->allowed(...$start) || (int)$row['walk_world_id']!==$this->origin['world_id']) return [];
-        $a = $this->absolute(...$start);
+        $a = [(int)$row['walk_from_x_mm'],(int)$row['walk_from_y_mm']];
         $b = $this->absolute(...$end);
-        if ([(int)$row['walk_from_x_mm'],(int)$row['walk_from_y_mm']]!==$a ||
+        if ((int)$row['walk_world_id']!==$this->origin['world_id'] ||
             [(int)$row['walk_to_x_mm'],(int)$row['walk_to_y_mm']]!==$b) return [];
+        if (array_key_exists('visual_turn',$data)) {
+            $refs = self::turn($row);
+            if (!$refs) return [];
+            foreach ($refs as $id) {
+                if (!isset($this->addresses[$id]) || !$this->allowed(...$this->addresses[$id])) return [];
+            }
+            // Every previous address is still public in this camp. Only then
+            // resolve the server's turn point, never an old target or a chord.
+            $key = floor(($a[0]-$this->origin['x_mm'])/$this->pitch+.5).':'.floor(($a[1]-$this->origin['y_mm'])/$this->pitch+.5);
+            $startYard = $this->tiles[$key] ?? null;
+            if (!$startYard) return [];
+        } else {
+            $source = $data[$snapshot ? 'source' : 'visual_from'] ?? null;
+            $start = is_int($source) ? ($this->addresses[$source] ?? null) : null;
+            if (!$start || !$this->allowed(...$start) || $this->absolute(...$start)!==$a) return [];
+            $startYard = $start[0];
+        }
         $points = $snapshot ? ($snapshot['points'] ?? null) : [$a,$b];
         if (!is_array($points) || !array_is_list($points) || count($points)>32 || ($points[0] ?? null)!==$a || end($points)!==$b) return [];
         foreach ($points as $p) {
@@ -109,16 +142,16 @@ final class PublicWalks
             if (!$span) continue;
             // WalkPassage::seam records two border cells around the common point.
             // A 7x7 yard can project past the edge of its parent tile.
-            $from = $start[0];
+            $from = $startYard;
             $to = $end[0];
-            if ($snapshot && $from!==$to && count($points)===5) {
+            if ($snapshot && !isset($data['visual_turn']) && $from!==$to && count($points)===5) {
                 if ($i<=2) $to = $from;
                 else $from = $to;
             }
             if (!$this->segment($legs,$from,$to,$x,$y,$dx,$dy,$time,$span) || count($legs)>80) return [];
             $time += $span;
         }
-        if (!$legs || $legs[0][0]!==$start[0] || end($legs)[0]!==$end[0]) return [];
+        if (!$legs || $legs[0][0]!==$startYard || end($legs)[0]!==$end[0]) return [];
         return $legs;
     }
 

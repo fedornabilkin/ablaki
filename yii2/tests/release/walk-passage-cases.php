@@ -49,6 +49,28 @@ use yii\db\Query;
             economyCheck(count($frame)===1 && array_keys($frame[0])===['at','legs'] && array_column($legs,0)===[$mine,$workshop]
                 && $legs[0][2]===$legs[1][1] && $legs[0][5]===-2.5 && $legs[1][3]===2.5
                 && $legs[1][2]-$legs[0][1]===7000, 'one 10m walk, contiguous server time across both maps');
+            $privacy=$db->beginTransaction();
+            try {
+                $set($workshop,['visibility'=>'private','owner_user_id'=>$user]);
+                economyCheck(!$view() && !$atlas->changedCamps([$workshop]), 'a revoked destination disappears during the walk');
+                $start($mine,411);
+                $entered=$service->visit($user,$workshop,411,false)['current'];
+                economyCheck($entered['journey'] && !$view(), 'no private leg even when the actor may enter');
+                $db->createCommand()->update('world_presence',['walk_started_at'=>time()-9,'walk_arrives_at'=>time()-2],['user_id'=>$user])->execute();
+                economyCheck(!$view(),'no public marker at a private destination');
+            } finally { $privacy->rollBack(); }
+            $turn=$db->beginTransaction();
+            try {
+                $db->createCommand()->update('world_presence',['walk_started_at'=>time()-4,'walk_arrives_at'=>time()+3],['user_id'=>$user])->execute();
+                $reverse=$service->visit($user,$mine,17,false)['current'];
+                $return=$view();
+                economyCheck(count($return)===1 && $return[0]['at']===[$mine,0,0]
+                    && array_column($return[0]['legs'] ?? [],0)===[$workshop,$mine]
+                    && $return[0]['legs'][0][3]===($reverse['journey']['from']['x_mm']-$reverse['journey']['to']['x_mm']+10000)/2000,
+                    'reroute replaces the old walk at its actual intermediate position');
+                $set($workshop,['visibility'=>'private']);
+                economyCheck(!$view(),'the turn never reveals a closed former endpoint');
+            } finally { $turn->rollBack(); }
             $set($mine,['visibility'=>'private']);
             economyCheck(!$view() && !$atlas->changedCamps([$mine]),'hidden origin is not a public route or hint');
             $set($mine,['visibility'=>'public']);
