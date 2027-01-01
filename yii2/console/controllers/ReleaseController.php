@@ -51,7 +51,7 @@ class ReleaseController extends \yii\console\Controller
     public function actionTestEstate(): int
     {
         return $this->testFoodSchema('m270102_030000_estate_receipts', [
-            'world_estate_receipt'=>'terms_digest','world_build'=>'job_kind','world_aid_entry'=>'need',
+            'world_estate_receipt'=>'ready_at','world_build'=>'job_kind','world_aid_entry'=>'need',
         ]);
     }
 

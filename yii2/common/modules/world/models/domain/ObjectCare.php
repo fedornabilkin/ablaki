@@ -28,7 +28,8 @@ final class ObjectCare
             ->andWhere(['not exists',(new Query())->select('c.descendant_id')->from(['c'=>'world_node_closure'])
                 ->innerJoin(['a'=>'world_node'],'a.id=c.ancestor_id')->where('c.descendant_id=n.id')->andWhere(['<>','a.status','active'])])
             ->andWhere(['>','n.owner_user_id',0])->andWhere(['>','n.max_condition',1])
-            ->andWhere(['not in','n.id',(new Query())->select('node_id')->from('world_build')->where(['status'=>'building'])])
+            ->andWhere(['not in','n.id',(new Query())->select('node_id')->from('world_build')->where(['status'=>'building'])
+                ->andWhere(['<>','job_kind','estate_parts'])])
             ->andWhere("COALESCE(CAST(($at) AS BIGINT),0)<=:cutoff",[':cutoff'=>$now-self::DAY])
             ->orderBy('n.id')->limit(min(100,max(1,$limit)));
         if ($db->getTableSchema('world_shelter_deployment')) {

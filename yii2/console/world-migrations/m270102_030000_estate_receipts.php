@@ -14,6 +14,7 @@ final class m270102_030000_estate_receipts extends WorldDomainMigration
             'operation'=>$this->string(32)->notNull(),'terms_digest'=>$this->string(64)->notNull(),
             'estimate_json'=>$this->text()->notNull(),'goods_json'=>$this->text()->notNull(),
             'price'=>$this->decimal(20,4)->notNull(),'work_to'=>$this->integer()->notNull(),
+            'ready_at'=>$this->bigInteger()->notNull(),
             'paused'=>$this->smallInteger()->notNull()->defaultValue(0),
             'created_at'=>$this->bigInteger()->notNull(),'finished_at'=>$this->bigInteger(),
         ],[],[['operation'],['build_id','number'],['world_id','site_id','kind','number']],

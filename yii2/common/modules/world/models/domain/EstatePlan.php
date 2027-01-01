@@ -86,7 +86,7 @@ final class EstatePlan
         if (!$sealed && (!$terms || !$template->enabled || !$template->player_buildable ||
             !$template->permits($kind==='house'?$this->site:$this->site->parent)))
             throw new GameError('ESTATE_DISABLED','Проверьте доступность шаблона и сметы.',409);
-        if (!$sealed && $kind==='estate' && !$build && Build::find()->where(['active_node_id'=>$this->house->id])->exists())
+        if (!$sealed && $kind==='estate' && Build::find()->where(['active_node_id'=>$this->house->id])->exists())
             throw new GameError('ESTATE_REPAIR','Сначала завершите ремонт дома.',409);
         $credit=$snapshot['credited']??($kind==='estate'?EstateCost::prior($this->house):['fee'=>'0.0000','goods'=>[],'verified'=>false]);
         $this->terms=$terms??[];
@@ -154,6 +154,7 @@ final class EstatePlan
                     'labor_budget'=>'0.0000','worked_seconds'=>0,'materials_json'=>'{}','status'=>'building',
                     'revision'=>1,'created_at'=>time()],false);
             }
+            if ($kind==='estate') $build->active_node_id=$build->node_id;
             $build->materials_json=Json::encode((object)EstateCost::add(Json::decode($build->materials_json),$part['goods']));
             $build->revision++;
             if (!$build->save(false)) throw new \RuntimeException('Cannot save construction work.');
@@ -166,7 +167,7 @@ final class EstatePlan
             'build_id'=>$build->id,'version'=>$state['version'],'number'=>$part['number'],'operation'=>$op,
             'terms_digest'=>$state['terms_digest'],'price'=>$part['fee'],'goods_json'=>Json::encode((object)$part['goods']),
             'estimate_json'=>Json::encode(array_intersect_key($state,array_flip(['full','credited','left','parts']))),
-            'work_to'=>$workTo,'created_at'=>time(),
+            'work_to'=>$workTo,'created_at'=>time(),'ready_at'=>time(),
         ])->execute();
         if ((int)$build->worked_seconds>=$workTo) $build->finish($op);
         return ['estate_action'=>'part','number'=>$part['number'],'price'=>$part['fee'],'build_id'=>(int)$build->id,

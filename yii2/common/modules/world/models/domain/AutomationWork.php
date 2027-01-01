@@ -297,7 +297,7 @@ final class AutomationWork
                     PlayerDays::record($db, $user, 'automatic', 'source');
                 } elseif (in_array($state['phase'],['repair','build'],true)) {
                     $build=Build::findOne(['id'=>$state['step_id'],'active_node_id'=>$node]);
-                    if (!$build) return;
+                    if (!$build || !EstateSeries::acceptsInterval($build,(int)($state['tick_at']??0))) return;
                     Node::readable($node,$user); $build->assertOpen();
                     if ((int)$build->owner_user_id !== $user && (!$build->commitment_id || !BuildWork::hasSlot($build,$user))) return;
                     if (!NodeAvailability::activePath($db,(int)$build->parent_id)) return;

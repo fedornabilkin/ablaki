@@ -90,16 +90,29 @@ use yii\db\Query;
                 economyCheck($after['count']===$i && $after['working'] && $reply===$call($state,'part',$key)
                     && $balance()===$fee,'one non-repeatable '.$kind.' payment '.$i);
                 economyReject(static fn()=>$call($state),'ESTATE_CHANGED');
+                if ($kind==='estate' && $i===1) {
+                    $checkWear=$db->beginTransaction();
+                    try {
+                        $due=time()+2*86400;
+                        \common\modules\world\models\domain\ObjectCare::scan($db,$due,100);
+                        \common\modules\world\models\domain\ObjectCare::scan($db,$due+86400,100);
+                        economyCheck(Node::requireOne($houseId)->condition<$houseBefore['condition'],'unfinished title does not freeze house wear');
+                    } finally { $checkWear->rollBack(); }
+                }
                 if ($i===1) {
                     if ($kind==='house') $houseId=$after['house_id'];
                     $call($after,'pause');
                     economyCheck($panel()['paused'] && $panel()['house_id']===$houseId && $balance()===$fee,'pause keeps all property and releases the worker');
                     economyReject(static fn()=>BuildWork::start(Build::requireOne($project),$user),'ESTATE_WAIT');
+                    if ($kind==='estate') {
+                        economyCheck(!Build::find()->where(['active_node_id'=>$houseId])->exists(),'pausing an upgrade releases the repair slot');
+                    }
                     $call($panel(),'resume');
+                    economyCheck(!EstateSeries::acceptsInterval(Build::requireOne($project),1),'interval before resume cannot pay for the new part');
                 }
                 $p=['build_id'=>$project];
                 if ($i===2 && $kind==='house') {
-                    $state=['target_id'=>$houseId,'step_id'=>$project,'phase'=>'build','world_id'=>(int)Node::requireOne($site)->root_id];
+                    $state=['tick_at'=>(int)(new Query())->select('ready_at')->from(EstateSeries::TABLE)->where(['build_id'=>$project])->max('ready_at',$db), 'target_id'=>$houseId,'step_id'=>$project,'phase'=>'build','world_id'=>(int)Node::requireOne($site)->root_id];
                     $operator=new \common\modules\world\models\domain\AutomationWork($db);
                     $settle=static fn()=>Command::run($user,bin2hex(random_bytes(16)),'fixture.offline',$p,
                         static function($op) use ($state,$user,$operator) {

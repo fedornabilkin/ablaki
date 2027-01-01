@@ -46,6 +46,13 @@ final class EstateSeries
         return !self::applies($build) || (int)$build->worked_seconds<self::limit($build);
     }
 
+    public static function acceptsInterval(Build $build,int $from): bool
+    {
+        if (!self::applies($build)) return true;
+        $last=self::last($build);
+        return !$last['paused'] && !$last['finished_at'] && $from>=(int)$last['ready_at'];
+    }
+
     public static function pause(Build $build,bool $pause,string $op): void
     {
         $build->assertOpen();
@@ -56,7 +63,12 @@ final class EstateSeries
             if ($build->status!=='building') return;
         }
         $row=self::last($build);
-        if (Build::getDb()->createCommand()->update(self::TABLE,['paused'=>(int)$pause],
+        if ($build->job_kind==='estate_parts') {
+            if (!$pause && Build::find()->where(['active_node_id'=>$build->node_id])->exists())
+                throw new GameError('ESTATE_REPAIR','Сначала завершите ремонт дома.',409);
+            $build->active_node_id=$pause || $row['finished_at'] ? null : $build->node_id;
+        }
+        if (Build::getDb()->createCommand()->update(self::TABLE,['paused'=>(int)$pause,'ready_at'=>time()],
             ['id'=>$row['id'],'paused'=>(int)!$pause])->execute()!==1)
             throw new GameError('ESTATE_CHANGED','Обновите состояние проекта.',409);
         $build->revision++;
@@ -72,7 +84,14 @@ final class EstateSeries
         if ($db->createCommand()->update(self::TABLE,['finished_at'=>time()],
             ['id'=>$last['id'],'finished_at'=>null])->execute()!==1) throw new \RuntimeException('Duplicate work settlement.');
         BuildWork::closeAll((int)$build->id);
-        if ((int)$last['number']<EstateCost::COUNT) return false;
+        if ((int)$last['number']<EstateCost::COUNT) {
+            // An existing home is still exposed. Between parts release its repair slot.
+            if ($build->job_kind==='estate_parts') {
+                $build->active_node_id=null;
+                if (!$build->save(false,['active_node_id'])) throw new \RuntimeException('Cannot release repair slot.');
+            }
+            return false;
+        }
         if ((int)$build->worked_seconds!==(int)$build->required_seconds)
             throw new \RuntimeException('Missing estate work.');
         if ($build->job_kind==='house_parts') {
