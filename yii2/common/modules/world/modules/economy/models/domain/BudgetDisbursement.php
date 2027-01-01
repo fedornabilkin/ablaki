@@ -28,6 +28,13 @@ final class BudgetDisbursement
         return $this->debit($source, $amount, $operation, $line, 'resource_wage', $purpose, null, $user, $commitment);
     }
 
+    /** Reimbursement of goods from a specific income-backed hold. Never a wage. */
+    public function reserveCrop(int $account, int $hold, int $user, Money $amount, string $operation): int
+    {
+        return $this->debit($account,$amount,$operation,'reserve-crop','reserve_crop',
+            'Приёмка моркови в общественный запас',null,$user,$hold);
+    }
+
     private function debit(
         int $account,
         Money $amount,
@@ -61,7 +68,7 @@ final class BudgetDisbursement
             throw new GameError('INSUFFICIENT_BUDGET', 'Резерв бюджета изменился.');
         }
 
-        $allocations = $spending->allocation($account, $amount);
+        $allocations = $kind === 'reserve_crop' ? [] : $spending->allocation($account, $amount);
         $destination = $target
             ? $this->creditBudget($spending->account($target), $amount)
             : (new CreditLedger($this->db))->changeExact($user, $amount->decimal(), $kind, $purpose);

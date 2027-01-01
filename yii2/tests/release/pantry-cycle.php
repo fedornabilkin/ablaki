@@ -44,6 +44,7 @@ use yii\db\Query;
             $db->createCommand()->upsert('world_presence',['user_id'=>$id]+$row,$row)->execute();
         };
         $here($freshUser);
+        require __DIR__.'/community-pantry.php';
         $begin=$call($freshUser,'dry',$quote['terms']);
         economyReject(fn()=>$call($freshUser,'finish',$begin['operation_id']),'PANTRY_WAIT');
         $call($freshUser,'cancel',$begin['operation_id']);

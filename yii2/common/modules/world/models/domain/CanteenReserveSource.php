@@ -6,7 +6,7 @@ use common\modules\world\modules\economy\models\domain\{BudgetRules,BudgetSpendi
 use common\modules\world\modules\economy\value\Money;
 use yii\db\{Connection,Query};
 
-/** Shadow reconciliation only. A replay returns a calculation, never a credit.
+/** Source reconciliation only. A replay returns a calculation, never a credit.
  * Only a regular consumed serving linked to the matching new personal transfer
  * is eligible for review. No backfill from opening accounts, fees or donations.
  */

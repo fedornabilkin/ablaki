@@ -48,6 +48,14 @@ class ReleaseController extends \yii\console\Controller
         ]);
     }
 
+    public function actionTestReserve(): int
+    {
+        return $this->testFoodSchema('m270101_200000_canteen_reserve', [
+            'world_paid_root_unit'=>'active_inventory', 'world_pantry_input'=>'root_id',
+            'world_reserve_entry'=>'commitment','world_reserve_pair'=>'closed_op',
+        ]);
+    }
+
     public function actionTestPantry(): int
     {
         return $this->testFoodSchema(['m270101_180000_paid_root_units','m270101_190000_dry_pantry'], [

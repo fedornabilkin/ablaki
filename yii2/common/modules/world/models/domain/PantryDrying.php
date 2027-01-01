@@ -11,7 +11,7 @@ final class PantryDrying
 {
     public function __construct(private Connection $db, private int $world, private int $user) {}
 
-    private function reserve(array $units): ?string
+    public function reserve(array $units, bool $community=false, ?int &$freeStock=null): ?string
     {
         $db=$this->db;
         $city=(int)(new Query())->select('city_node_id')->from('world_npc_policy')
@@ -41,7 +41,8 @@ final class PantryDrying
             ->innerJoin(['a'=>'world_node'],'a.id=v.ancestor_id')->where('v.descendant_id=s.node_id')
             ->andWhere(['or',['<>','a.status','active'],['<','a.condition',1]])]);
         $free=(int)$stock->sum('i.item_quantity',$db);
-        return $free>=intdiv(8*$residents+4,5) ? null : 'FRESH_RESERVE';
+        $freeStock=$free;
+        return $free>=($community ? 2*$residents : intdiv(8*$residents+4,5)) ? null : 'FRESH_RESERVE';
     }
 
     private function earnings(Money $cost, Money $meal): array
@@ -106,7 +107,7 @@ final class PantryDrying
         foreach ($quote['groups'] as $inventory=>$count) $stock->move($this->user,$quote['item'],-$count,$inventory);
         $ids=array_column($quote['units'],'id');
         if ((int)(new Query())->from('world_paid_root_unit')->where(['id'=>$ids,'closed_as'=>'removed',
-            'active_inventory'=>null])->count('*',$db)!==DryingPlan::ROOTS) {
+            'active_inventory'=>null])->count('*',$db)!==count($ids)) {
             throw new GameError('PANTRY_CHANGED','Состав стопки изменился. Проверьте сырьё.',409);
         }
         $db->createCommand()->batchInsert('world_pantry_input',['receipt','root_id'],

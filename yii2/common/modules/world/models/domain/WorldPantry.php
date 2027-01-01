@@ -93,6 +93,7 @@ final class WorldPantry
             $offer=$this->offer();
             $dry=$job ? null : (new PantryDrying($this->db,$this->world,$this->user))->quote($space,$meal);
             return ['count'=>count($stock),'capacity'=>$capacity,'space'=>$space,
+                'reserve'=>(new CommunityPantry($this->db,$this->user,$this->node))->menu(),
                 'first'=>$first ? $this->view($first)+['listed'=>!!$first['offer_op'],'resell'=>!$first['sale_op']] : null,
                 'offer'=>$offer ? $this->view($offer) : null,
                 'dry'=>$dry ? array_intersect_key($dry,array_flip(['roots','problem','terms','price'])) : null,
@@ -109,7 +110,7 @@ final class WorldPantry
         $token=$input['token']??'';
         $keep=$input['keep']??null;
         if (array_diff(array_keys($input),['code','kitchen_node_id','token','action','keep','request_key'])
-            || !in_array($act,['dry','buy','finish','cancel','list','withdraw','eat'],true)
+            || !in_array($act,['dry','buy','finish','cancel','list','withdraw','eat','deliver','serve'],true)
             || !is_string($token) || !preg_match(in_array($act,['finish','cancel'],true) ? '/^[a-f0-9]{32}$/D' : '/^[a-f0-9]{64}$/D',$token)
             || ($act==='list' ? !in_array($keep,[1,2,3],true) : $keep!==null)) {
             throw new GameError('PANTRY_INPUT','Обновите условия в столовой.',422);
@@ -164,6 +165,10 @@ final class WorldPantry
         $where=$presence->current($this->user);
         $this->check(empty($where['journey']));
         $this->expire();
+        if ($act==='deliver' || $act==='serve') {
+            $this->check(!$job);
+            return $result+(new CommunityPantry($db,$this->user,$this->node))->run($act,$token,$op);
+        }
         if ($act==='eat') return $result+$this->consume($token,$op);
         if (in_array($act,['list','withdraw'],true)) {
             $first=$this->stock($this->user)->one($db);

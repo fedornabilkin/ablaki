@@ -43,6 +43,7 @@ final class CanteenSupply
             throw new GameError('MEAL_OFFER_CHANGED','Порции закончились. Обновите меню.',409);
         }
         (new CanteenFreight($this->db))->propose($place,$transfer,$net,(int)$lot['roots'],$op);
+        CanteenFund::open($this->db,$place)?->fund($transfer,$op);
         return ['quantity'=>1,'prepared_at'=>(int)$lot['cooked_at'],'delivered_at'=>(int)$lot['delivered_at'],
             'expires_at'=>WorldTime::realAt($this->db,(int)$lot['expires_game_at']),'paid_cr'=>$price->decimal()];
     }
@@ -51,6 +52,10 @@ final class CanteenSupply
     {
         if (!$this->ready()) return;
         (new CanteenFreight($this->db))->releaseExpired($world);
+        if ($this->db->getTableSchema(CanteenFund::ENTRY) && $this->db->getTransaction()
+            && ($place=NpcCanteen::place($this->db)) && (int)$place['root_id']===$world) {
+            CanteenFund::open($this->db,$place)?->expire(true);
+        }
         // Uncollected dishes remain ordinary inventory of the cook. Counter losses are final.
         foreach (['carried'=>'withdrawn','ready'=>'spoiled'] as $old=>$new) {
             $this->db->createCommand()->update(self::TABLE,['state'=>$new,'remaining'=>0,'closed_at'=>time()],

@@ -2,6 +2,7 @@
 namespace common\modules\world\models\domain;
 
 use common\modules\world\modules\craft\models\domain\{CanonicalInventory, CraftStorage, CraftWorkspace};
+use common\modules\world\modules\economy\value\Money;
 use common\modules\world\support\GameError;
 use yii\db\{Connection, Expression, Query};
 use yii\web\HttpException;
@@ -151,7 +152,25 @@ final class AutomationFood
             // attempt() rolls the check back before a walk and rechecks on arrival.
             if ($eaten=$this->attempt('eating',$node,fn()=>$pantry->consume($first['token'],$this->operation))) return $eaten;
         }
-        if (!$meal['offer']) return null;
+        if (!$meal['offer']) {
+            $reserve=$meal['pantry']['reserve']['meal']??null;
+            if (!$reserve || $meal['pantry']['job']) return null;
+            if ($this->current['node_id']!==$node) {
+                if (!$this->presence->timed() || empty($this->current['position'])) return null;
+                $credit=(new Query())->select('credit')->from('persone')->where(['user_id'=>$this->user])->scalar($this->db);
+                if (!$credit || Money::parse((string)$credit)
+                    ->compare(Money::parse($reserve['price']))<0) return null;
+                try {
+                    $leg=$this->foodLeg('buy_meal',$node);
+                    return ['food_travel',$leg['journey']['target_node_id']];
+                } catch (GameError $error) {
+                    if ($error->status>=500) throw $error;
+                    return null;
+                }
+            }
+            return $this->attempt('buy_meal',$node,fn()=>(new WorldPantry($this->db,$this->user,$node))
+                ->run(['action'=>'serve','token'=>$reserve['token']],$this->operation));
+        }
         $offer = $meal['offer'];
         return $this->attempt('buy_meal',$node,fn() => WorldFood::consume($this->db,$this->user,$offer['code'],
             $food['revision'],$this->operation,$node,['unit_price'=>$offer['unit_price'],'starts_at'=>$window['starts_at']]));
