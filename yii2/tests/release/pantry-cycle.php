@@ -45,6 +45,7 @@ use yii\db\Query;
         };
         $here($freshUser);
         require __DIR__.'/community-pantry.php';
+        require __DIR__.'/pantry-cargo.php';
         $begin=$call($freshUser,'dry',$quote['terms']);
         economyReject(fn()=>$call($freshUser,'finish',$begin['operation_id']),'PANTRY_WAIT');
         $call($freshUser,'cancel',$begin['operation_id']);

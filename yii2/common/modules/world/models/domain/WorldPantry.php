@@ -92,7 +92,8 @@ final class WorldPantry
             $first=$stock[0]??null;
             $offer=$this->offer();
             $dry=$job ? null : (new PantryDrying($this->db,$this->world,$this->user))->quote($space,$meal);
-            return ['count'=>count($stock),'capacity'=>$capacity,'space'=>$space,
+            $cargo=$dry ? (new DryingCargo($this->db,$this->world,$this->user,$this->node))->view($dry) : null;
+            return ['cargo'=>$cargo,'count'=>count($stock),'capacity'=>$capacity,'space'=>$space,
                 'reserve'=>(new CommunityPantry($this->db,$this->user,$this->node))->menu(),
                 'first'=>$first ? $this->view($first)+['listed'=>!!$first['offer_op'],'resell'=>!$first['sale_op']] : null,
                 'offer'=>$offer ? $this->view($offer) : null,
@@ -110,7 +111,7 @@ final class WorldPantry
         $token=$input['token']??'';
         $keep=$input['keep']??null;
         if (array_diff(array_keys($input),['code','kitchen_node_id','token','action','keep','request_key'])
-            || !in_array($act,['dry','buy','finish','cancel','list','withdraw','eat','deliver','serve'],true)
+            || !in_array($act,['dry','carry','buy','finish','cancel','list','withdraw','eat','deliver','serve'],true)
             || !is_string($token) || !preg_match(in_array($act,['finish','cancel'],true) ? '/^[a-f0-9]{32}$/D' : '/^[a-f0-9]{64}$/D',$token)
             || ($act==='list' ? !in_array($keep,[1,2,3],true) : $keep!==null)) {
             throw new GameError('PANTRY_INPUT','Обновите условия в столовой.',422);
@@ -153,6 +154,11 @@ final class WorldPantry
         $token=$input['token'];
         $job=$this->job();
         $result=['pantry_action'=>$act,'token'=>$token]+WorldChanges::affected([$this->node]);
+        $cargo=new DryingCargo($db,$this->world,$this->user,$this->node);
+        if ($act==='cancel' && !$job) {
+            $cargo->release($token,$op,'cancelled');
+            return $result;
+        }
         if ($act==='cancel') {
             $this->check($job && $job['operation']===$token);
             $this->close($job,$op,'cancelled');
@@ -161,6 +167,12 @@ final class WorldPantry
         $catalog=NpcCanteen::catalog($db,$this->node);
         $presence=new WorldPresence($db);
         $this->check($catalog && $presence->timed());
+        if ($act==='carry') {
+            $this->check(!$job);
+            $plan=(new PantryDrying($db,$this->world,$this->user))->quote(count($this->spaces($this->capacity())),$catalog['unit_price']);
+            return $result+$cargo->depart($plan,$token,$op);
+        }
+        if (in_array($act,['buy','deliver'],true)) $this->check(!$cargo->reserved());
         $presence->requireAt($this->user,$this->node);
         $where=$presence->current($this->user);
         $this->check(empty($where['journey']));
@@ -210,7 +222,8 @@ final class WorldPantry
             }
         }
         if (!$job) {
-            $this->check(hash_equals($terms,$token));
+            if ($act==='dry' && $cargo->reserved()) $cargo->confirm($quote,$token,$op);
+            else $this->check(hash_equals($terms,$token));
             // One work unit is one game minute at the kitchen. No new claim on goods or cash.
             $db->createCommand()->insert(self::JOB,['world_id'=>$this->world,'node_id'=>$this->node,
                 'user_id'=>$this->user,'active_user'=>$this->user,'operation'=>$op,'intent'=>$act,'state'=>'pending',

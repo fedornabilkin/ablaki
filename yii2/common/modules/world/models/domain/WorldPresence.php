@@ -240,6 +240,7 @@ final class WorldPresence
             : $this->db->createCommand()->update('world_presence', $values, ['user_id' => $user, 'revision' => $revision])->execute();
         // A same-second heartbeat can leave seen_at unchanged. A new revision must always write one row.
         if (isset($values['revision']) && $written !== 1) throw new \RuntimeException('Presence write failed.');
+        if ($newDestination && $revision) DryingCargo::rerouted($this->db,$user,$operation);
         if ($newDestination && isset($route)) (new WorldFinds($this->db))->walk($user, $current, $route, $now);
         if (!$heartbeat && !$sameJourney && (!$revision || !$here)) {
             if ($current['journey'] ?? null) {

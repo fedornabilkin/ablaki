@@ -2,6 +2,7 @@
 namespace common\modules\world\modules\craft\models\domain;
 
 use common\modules\world\support\GameError;
+use common\modules\world\models\domain\DryingCargo;
 use common\modules\world\support\Locks;
 use yii\db\Connection;
 use yii\db\Query;
@@ -12,16 +13,23 @@ class ProductionReservations
     private $db;
     public function __construct(Connection $db) { $this->db = $db; }
     public function installed(): bool { return $this->db->schema->getTableSchema('inventory_reservation') !== null; }
+    /** Use the same projection for craft, ground and the final inventory writer. */
+    public function amounts(array $ids): array
+    {
+        if (!$ids || !$this->installed()) return [];
+        $holds=(new Query())->select(['inventory_id','quantity'])->from('inventory_reservation')
+            ->where(['inventory_id'=>$ids,'released_at'=>null]);
+        if ($this->db->getTableSchema('world_canteen_trip')) {
+            $holds->union((new Query())->select(['inventory_id'=>'active_inventory','quantity'])
+                ->from('world_canteen_trip')->where(['active_inventory'=>$ids]),true);
+        }
+        if (DryingCargo::installed($this->db)) $holds->union(DryingCargo::holds($ids),true);
+        return (new Query())->from(['h'=>$holds])->select(['amount'=>new \yii\db\Expression('SUM([[quantity]])'),'inventory_id'])
+            ->groupBy('inventory_id')->indexBy('inventory_id')->column($this->db);
+    }
     public function quantity(int $inventory): int
     {
-        if (!$this->installed()) return 0;
-        $holds = (new Query())->select('quantity')->from('inventory_reservation')
-            ->where(['inventory_id'=>$inventory,'released_at'=>null]);
-        if ($this->db->getTableSchema('world_canteen_trip')) {
-            $holds->union((new Query())->select('quantity')->from('world_canteen_trip')->where(['active_inventory'=>$inventory]),true);
-            $holds = (new Query())->from(['h'=>$holds]);
-        }
-        return (int)$holds->sum('quantity',$this->db);
+        return (int)($this->amounts([$inventory])[$inventory]??0);
     }
     public function assertWrite(int $inventory, array $values): void
     {

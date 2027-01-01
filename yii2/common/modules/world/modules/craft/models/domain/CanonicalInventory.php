@@ -141,8 +141,7 @@ class CanonicalInventory
         $units = (new Query())->from('craft_equipment_instance')->where(['inventory_id' => $ids, 'status' => 'active'])->all($this->db);
         $counts = array_count_values(array_column($units, 'inventory_id'));
         $available = array_count_values(array_column((new ProductionReservations($this->db))->freeEquipment($units), 'inventory_id'));
-        $reserved = (new Query())->select(['amount' => new Expression('SUM([[quantity]])'), 'inventory_id'])->from('inventory_reservation')
-            ->where(['inventory_id' => $ids, 'released_at' => null])->groupBy('inventory_id')->indexBy('inventory_id')->column($this->db);
+        $reserved = (new ProductionReservations($this->db))->amounts($ids);
         $nonempty = array_flip((new Query())->select('s.container_inventory_id')->distinct()->from(['s' => 'craft_storage'])
             ->innerJoin(['i' => 'craft_inventory'], 'i.storage_id=s.id')->where(['s.container_inventory_id' => $ids])->andWhere(['>', 'i.item_quantity', 0])->column($this->db));
         $result = [];

@@ -18,7 +18,7 @@ class WorkspaceAvailability
         $storageById = array_column($storages, null, 'id');
         $rows = (new Query())->from('craft_inventory')->where(['storage_id' => array_keys($storageById), 'user_id' => $user])->andWhere(['>', 'item_quantity', 0])->all($this->db);
         $ids = array_column($rows, 'id');
-        $reserved = (new Query())->select(['inventory_id', 'amount' => new \yii\db\Expression('SUM([[quantity]])')])->from('inventory_reservation')->where(['inventory_id' => $ids, 'released_at' => null])->groupBy('inventory_id')->indexBy('inventory_id')->all($this->db);
+        $reserved = (new ProductionReservations($this->db))->amounts($ids);
         $nonempty = (new Query())->select('s.container_inventory_id')->distinct()->from(['s' => 'craft_storage'])->innerJoin(['i' => 'craft_inventory'], '[[i.storage_id]]=[[s.id]]')->where(['s.container_inventory_id' => $ids])->andWhere(['>', 'i.item_quantity', 0])->column($this->db);
         $blocked = array_fill_keys(array_merge($nonempty, array_filter(array_column($storages, 'container_inventory_id'))), true);
         $units = (new Query())->from('craft_equipment_instance')->where(['inventory_id' => $ids, 'status' => 'active'])->all($this->db);
@@ -28,7 +28,7 @@ class WorkspaceAvailability
         $stock = []; $freeByItem = [];
         foreach ($rows as $row) {
             if (isset($blocked[$row['id']]) || (int)$row['slot'] < 1 || (int)$row['slot'] > $storageById[$row['storage_id']]['capacity']) continue;
-            $quantity = max(0, (int)$row['item_quantity'] - (int)($reserved[$row['id']]['amount'] ?? 0));
+            $quantity = max(0, (int)$row['item_quantity'] - (int)($reserved[$row['id']] ?? 0));
             $definition = $definitions[$row['item_id']] ?? null;
             if (!$definition || !(int)$definition['active']) continue;
             $tracked = $definition['storage_kind'] !== 'chest' && (in_array($definition['kind'], ['tool', 'station'], true) || isset($trackedRoles[$row['item_id']]) || $definition['code'] === \common\modules\world\models\domain\ShelterCatalog::CODE);

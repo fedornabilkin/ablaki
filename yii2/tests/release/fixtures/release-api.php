@@ -31,6 +31,9 @@ switch ($argv[1] ?? '') {
         $db->createCommand('CREATE TABLE craft_inventory (id INTEGER PRIMARY KEY, item_quantity INTEGER)')->execute();
         $db->createCommand()->insert('craft_inventory',['id'=>1,'item_quantity'=>3])->execute();
         break;
+    case 'read-cargo':
+        echo json_encode((int)(new yii\db\Query())->from('world_drying_cargo')->count('*',$db));
+        break;
     case 'read-reserve':
         echo json_encode([(int)(new yii\db\Query())->from('world_reserve_entry')->count('*',$db),
             (int)(new yii\db\Query())->from('world_reserve_pair')->count('*',$db)]);
