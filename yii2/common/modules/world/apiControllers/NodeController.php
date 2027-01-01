@@ -70,6 +70,15 @@ class NodeController extends LegacyController
                 $user, $node, $input['inventory_id'], $input['revision'], $input['quantity'], $drop, $location));
     }
 
+    private function walkCell(int $node, mixed $value): array
+    {
+        if (!is_array($value) || count($value)!==2 || !is_int($value['x'] ?? null) || !is_int($value['y'] ?? null)
+            || abs($value['x'])>1000000 || abs($value['y'])>1000000) {
+            throw new GameError('INVALID_COMMAND','Выберите клетку на карте.',422);
+        }
+        return ['yard'=>$node,'x'=>$value['x'],'y'=>$value['y']];
+    }
+
     public function actionPresence($id): array
     {
         $this->flags()->requireFlag('world_read');
@@ -79,10 +88,24 @@ class NodeController extends LegacyController
             if (Yii::$app->request->get('view') === 'users') {
                 return $service->users($user, $node, $this->id(Yii::$app->request->get('page', 1)), $this->orderSearch());
             }
-            return $service->state($user, $node);
+            $cell=null;
+            if (Yii::$app->request->get('view')==='cell') {
+                $cell=$this->walkCell($node,[
+                    'x'=>filter_var(Yii::$app->request->get('x'),FILTER_VALIDATE_INT),
+                    'y'=>filter_var(Yii::$app->request->get('y'),FILTER_VALIDATE_INT),
+                ]);
+            }
+            return $service->state($user, $node, $cell);
         }
         if (!Yii::$app->request->isPost) throw new \yii\web\MethodNotAllowedHttpException('Используйте GET или POST.');
         $input = Yii::$app->request->bodyParams;
+        $cell=null;
+        if (is_array($input) && array_key_exists('cell',$input)) {
+            // No heartbeat in a cell command. Pre-cell servers reject this body rather than visiting its building.
+            if (array_key_exists('heartbeat',$input)) throw new GameError('INVALID_COMMAND','Выберите одно действие.',422);
+            $cell=$this->walkCell($node,$input['cell']);
+            $input['heartbeat']=false;
+        }
         if (!is_array($input) || !is_int($input['revision'] ?? null) || $input['revision'] < 0
             || !is_bool($input['heartbeat'] ?? null) || !is_string($input['request_key'] ?? null))
             throw new GameError('INVALID_COMMAND', 'Обновите данные местоположения.', 422);
@@ -92,8 +115,9 @@ class NodeController extends LegacyController
             if (array_key_exists($field,$input)) throw new GameError('INVALID_COMMAND','Перемещать можно только своего персонажа.',422);
         }
         $payload = ['node_id' => $node, 'revision' => $input['revision'], 'heartbeat' => $input['heartbeat']];
+        if ($cell) $payload['cell']=$cell;
         $result = \common\modules\world\models\Command::run($user, $input['request_key'], 'world.presence.visit', $payload,
-            fn(string $operation) => $service->visit($user, $node, $input['revision'], $input['heartbeat'], operation: $operation));
+            fn(string $operation) => $service->visit($user, $node, $input['revision'], $input['heartbeat'], operation: $operation, cell:$cell));
         $result['current'] = $service->withNames($user,$result['current']);
         return $result;
     }

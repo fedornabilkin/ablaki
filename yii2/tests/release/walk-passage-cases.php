@@ -43,9 +43,16 @@ use yii\db\Query;
             foreach ([1,2] as $i) { $cell($mine,-$i,0); $cell($workshop,$i,0); }
             $stone=$find('stone');
             $start($stone,14);
+            economyReject(fn()=>$service->step($user,$mine,$service->current($user)),'WALK_UNEXPLORED');
+            // A diagonal across the corner is no longer a route. Join the two yards through the forge.
+            $forge=$find('forge');
+            foreach ([[$stone,-2,1],[$stone,-2,2],[$forge,2,2],[$forge,1,2],[$forge,1,1],
+                [$forge,0,1],[$forge,-1,1],[$forge,-1,2],[$mine,-1,-2],[$mine,-1,-1]] as [$map,$x,$y]) $cell($map,$x,$y);
             $service->step($user,$mine,$service->current($user));
-            economyCheck(array_column($view()[0]['legs'] ?? [],0)===[$stone,$mine],
-                'the offline step preserves both halves of a diagonal walk between L5 centres');
+            $legs=$view()[0]['legs'] ?? [];
+            economyCheck(array_values(array_unique(array_column($legs,0)))===[$stone,$forge,$mine]
+                && !array_filter($legs,static fn($l)=>$l[3]!==$l[5] && $l[4]!==$l[6]),
+                'an offline step turns through surveyed yards without cutting a corner');
             $start($mine,16);
             economyCheck($view()===[['at'=>[$mine,0,0]]], 'anonymous stationary public figure');
             $service->visit($user,$workshop,16,false);

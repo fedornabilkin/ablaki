@@ -60,6 +60,7 @@ final class WorldFinds
         $key = 'walk:' . $user . ':';
         if ($current['journey']) $this->db->createCommand()->update('game_job', ['status' => 'done', 'finished_at' => $now, 'lease_until' => null],
             ['type' => self::JOB, 'business_key' => $key . $current['revision'], 'status' => ['pending', 'running']])->execute();
+        if (isset($route['cell'])) return; // A square is not an arrival at a new building.
         if (!$route['distance_mm'] || !$route['duration_seconds']) return;
         $node = $route['node_id'];
         $code = $this->draw($policy, $this->pool($current['node_id'], $node));

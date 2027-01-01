@@ -16,20 +16,24 @@ final class WalkPassage
     public function __construct(private Connection $db, private int $user) {}
 
     /** null = existing straight route, [] = no authorised passage, otherwise an ordered line in millimetres. */
-    public function path(array $current, array $route): ?array
+    public function path(array $current, array $route, ?array &$segments=null): ?array
     {
+        $cellTrip=isset($current['cell']) || isset($route['cell']);
         if (!$current['position'] || !isset($this->db->getTableSchema('world_map_cell')->columns['survey_json'],
-            $this->db->getTableSchema('world_node')->columns['hierarchy_level'])) return null;
-        $from = $current['node_id'];
+            $this->db->getTableSchema('world_node')->columns['hierarchy_level'])) return $cellTrip ? [] : null;
+        if (!isset($this->db->getTableSchema('world_presence')->columns['walk_path_json']))
+            return $cellTrip ? [] : null;
+        $from = $current['cell']['yard'] ?? $current['node_id'];
         $to = $route['node_id'];
         if (!$from && $current['journey']) {
             // An in-flight crossing must not be re-routed straight through the wall.
             $row = (new Query())->from('world_presence')->where(['user_id'=>$this->user,'revision'=>$current['revision']])->one($this->db);
             $snap = $row ? WorldWalk::snapshot($row) : null;
             if ($snap) {
-                if ($to !== $snap['source']) return [];
-                $original = ['node_id'=>$to, 'position'=>$route['position'], 'journey'=>null];
-                $check = $this->path($original,['node_id'=>$snap['target'],'position'=>$current['journey']['to']]);
+                if ($to !== $snap['source'] || ($route['cell'] ?? null)!==($snap['source_cell'] ?? null)) return [];
+                $original = ['node_id'=>$to, 'position'=>$route['position'], 'journey'=>null,'cell'=>$snap['source_cell'] ?? null];
+                $check = $this->path($original,['node_id'=>$snap['target'],'position'=>$current['journey']['to'],
+                    'cell'=>$snap['cell'] ?? null],$checked);
                 if ($check !== $snap['points']) return [];
                 $p = $current['journey'];
                 $elapsed = max(0, time()-$p['started_at'])/max(1,$p['arrives_at']-$p['started_at']);
@@ -40,6 +44,7 @@ final class WalkPassage
                     if ($left<=0) break;
                     $prefix[] = $point;
                 }
+                if ($checked) $segments=array_reverse(array_slice($checked,0,count($prefix)));
                 return [self::point($current['position']), ...array_reverse($prefix)];
             }
         }
@@ -76,6 +81,31 @@ final class WalkPassage
                 if (!$entries && $n['footprint_json'] && $id!==$common
                     && count(WorldMapGeometry::cells($n['footprint_json'],(int)$n['position_x'],(int)$n['position_y']))>1) return [];
             }
+            $start=$from ? $this->addressInYard($from,$current['cell'] ?? null) : null;
+            $finish=$this->addressInYard($to,$route['cell'] ?? null);
+            // The camp's physical origin coincides with its central yard on standard maps.
+            if (!$start && $from && $finish && $this->levels[$from]===5 && (int)$this->nodes[$finish[0]]['parent_id']===$from) {
+                $centre=(new Query())->from('world_node')->where(['parent_id'=>$from,'position_x'=>0,'position_y'=>0,
+                    'node_type'=>['PLOT','BUILDING'],'status'=>'active'])->select('id')->scalar($this->db);
+                if ($centre && !$this->doors[$finish[0]] && !$this->nodes[$finish[0]]['footprint_json'] && isset($route['cell'])) {
+                    $start=[(int)$centre,0,0];
+                }
+            }
+            if ($start && $finish) {
+                $camp=(int)($this->nodes[$start[0]]['parent_id'] ?? $from);
+                $specialDoor=false;
+                foreach ([$from,$to,$start[0],$finish[0]] as $key) {
+                    if (!empty($this->doors[$key]) || !empty($this->nodes[$key]['footprint_json'])) $specialDoor=true;
+                }
+                if (!$specialDoor && $camp===(int)$this->nodes[$finish[0]]['parent_id']) {
+                    $graph=new YardRoute($this->db,$this->user,$this->origins[$camp]);
+                    $path=$graph->find($camp,$start,$finish,isset($current['cell']) ? null : ($from===$camp ? $start[0] : $from),
+                        isset($route['cell']) ? null : $to,$segments);
+                    if (!$path || $path[0]!==$left || end($path)!==$right) return [];
+                    return $path;
+                }
+            }
+            if ($cellTrip) return [];
             // Adjacent sibling maps are a single seam. Do not silently substitute a different side.
             if ($a && $b && count($a)>=2 && count($b)>=2 && $this->physicalMap($a[0]) && $this->physicalMap($b[0])) {
                 $join = $this->seam($a,$b,$left,$right);
@@ -100,6 +130,15 @@ final class WalkPassage
             if ($error->reason !== 'INVALID_ENTRANCE') throw $error;
             return [];
         }
+    }
+
+    private function addressInYard(int $id, ?array $cell): ?array
+    {
+        if ($this->levels[$id]===6 && in_array($this->nodes[$id]['node_type'],['PLOT','BUILDING'],true))
+            return [$id,$cell['x'] ?? 0,$cell['y'] ?? 0];
+        if (!$cell && $this->levels[$id]===7)
+            return [(int)$this->nodes[$id]['parent_id'],...self::address($this->nodes[$id])];
+        return null;
     }
 
     private function physicalMap(int $id): bool

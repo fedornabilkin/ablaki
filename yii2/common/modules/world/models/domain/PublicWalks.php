@@ -52,7 +52,14 @@ final class PublicWalks
             ->orderBy(['walk_arrives_at'=>SORT_DESC,'node_id'=>SORT_ASC])->limit(100)->all($this->db);
         $now = (int)round(microtime(true)*1000);
         foreach ($people as $row) {
+            $saved=WorldWalk::snapshot($row);
             $end = $this->addresses[$row['node_id']];
+            if (isset($saved['cell'])) {
+                $cell=$saved['cell'];
+                $end=[$cell['yard'],$cell['x'],$cell['y']];
+                if ($end[0]!==$row['node_id'] || !$this->inBounds(...$end) ||
+                    $this->absolute(...$end)!==[(int)$row['walk_to_x_mm'],(int)$row['walk_to_y_mm']]) continue;
+            }
             if (!$this->inBounds(...$end)) continue;
             $left = (int)$row['walk_arrives_at']*1000-$now;
             if ($left<=0) {
@@ -120,15 +127,19 @@ final class PublicWalks
         } else {
             $source = $data[$snapshot ? 'source' : 'visual_from'] ?? null;
             $start = is_int($source) ? ($this->addresses[$source] ?? null) : null;
+            if ($start && ($cell=$snapshot['source_cell'] ?? null) && $cell['yard']===$source)
+                $start=[$source,$cell['x'],$cell['y']];
             if (!$start || !$this->inBounds(...$start) || $this->absolute(...$start)!==$a) return [];
             $startYard = $start[0];
         }
         $points = $snapshot ? ($snapshot['points'] ?? null) : [$a,$b];
-        if (!is_array($points) || !array_is_list($points) || count($points)>32 || ($points[0] ?? null)!==$a || end($points)!==$b) return [];
+        if (!is_array($points) || !array_is_list($points) || count($points)>81 || ($points[0] ?? null)!==$a || end($points)!==$b) return [];
         foreach ($points as $p) {
             if (!is_array($p) || !is_int($p[0] ?? null) || !is_int($p[1] ?? null)
                 || abs($p[0]-$a[0])>500000 || abs($p[1]-$a[1])>500000) return [];
         }
+        $maps=$snapshot['yards'] ?? null;
+        if ($maps && (count($maps)!==count($points)-1 || array_diff($maps,array_keys($this->yards)))) return [];
         $distance = WorldWalk::length($points);
         $duration = ((int)$row['walk_arrives_at']-(int)$row['walk_started_at'])*1000;
         $time = (int)$row['walk_started_at']*1000-$now;
@@ -144,7 +155,8 @@ final class PublicWalks
             // A 7x7 yard can project past the edge of its parent tile.
             $from = $startYard;
             $to = $end[0];
-            if ($snapshot && !isset($data['visual_turn']) && $from!==$to && count($points)===5) {
+            if ($maps) $from=$to=$maps[$i-1];
+            elseif ($snapshot && !isset($data['visual_turn']) && $from!==$to && count($points)===5) {
                 if ($i<=2) $to = $from;
                 else $from = $to;
             }
@@ -152,7 +164,18 @@ final class PublicWalks
             $time += $span;
         }
         if (!$legs || $legs[0][0]!==$startYard || end($legs)[0]!==$end[0]) return [];
-        return $legs;
+        // Keep bends and seam crossings, not every cell centre on a straight line.
+        $out=[];
+        foreach ($legs as $leg) {
+            $j=count($out)-1;
+            $p=$out[$j] ?? null;
+            if ($p && $p[0]===$leg[0] && $p[5]===$leg[3] && $p[6]===$leg[4]
+                && (($p[3]===$p[5] && $leg[3]===$leg[5] && ($p[6]-$p[4])*($leg[6]-$leg[4])>0)
+                 || ($p[4]===$p[6] && $leg[4]===$leg[6] && ($p[5]-$p[3])*($leg[5]-$leg[3])>0))) {
+                $out[$j]=[$p[0],$p[1],$leg[2],$p[3],$p[4],$leg[5],$leg[6]];
+            } else $out[]=$leg;
+        }
+        return $out;
     }
 
     /** Split the actual route at physical cell boundaries, retaining every server bend. */
