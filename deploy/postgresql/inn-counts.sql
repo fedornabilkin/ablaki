@@ -398,6 +398,18 @@ WITH RECURSIVE cfg AS (
  JOIN world_npc_policy p ON c.owner_user_id=p.bot_user_id
  JOIN world_node b ON b.id=c.bed_id AND b.root_id=p.world_id
  WHERE p.enabled=1 AND p.world_id=:w AND c.planted_at BETWEEN :t-86400 AND :t
+), farm_seed_listing AS (
+ SELECT i.item_quantity q, round(l.price*10000)::bigint price_units FROM world_npc_policy p
+ JOIN world_node n ON n.parent_id=p.site_node_id AND n.root_id=p.world_id AND n.owner_user_id=p.bot_user_id
+ JOIN craft_storage s ON s.node_id=n.id AND s.owner_user_id=p.bot_user_id AND s.kind='stockpile' AND s.status='active'
+ JOIN craft_inventory i ON i.storage_id=s.id AND i.user_id=p.bot_user_id AND i.item_quantity>0
+ JOIN craft_item d ON d.id=i.item_id AND d.active=1 AND d.code='world-carrot-seed'
+ JOIN world_harvest_lot l ON l.inventory_id=i.id AND l.price>0 AND l.harvested_at IS NOT NULL
+ WHERE p.enabled=1 AND p.world_id=:w AND n.code='npc-bot-warehouse' AND n.status='active' AND n.condition>0
+ AND (n.node_type='CHEST' OR n.building_kind='warehouse' OR s.identity_key LIKE 'stockpile:object:%')
+ AND coalesce(n.settings_json::jsonb->>'allow_sales','true')='true' AND n.visibility='public'
+ AND NOT EXISTS (SELECT FROM world_node_closure j JOIN world_node a ON a.id=j.ancestor_id
+   WHERE j.descendant_id=n.id AND a.status<>'active')
 ), metrics AS (
  SELECT 'players' k,count(*) v FROM actors WHERE NOT bot
  UNION ALL SELECT 'a4_accounts',count(*) FROM district_cover
@@ -429,6 +441,16 @@ WITH RECURSIVE cfg AS (
   WHERE a.kind IN ('water','harvest','mulch','cancel','sow') GROUP BY a.kind
  UNION ALL SELECT 'farm_pantry_water',coalesce(sum(i.item_quantity),0)::bigint FROM world_npc_policy p JOIN craft_inventory i ON i.user_id=p.bot_user_id JOIN craft_storage s ON s.id=i.storage_id AND s.kind='backpack' JOIN craft_item d ON d.id=i.item_id AND d.code='classic-water' WHERE p.enabled=1 AND p.world_id=:w AND i.item_quantity>0
  UNION ALL SELECT 'farm_bag_seeds',coalesce(sum(i.item_quantity),0)::bigint FROM world_npc_policy p JOIN craft_inventory i ON i.user_id=p.bot_user_id JOIN craft_storage s ON s.id=i.storage_id AND s.kind='backpack' JOIN craft_item d ON d.id=i.item_id AND d.code='world-carrot-seed' WHERE p.enabled=1 AND p.world_id=:w AND i.item_quantity>0
+ UNION ALL SELECT 'farm_output_qty',coalesce(sum(m.quantity),0)::bigint FROM farm_cycles c
+  JOIN world_harvest_result h ON c.id=h.cycle_id JOIN craft_item d ON d.id=h.item_id AND d.code='world-carrot'
+  JOIN inventory_movement m ON m.operation_id=h.operation_id AND m.destination_storage_id=h.storage_id
+   AND m.item_id=h.item_id AND m.reason='cultivation.harvest.output' AND m.source_storage_id IS NULL
+ UNION ALL SELECT 'farm_accepted_yield',coalesce(sum(r.yield_quantity),0) FROM farm_cycles c
+  JOIN world_crop_revision r ON c.crop_revision_id=r.id WHERE c.status='harvested'
+ UNION ALL SELECT 'farm_bag_roots',coalesce(sum(i.item_quantity),0)::bigint FROM world_npc_policy p JOIN craft_inventory i ON i.user_id=p.bot_user_id JOIN craft_storage s ON s.id=i.storage_id AND s.kind='backpack' JOIN craft_item d ON d.id=i.item_id AND d.code='world-carrot' WHERE p.enabled=1 AND p.world_id=:w AND i.item_quantity>0
+ UNION ALL SELECT 'farm_bot_'||h.kind,count(*) FROM history h JOIN actors a ON h.user_id=a.user_id WHERE a.bot AND h.kind IN ('cook','stock_kitchen','buy_supplies','eating','fetch_harvest','stock_seeds','make_seeds','sow','water','mulch','dig','harvest') GROUP BY h.kind
+ UNION ALL SELECT 'farm_store_quantity',coalesce(sum(q),0) FROM farm_seed_listing
+ UNION ALL SELECT 'farm_store_min_price_units',coalesce(min(price_units),0) FROM farm_seed_listing
  UNION ALL SELECT 'irrigation_events',count(*) FROM irrigation
  UNION ALL SELECT 'irrigation_debited',coalesce(sum(m.quantity),0)::bigint FROM irrigation c JOIN inventory_movement m
   ON m.operation_id=c.operation_id AND m.item_id=c.water_item_id
