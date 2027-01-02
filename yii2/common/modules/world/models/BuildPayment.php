@@ -64,7 +64,9 @@ final class BuildPayment
             if ($written !== 1) {
                 throw new \RuntimeException('Payroll transfer write failed.');
             }
-            $spending->recordAllocation((int)$db->getLastInsertID(), $allocations);
+            $transfer = (int)$db->getLastInsertID();
+            $spending->recordAllocation($transfer, $allocations);
+            domain\DistrictAid::collect($db, $transfer, (int)$user);
 
             // One receipt per builder, even across multiple work sessions.
             $first = BuildWork::find()

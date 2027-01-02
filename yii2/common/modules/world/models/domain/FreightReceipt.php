@@ -116,6 +116,7 @@ final class FreightReceipt
         $this->db->createCommand()->insert('economy_transfer',['operation_id'=>$ticket['operation'],'line_code'=>$kind,
             'kind'=>$kind,'source_user_id'=>$ticket['buyer'],'destination_user_id'=>$recipient,'amount'=>$amount->decimal(),
             'source_after'=>$ticket['after_hold'],'destination_after'=>$after,'purpose'=>$label,'created_at'=>time()])->execute();
+        if ($kind!=='pantry_share') DistrictAid::collect($this->db,(int)$this->db->getLastInsertID(),$recipient);
     }
 
     private function settle(): void

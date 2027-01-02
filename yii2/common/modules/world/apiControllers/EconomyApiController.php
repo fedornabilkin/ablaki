@@ -32,7 +32,18 @@ class EconomyApiController extends CoreController
             });
     }
 
-    public function actionKitchen($id): array { return WorldFood::kitchen(Yii::$app->db, (int)Yii::$app->user->id, $this->id($id)); }
+    public function actionKitchen($id): array
+    {
+        $db=Yii::$app->db;
+        $node=$this->id($id);
+        $user=(int)Yii::$app->user->id;
+        $menu=WorldFood::kitchen($db,$user,$node);
+        if (isset($menu['servings']) && ($aid=\common\modules\world\models\domain\DistrictAid::open($db,$user,$node,false))) {
+            $menu['aid']=(new \common\modules\world\models\domain\AidService($aid))
+                ->panel($menu['offer']['unit_price']??null,Yii::$app->user->can('world-manage'));
+        }
+        return $menu;
+    }
     public function actionProgression(): array
     {
         return (new \common\modules\world\models\domain\WorldPlayerRead(Yii::$app->db))->progression((int)Yii::$app->user->id);
@@ -112,7 +123,18 @@ class EconomyApiController extends CoreController
                 throw new GameError('INVALID_MEAL_OFFER', 'Выберите порцию из меню столовой.', 422);
             }
             $purchase = ['starts_at' => $input['starts_at'], 'unit_price' => $input['unit_price']];
+            if ($code==='district-meal') {
+                if (!is_string($input['share']??null) || !preg_match('/^(0|[1-9][0-9]{0,14})\.[0-9]{4}$/D',$input['share'])
+                    || $input['share']==='0.0000') throw new GameError('INVALID_MEAL_OFFER','Обновите условия доплаты.',422);
+                $purchase['share']=$input['share'];
+            }
             $payload['purchase'] = $purchase;
+        }
+        // An older server must reject an aided sale instead of ignoring the
+        // quoted contribution and charging full price after a wallet refresh.
+        if ($code==='district-meal') {
+            if (!$purchase) throw new GameError('INVALID_MEAL_OFFER','Выберите порцию в меню.',422);
+            $code=\common\modules\world\models\domain\NpcCanteen::DISH;
         }
         return $this->command('world.food.consume', $payload, static function ($operation) use ($code, $revision, $node, $purchase) {
             if ($node) (new WorldPresence(Yii::$app->db))->requireAt((int)Yii::$app->user->id,$node);

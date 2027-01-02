@@ -301,6 +301,20 @@ class TreasuryLedger
         else $this->receipt((int)$account['id'], $transfer, $amount, $this->published($recipientNode), time());
         return $transfer;
     }
+    /** Aid pays the service provider directly and is never a new revenue-sharing base. */
+    public function districtPayment(int $city, int $service, Money $due, string $operation, string $purpose): int
+    {
+        $this->writable();
+        $h=new EconomyHierarchy($this->db);
+        $source=$h->accounts($city)[\common\modules\world\models\domain\DistrictAid::ROLE]??null;
+        $target=$h->accounts($service)['budget']??null;
+        if (!$source || !$target || $h->financialNode($city)!==$city) throw new \LogicException('District account unavailable.');
+        $ids=[(int)$source['id'],(int)$target['id']];
+        sort($ids,SORT_NUMERIC);
+        foreach ($ids as $id) (new Locks($this->db))->row('economy_account',['id'=>$id]);
+        return $this->transfer((int)$source['id'],(int)$target['id'],$due,$operation,'district-support','aid_service',$purpose);
+    }
+
     /** Funded domain payment; caller checks the purpose, permission and budget commitment. */
     public function receiveBudgetPayment(int $budget, int $recipientNode, Money $amount, string $operation, string $purpose, string $kind = 'order_payment'): int
     {

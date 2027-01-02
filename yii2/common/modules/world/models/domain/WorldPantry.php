@@ -126,7 +126,7 @@ final class WorldPantry
         $token=$input['token']??'';
         $keep=$input['keep']??null;
         if (array_diff(array_keys($input),['code','kitchen_node_id','token','action','keep','request_key'])
-            || !in_array($act,['dry','carry','buy','finish','cancel','list','withdraw','eat','deliver','serve',...DistrictFreight::ACTIONS],true)
+            || !in_array($act,['dry','carry','buy','finish','cancel','list','withdraw','eat','deliver','serve','aid_join','aid_leave',...DistrictFreight::ACTIONS],true)
             || !is_string($token) || !preg_match(in_array($act,['finish','cancel'],true) ? '/^[a-f0-9]{32}$/D' : '/^[a-f0-9]{64}$/D',$token)
             || ($act==='list' ? !in_array($keep,[1,2,3],true) : $keep!==null)) {
             throw new GameError('PANTRY_INPUT','Обновите условия в столовой.',422);
@@ -168,6 +168,9 @@ final class WorldPantry
         if (!$db->getTransaction() || !self::installed($db)) throw new GameError('PANTRY_CLOSED','Кладовая пока недоступна.',409);
         $act=$input['action'];
         $token=$input['token'];
+        if ($act==='aid_join' || $act==='aid_leave') {
+            return DistrictAid::decide($db,$this->user,$this->node,$act==='aid_join',$token,$op);
+        }
         if (in_array($act,DistrictFreight::ACTIONS,true)) {
             return (new DistrictFreight($db,$this->world,$this->user,$this->node))->run($act,$token,$op);
         }
