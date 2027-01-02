@@ -304,5 +304,20 @@ SELECT jsonb_build_object(
  'seed_atlas_trades',(SELECT count(*) FROM market_sales),
  'seed_warehouse_trades',(SELECT count(*) FROM warehouse_sales),
  'seed_credited_units',(SELECT coalesce(sum(amount),0)*10000 FROM funded)::bigint
+) || jsonb_build_object(
+ 'restocked_at',(SELECT max(m.created_at) FROM harvest h JOIN inventory_movement m ON m.item_id=h.item_id
+    AND m.source_storage_id=h.storage_id AND m.created_at>=h.created_at AND m.reason='transfer'
+    JOIN world_npc_market n ON n.storage_id=m.destination_storage_id JOIN bot b ON b.owner=n.bot_user_id
+    WHERE EXISTS (SELECT FROM game_outbox e WHERE e.operation_id=m.operation_id AND e.event_type='world.market.restocked')),
+ 'restocked_from_garden',(SELECT coalesce(sum(m.quantity),0) FROM harvest h JOIN inventory_movement m ON m.item_id=h.item_id
+    AND m.source_storage_id=h.storage_id AND m.created_at>=h.created_at AND m.reason='transfer'
+    JOIN world_npc_market n ON n.storage_id=m.destination_storage_id JOIN bot b ON b.owner=n.bot_user_id
+    WHERE EXISTS (SELECT FROM game_outbox e WHERE e.operation_id=m.operation_id AND e.event_type='world.market.restocked')),
+ 'remaining_on_source',(SELECT coalesce(sum(i.item_quantity),0) FROM harvest h JOIN craft_inventory i
+     ON i.storage_id=h.storage_id AND i.item_id=h.item_id AND i.item_quantity>0),
+ 'market_carrots',(SELECT coalesce(sum(i.item_quantity),0) FROM bot b JOIN world_npc_market m ON m.bot_user_id=b.owner
+     JOIN craft_inventory i ON i.storage_id=m.storage_id AND i.item_quantity>0 JOIN craft_item ci ON ci.id=i.item_id AND ci.code='world-carrot'),
+ 'new_crops',(SELECT count(*) FROM bot b JOIN world_bed bd ON bd.garden_node_id=b.garden
+     JOIN world_crop_cycle c ON c.bed_id=bd.node_id WHERE c.planted_at>(SELECT max(planted_at) FROM cycle))
 );
 ROLLBACK;
