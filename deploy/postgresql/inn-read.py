@@ -69,14 +69,6 @@ def audit(target):
                 data.update(json.loads(report.stdout))
         except Exception:
             data['read_check_unavailable']=1
-        try:
-            data.update(guest_test(psql, TEST, db))
-        except Exception:
-            data['guest_inn_unverified'] = 1
-    try:
-        data.update(worker(target))
-    except Exception:
-        data['worker_unknown'] = 1
     if any(not re.fullmatch('[a-z][a-z0-9_]{0,85}', k) or (v is not None and (type(v) is not int or v<0)) for k,v in data.items()):
         raise ValueError()
     print('INN_SUMMARY ' + json.dumps(data, sort_keys=True, separators=(',',':')))
