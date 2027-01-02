@@ -15,7 +15,8 @@ final class CampSpace
     public static function read(Connection $db, array $path, array $items, array $aliases, array $page): array
     {
         $camp = end($path);
-        if ($camp['node_type'] !== 'PLOT' || $camp['plot_kind'] !== 'campsite') return self::unavailable('not_camp');
+        $district = isset(DistrictSpace::CHILDREN[$camp['node_type']]);
+        if (!$district && ($camp['node_type'] !== 'PLOT' || $camp['plot_kind'] !== 'campsite')) return self::unavailable('not_camp');
         if (count($items)>25) return self::unavailable('capacity');
         if (!$db->schema->getTableSchema('world_space_v1')) return self::unavailable('schema');
         $ids = array_column([...$path,...$items],'id');
@@ -29,6 +30,7 @@ final class CampSpace
             ->andWhere(['status'=>['active','planned','constructing']])->andWhere(['not in','id',$ids])->exists($db)) {
             return self::unavailable('overlap');
         }
+        if ($district) return DistrictSpace::project($path,$items,$coords);
         return self::project($path,$items,$coords,$aliases,$page);
     }
 

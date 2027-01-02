@@ -1,7 +1,7 @@
 <?php
 use common\modules\world\models\domain\{CampPlacement,PlacementMap};
-use common\modules\world\models\domain\{CampSpace,SpaceTerrain,WorldWalk,WalkGeometry,WorldLayout,WorldMapGeometry};
-foreach (['CampPlacement','PlacementMap','CampSpace','SpaceTerrain','WorldWalk','WalkGeometry','WorldLayout','WorldMapGeometry'] as $name) {
+use common\modules\world\models\domain\{DistrictSpace,CampSpace,SpaceTerrain,WorldWalk,WalkGeometry,WorldLayout,WorldMapGeometry};
+foreach (['CampPlacement','PlacementMap','DistrictSpace','CampSpace','SpaceTerrain','WorldWalk','WalkGeometry','WorldLayout','WorldMapGeometry'] as $name) {
     require_once dirname(__DIR__,2).'/common/modules/world/models/domain/'.$name.'.php';
 }
 $check = static function (bool $ok, string $why) {
@@ -46,3 +46,14 @@ foreach ([['turn'=>-1],['turn'=>'1'],['turn'=>4],['x_mm'=>0.5],['size_mm'=>9999]
     try { CampPlacement::input($bad+$input); throw new RuntimeException('Malformed placement accepted'); }
     catch (common\modules\world\support\GameError $e) { $check($e->reason==='INVALID_PLACEMENT','Placement error'); }
 }
+
+foreach ([1,2,3,4] as $depth) {
+    $district = DistrictSpace::project(array_slice($path,0,$depth),[$path[$depth]],$coords);
+    $check($district['mode']==='district' && $district['children'][0]['z_mm']===$coords[$depth+1]['z_mm'],'Walk centres');
+}
+$city = array_slice($path,0,4);
+$second = ['id'=>7]+$path[4];
+$check(DistrictSpace::project($city,[$path[4],$second],[7=>$coords[5]]+$coords)['reason']==='overlap','Duplicate parcels');
+$check(DistrictSpace::project($city,[$path[4],['position_x'=>1]+$second],[7=>['x_mm'=>50000]+$coords[5]]+$coords)['mode']==='district','Touching edges');
+$check(DistrictSpace::project($city,[$path[4]],[])['reason']==='projection','Missing projection');
+$check(DistrictSpace::project(array_slice($city,0,2),[['map_width'=>20]+$path[2]],$coords)['reason']==='region_scale','Legacy extent');
