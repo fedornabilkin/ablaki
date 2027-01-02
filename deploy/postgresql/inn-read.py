@@ -59,6 +59,17 @@ def audit(target):
         raise ValueError()
     if target == 'test':
         try:
+            report=subprocess.run(['docker-compose','exec','-T','-e',
+                'PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=2500 -c lock_timeout=250',
+                'php','php','-d','display_errors=0','-d','log_errors=0'],input=PHP.strip().encode(),stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,timeout=16)
+            if report.returncode:
+                data['read_check_failed']=abs(report.returncode)
+            else:
+                data.update(json.loads(report.stdout))
+        except Exception:
+            data['read_check_unavailable']=1
+        try:
             data.update(guest_test(psql, TEST, db))
         except Exception:
             data['guest_inn_unverified'] = 1

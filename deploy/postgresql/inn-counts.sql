@@ -1,4 +1,4 @@
--- The bot's fourth planting on ordinary test, 02 Jan 2027 12:20:35 UTC. Revenue window starts at sowing, even before harvest.
+-- Follow fourth harvest into the next planting. New payroll and revenue window from 18:05:41 MSK.
 -- Only aggregates for this garden. No identifiers or names leave the server.
 BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
 SET LOCAL statement_timeout = '8s';
@@ -116,7 +116,7 @@ WITH bot AS (
        AND m.item_id=h.item_id AND m.destination_storage_id=h.storage_id AND m.reason='cultivation.harvest.output'))
  GROUP BY t.id HAVING sum(a.amount)=t.amount AND (SELECT sum(x.amount) FROM economy_spending_allocation x WHERE x.transfer_id=t.id)=t.amount
 ), anchor AS (
- SELECT b.*,h.planted_at cutoff,c.id city FROM bot b
+ SELECT b.*,1798902341 cutoff,c.id city FROM bot b
  JOIN world_npc_policy p ON p.world_id=b.world_id AND p.site_node_id=b.site AND p.enabled=1
  JOIN economy_subject s ON s.node_id=p.city_node_id
  JOIN economy_account c ON c.subject_id=s.id AND c.role='budget' AND c.currency='Cr'
@@ -183,6 +183,29 @@ WITH bot AS (
    AND (SELECT count(*) FROM economy_transfer tx WHERE tx.operation_id=t.operation_id AND tx.kind=t.kind)=1
 )
 SELECT jsonb_build_object(
+ 'root_market_out',(SELECT coalesce(sum(m.quantity),0) FROM bot b JOIN world_npc_market n ON n.bot_user_id=b.owner
+   JOIN inventory_movement m ON m.source_storage_id=n.storage_id AND m.reason='harvest.withdrawn' AND m.created_at>1798902341
+   JOIN craft_item i ON i.id=m.item_id AND i.code='world-carrot'),
+ 'root_market_at',(SELECT max(m.created_at) FROM bot b JOIN world_npc_market n ON n.bot_user_id=b.owner
+   JOIN inventory_movement m ON m.source_storage_id=n.storage_id AND m.reason='harvest.withdrawn' AND m.created_at>1798902341
+   JOIN craft_item i ON i.id=m.item_id AND i.code='world-carrot'),
+ 'auto_fetch',(SELECT count(*) FROM bot b JOIN world_automation_log l ON l.world_id=b.world_id AND l.user_id=b.owner
+   JOIN world_npc_market n ON n.bot_user_id=b.owner JOIN craft_storage s ON s.id=n.storage_id AND s.node_id=l.node_id
+   WHERE l.kind='fetch_harvest' AND l.created_at>1798902341),
+ 'auto_seed',(SELECT count(*) FROM bot b JOIN world_automation_log l ON l.world_id=b.world_id AND l.user_id=b.owner
+   WHERE l.kind='make_seeds' AND l.created_at>1798902341),
+ 'operator_waiting',(SELECT count(*) FROM bot b JOIN world_automation s ON s.world_id=b.world_id AND s.user_id=b.owner AND s.phase='waiting_food'),
+ 'operator_rest',(SELECT count(*) FROM bot b JOIN world_automation s ON s.world_id=b.world_id AND s.user_id=b.owner AND s.phase='rest'),
+ 'operator_recent',(SELECT count(*) FROM bot b JOIN world_automation s ON s.world_id=b.world_id AND s.user_id=b.owner AND s.tick_at>=extract(epoch from now())-90),
+ 'next_sow',(SELECT max(c.planted_at) FROM bot b JOIN world_bed bd ON bd.garden_node_id=b.garden
+     JOIN world_crop_cycle c ON c.bed_id=bd.node_id AND c.planted_at>1798902341 AND c.owner_user_id=b.owner),
+ 'new_irrigations',(SELECT count(*) FROM bot b JOIN world_bed bd ON bd.garden_node_id=b.garden
+     JOIN world_crop_cycle c ON c.bed_id=bd.node_id AND c.planted_at>1798902341 AND c.owner_user_id=b.owner
+     JOIN world_crop_action a ON a.cycle_id=c.id AND a.kind='water'),
+ 'closed_jobs',(SELECT count(*) FROM bot b JOIN world_automation_log l ON l.world_id=b.world_id
+    AND l.user_id<>b.owner AND l.kind IN ('buy_meal','buy_supplies') AND l.created_at>1798902341),
+ 'operator_harvest_stock',(SELECT coalesce(sum(i.item_quantity),0) FROM bot b JOIN craft_storage s ON s.owner_user_id=b.owner AND s.kind='backpack'
+    JOIN craft_inventory i ON i.storage_id=s.id AND i.item_quantity>0 JOIN craft_item d ON d.id=i.item_id AND d.code='world-carrot'),
  'actual_buys',(SELECT count(*) FROM world_market_trade t JOIN world_npc_market m ON t.market_id=m.id
      JOIN bot b ON b.owner=m.bot_user_id WHERE t.direction='buy' AND t.created_at>=(SELECT min(planted_at) FROM cycle)),
  'seller_payments',(SELECT count(DISTINCT t.operation_id) FROM economy_transfer t JOIN bot b ON b.owner=t.destination_user_id

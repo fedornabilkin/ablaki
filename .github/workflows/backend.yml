@@ -20,7 +20,7 @@ permissions:
   contents: read
 jobs:
   test_counts:
-    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/audit/84-fourth-cycle' && inputs.checks_only && inputs.target == 'test' && !inputs.production_audit && inputs.economy_test == 'skip' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/audit/85-market-demand' && inputs.checks_only && inputs.target == 'test' && !inputs.production_audit && inputs.economy_test == 'skip' }}
     runs-on: ubuntu-22.04
     environment: test-backend
     timeout-minutes: 4
@@ -51,5 +51,8 @@ jobs:
             echo "SQL = '''"
             cat deploy/postgresql/inn-counts.sql
             echo "'''"
+            echo 'PHP = r"""'
+            cat deploy/postgresql/demand.php
+            echo '"""'
             cat deploy/postgresql/inn-read.py
           } | ssh "${options[@]}" -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" 'cd /var/code/ablaki && python3 -B - test' 2>/dev/null
