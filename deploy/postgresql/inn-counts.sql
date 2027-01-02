@@ -115,8 +115,32 @@ WITH bot AS (
  WHERE j.source_after=0 AND NOT EXISTS (SELECT FROM economy_transfer x
    WHERE x.id>t.id AND x.id<j.receipt AND (x.source_account_id=j.account OR x.destination_account_id=j.account))
  AND NOT EXISTS (SELECT FROM economy_spending_allocation x WHERE x.transfer_id=j.receipt AND x.amount>0)
+), hired_cycles AS (
+ SELECT c.id,c.planted_at,c.ready_at,c.closed_at,c.status,c.water_missed,r.yield_quantity,
+   c.terms_json::jsonb terms,k.code='starter-carrot' AS intro,c.owner_user_id gardener,b.budget,b.owner,
+   (SELECT count(*) FROM world_crop_action a WHERE a.cycle_id=c.id AND a.kind='water') watered,
+   (SELECT count(*) FROM world_crop_action a WHERE a.cycle_id=c.id AND a.kind='harvest') reaped
+ FROM anchor b JOIN world_bed bed ON bed.garden_node_id=b.garden
+ JOIN world_crop_cycle c ON c.bed_id=bed.node_id AND c.owner_user_id<>b.owner AND c.planted_at>=b.cutoff
+ JOIN world_crop_revision r ON r.id=c.crop_revision_id JOIN world_crop k ON k.id=r.crop_id
+), settlement AS (
+ SELECT h.*,r.quantity,t.amount,t.source_after,sc.original_amount,sc.remaining_amount,sc.closed_at released_at,
+   (h.terms->>'harvest_unit_price_cr')::numeric unit_price,
+   (h.terms->>'harvest_reward_cr')::numeric accepted,
+   (SELECT sum(m.quantity) FROM inventory_movement m
+     WHERE m.operation_id=r.operation_id AND m.item_id=r.item_id AND m.source_storage_id IS NULL
+       AND m.destination_storage_id=r.storage_id AND m.reason='cultivation.harvest.output') received
+ FROM hired_cycles h JOIN world_harvest_result r ON r.cycle_id=h.id
+ JOIN craft_storage s ON s.id=r.storage_id AND s.owner_user_id=h.owner
+ JOIN craft_item i ON i.id=r.item_id AND i.code='world-carrot'
+ JOIN world_crop_action a ON a.cycle_id=h.id AND a.kind='harvest' AND a.operation_id=r.operation_id AND a.quantity=r.quantity
+ JOIN economy_transfer t ON t.operation_id=r.operation_id AND t.source_account_id=h.budget
+   AND t.kind='resource_wage' AND t.destination_user_id=h.gardener
+ JOIN economy_spending_commitment sc ON sc.id=(h.terms->>'harvest_commitment_id')::int AND sc.account_id=h.budget
+ WHERE h.status='harvested' AND r.quantity>0 AND t.amount>0 AND h.reaped=1
+   AND (SELECT count(*) FROM economy_transfer tx WHERE tx.operation_id=t.operation_id AND tx.kind=t.kind)=1
 )
-SELECT json_build_object(
+SELECT jsonb_build_object(
  'post_targets',(SELECT count(*) FROM anchor),
  'post_market',(SELECT count(*) FROM revenue WHERE channel='market'),
  'post_warehouse',(SELECT count(*) FROM revenue WHERE channel='warehouse'),
@@ -177,5 +201,27 @@ SELECT json_build_object(
  'payroll',(SELECT count(*) FROM paid w CROSS JOIN bot b WHERE NOT EXISTS (
    SELECT FROM economy_transfer t WHERE t.destination_account_id=b.budget AND t.id BETWEEN w.first_sale AND w.id
    AND NOT EXISTS (SELECT FROM funded f WHERE f.credit_id=t.id)))
+) || jsonb_build_object(
+ 'hire_cycles',(SELECT count(*) FROM hired_cycles),
+ 'hire_intro',(SELECT count(*) FROM hired_cycles WHERE intro),
+ 'hire_closed',(SELECT count(*) FROM hired_cycles WHERE status='harvested'),
+ 'hire_watered',(SELECT sum(watered) FROM hired_cycles),
+ 'hire_missed',(SELECT count(*) FROM hired_cycles WHERE water_missed),
+ 'hire_potential',(SELECT sum(yield_quantity) FROM hired_cycles),
+ 'hire_seconds',(SELECT min(ready_at-planted_at) FROM hired_cycles),
+ 'hire_before_ready',(SELECT count(*) FROM hired_cycles WHERE status='harvested' AND closed_at<ready_at),
+ 'hire_wage_count',(SELECT count(*) FROM settlement),
+ 'hire_yield',(SELECT sum(quantity) FROM settlement),
+ 'hire_received',(SELECT sum(received) FROM settlement),
+ 'hire_checked',(SELECT count(*) FROM settlement WHERE received=quantity AND closed_at>=ready_at AND original_amount=accepted
+   AND amount=least(accepted,floor(unit_price*quantity*5000)/10000) AND unit_price>0
+   AND terms->>'agreed_harvest_cr' IS NULL AND released_at IS NOT NULL AND remaining_amount=0),
+ 'hire_unit',(SELECT min(unit_price*10000)::bigint FROM settlement),
+ 'hire_paid',(SELECT sum(amount*10000)::bigint FROM settlement),
+ 'hire_hold',(SELECT sum(original_amount*10000)::bigint FROM settlement),
+ 'hire_open',(SELECT sum(remaining_amount*10000)::bigint FROM settlement),
+ 'hire_returned',(SELECT sum((original_amount-amount)*10000)::bigint FROM settlement WHERE released_at IS NOT NULL AND remaining_amount=0),
+ 'hire_after',(SELECT min(source_after*10000)::bigint FROM settlement),
+ 'hire_finished',(SELECT max(closed_at) FROM settlement)
 );
 ROLLBACK;
