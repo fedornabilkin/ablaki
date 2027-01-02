@@ -1,4 +1,4 @@
--- The bot's second planting seen on ordinary test, 02 Jan 2027 06:46:08 UTC.
+-- The bot's third planting seen on ordinary test, 02 Jan 2027 10:15:06 UTC.
 -- Only aggregates for this garden. No identifiers or names leave the server.
 BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
 SET LOCAL statement_timeout = '8s';
@@ -14,7 +14,7 @@ WITH bot AS (
  FROM bot b JOIN world_bed bed ON bed.garden_node_id=b.garden
  JOIN world_crop_cycle c ON c.bed_id=bed.node_id AND c.owner_user_id=b.owner
  JOIN world_crop_revision r ON r.id=c.crop_revision_id
- WHERE c.planted_at BETWEEN 1798872308 AND 1798872428
+ WHERE c.planted_at BETWEEN 1798884846 AND 1798884966
 ), actions AS (
  SELECT a.* FROM cycle c JOIN world_crop_action a ON a.cycle_id=c.id
 ), water AS (
