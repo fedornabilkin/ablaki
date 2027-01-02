@@ -1,4 +1,4 @@
--- The bot's third planting seen on ordinary test, 02 Jan 2027 10:15:06 UTC.
+-- The bot's fourth planting on ordinary test, 02 Jan 2027 12:20:35 UTC. Revenue window starts at sowing, even before harvest..
 -- Only aggregates for this garden. No identifiers or names leave the server.
 BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
 SET LOCAL statement_timeout = '8s';
@@ -14,7 +14,7 @@ WITH bot AS (
  FROM bot b JOIN world_bed bed ON bed.garden_node_id=b.garden
  JOIN world_crop_cycle c ON c.bed_id=bed.node_id AND c.owner_user_id=b.owner
  JOIN world_crop_revision r ON r.id=c.crop_revision_id
- WHERE c.planted_at BETWEEN 1798884846 AND 1798884966
+ WHERE c.planted_at BETWEEN 1798892375 AND 1798892495
 ), actions AS (
  SELECT a.* FROM cycle c JOIN world_crop_action a ON a.cycle_id=c.id
 ), water AS (
@@ -25,7 +25,7 @@ WITH bot AS (
  JOIN craft_item i ON i.id=h.item_id AND i.code='world-carrot' WHERE a.kind='harvest'
 ), after_crop AS (
  SELECT m.reason,m.quantity,m.created_at,i.code,s.kind,d.node_id
- FROM bot b JOIN inventory_movement m ON m.created_at>=(SELECT min(created_at) FROM harvest)
+ FROM bot b JOIN inventory_movement m ON m.created_at>=(SELECT min(planted_at) FROM cycle)
  JOIN craft_item i ON i.id=m.item_id AND i.code IN ('world-carrot','world-carrot-seed')
  JOIN craft_storage s ON s.id=m.source_storage_id AND s.owner_user_id=b.owner
  LEFT JOIN craft_storage d ON d.id=m.destination_storage_id AND d.owner_user_id=b.owner
@@ -35,7 +35,7 @@ WITH bot AS (
  JOIN world_node n ON n.id=r.node_id AND n.owner_user_id=b.owner AND n.code='npc-bot-warehouse' AND n.parent_id=b.site
  JOIN economy_transfer t ON t.operation_id=r.operation_id AND t.kind='world_npc_sale' AND t.source_user_id=r.buyer_id
      AND t.destination_user_id=b.owner AND t.amount=r.amount_cr AND t.amount>0
- WHERE r.created_at>=(SELECT min(created_at) FROM harvest)
+ WHERE r.created_at>=(SELECT min(planted_at) FROM cycle)
  AND (SELECT count(*) FROM economy_transfer d WHERE d.operation_id=t.operation_id AND d.kind=t.kind)=1
  AND EXISTS (
  SELECT 1 FROM inventory_movement m JOIN craft_item i ON i.id=m.item_id
@@ -78,7 +78,7 @@ WITH bot AS (
  JOIN craft_item ci ON ci.id=mt.item_id AND ci.code='world-carrot-seed'
  JOIN economy_transfer t ON t.operation_id=r.operation_id AND t.kind='market_trade' AND t.source_user_id=r.buyer_id
    AND t.destination_user_id=b.owner AND t.line_code='market-goods' AND t.amount>0
- WHERE r.created_at>=(SELECT min(created_at) FROM harvest) AND mt.total_cr=mt.unit_price_cr*mt.quantity AND mt.burned_cr=0
+ WHERE r.created_at>=(SELECT min(planted_at) FROM cycle) AND mt.total_cr=mt.unit_price_cr*mt.quantity AND mt.burned_cr=0
  AND r.amount_cr=(SELECT sum(x.amount) FROM economy_transfer x WHERE x.operation_id=t.operation_id AND x.kind=t.kind AND x.source_user_id=r.buyer_id AND x.destination_user_id=b.owner)
  AND mt.total_cr=(SELECT sum(x.amount) FROM economy_transfer x WHERE x.operation_id=t.operation_id AND x.kind=t.kind AND x.source_user_id=r.buyer_id)
  AND mt.quantity=(SELECT sum(m.quantity) FROM inventory_movement m JOIN active_depot ad ON ad.storage=m.source_storage_id
@@ -116,12 +116,12 @@ WITH bot AS (
        AND m.item_id=h.item_id AND m.destination_storage_id=h.storage_id AND m.reason='cultivation.harvest.output'))
  GROUP BY t.id HAVING sum(a.amount)=t.amount AND (SELECT sum(x.amount) FROM economy_spending_allocation x WHERE x.transfer_id=t.id)=t.amount
 ), anchor AS (
- SELECT b.*,h.created_at cutoff,c.id city FROM bot b
+ SELECT b.*,h.planted_at cutoff,c.id city FROM bot b
  JOIN world_npc_policy p ON p.world_id=b.world_id AND p.site_node_id=b.site AND p.enabled=1
  JOIN economy_subject s ON s.node_id=p.city_node_id
  JOIN economy_account c ON c.subject_id=s.id AND c.role='budget' AND c.currency='Cr'
- CROSS JOIN harvest h
- WHERE (SELECT count(*) FROM harvest)=1 AND (SELECT count(*) FROM bot)=1
+ CROSS JOIN cycle h
+ WHERE (SELECT count(*) FROM cycle)=1 AND (SELECT count(*) FROM bot)=1
 ), revenue AS (
  SELECT r.channel, r.amount_cr,r.eligible_cr,
    (SELECT min(f.id) FROM world_npc_funding_run f WHERE f.site_id=b.site AND f.created_at>=r.created_at) next_run
@@ -183,6 +183,12 @@ WITH bot AS (
    AND (SELECT count(*) FROM economy_transfer tx WHERE tx.operation_id=t.operation_id AND tx.kind=t.kind)=1
 )
 SELECT jsonb_build_object(
+ 'actual_buys',(SELECT count(*) FROM world_market_trade t JOIN world_npc_market m ON t.market_id=m.id
+     JOIN bot b ON b.owner=m.bot_user_id WHERE t.direction='buy' AND t.created_at>=(SELECT min(planted_at) FROM cycle)),
+ 'seller_payments',(SELECT count(DISTINCT t.operation_id) FROM economy_transfer t JOIN bot b ON b.owner=t.destination_user_id
+     WHERE t.kind IN ('world_npc_sale','market_trade') AND t.amount>0 AND t.created_at>=(SELECT min(planted_at) FROM cycle)),
+ 'free_garden',(SELECT coalesce(sum((a.amount-a.reserved)*10000),0)::bigint FROM bot b JOIN economy_account a ON a.id=b.budget),
+ 'watering_missed',(SELECT count(*) FROM cycle WHERE water_missed IS TRUE),
  'post_targets',(SELECT count(*) FROM anchor),
  'post_market',(SELECT count(*) FROM revenue WHERE channel='market'),
  'post_warehouse',(SELECT count(*) FROM revenue WHERE channel='warehouse'),
@@ -279,7 +285,7 @@ SELECT jsonb_build_object(
     JOIN craft_item d ON d.id=i.item_id AND d.code='world-carrot-seed'),
  'seed_source_active',(SELECT count(*) FROM bot b WHERE EXISTS (SELECT FROM world_supply_claim q
     JOIN craft_item ci ON ci.id=q.item_id AND ci.code='world-carrot' WHERE q.world_id=b.world_id AND q.user_id=b.owner
-    AND q.created_at<(SELECT max(created_at) FROM harvest))),
+    AND q.created_at<(SELECT min(planted_at) FROM cycle))),
  'seed_total_local_roots',(SELECT coalesce(sum(i.item_quantity),0) FROM bot b JOIN craft_storage s ON s.owner_user_id=b.owner
     AND s.kind='stockpile' AND s.status='active' JOIN world_node n ON n.id=s.node_id AND n.owner_user_id=b.owner AND n.root_id=b.world_id
     JOIN craft_inventory i ON i.storage_id=s.id AND i.user_id=b.owner AND i.item_quantity>0

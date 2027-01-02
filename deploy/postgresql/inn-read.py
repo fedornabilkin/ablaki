@@ -32,7 +32,14 @@ def guest_test(psql, container, db):
     info = request(int(port), 'GET', '/v1/world/atlas?id=' + key, 200)['path'][-1]
     if info['id'] != int(key) or type(info['presence_count']) is not int:
         raise ValueError()
-    return dict(guest_inn_visible=1, guest_inn_occupancy=info['presence_count'])
+    summary = dict(guest_inn_visible=1, guest_inn_occupancy=info['presence_count'])
+    market = psql(container,db,"BEGIN READ ONLY; SELECT min(s.node_id) FROM world_npc_market m JOIN craft_storage s ON s.id=m.storage_id JOIN world_npc_policy p ON p.bot_user_id=m.bot_user_id AND p.city_node_id=m.city_id AND p.enabled=1 JOIN world_registry r ON r.active_world_id=p.world_id AND r.id=1 HAVING count(*)=1; ROLLBACK;").strip()
+    if re.fullmatch('[1-9][0-9]{0,15}',market):
+        goods=request(int(port),'GET','/v1/world/atlas?view=stalls&id='+market,200)['items']
+        summary['catalogue_count']=len(goods)
+        for code in ('classic-water','classic-fibre','world-carrot','world-carrot-seed','classic-herb'):
+            summary['offer_'+code.replace('-','_')]=sum(g['quantity'] for g in goods if g['item_code']==code)
+    return summary
 
 def audit(target):
     base = '/var/code/ablaki'
