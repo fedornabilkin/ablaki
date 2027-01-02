@@ -520,6 +520,31 @@ WHERE NOT EXISTS (
  JOIN world_npc_policy p ON p.world_id=:w AND p.enabled=1
  LEFT JOIN craft_storage a ON a.id=m.source_storage_id LEFT JOIN craft_storage b ON b.id=m.destination_storage_id
  WHERE m.created_at>1798871760 AND m.created_at<=:t AND (a.owner_user_id=p.bot_user_id OR b.owner_user_id=p.bot_user_id)
+), public_garden AS (
+ SELECT n.id garden,p.bot_user_id operator_id,p.city_node_id city,p.site_node_id site,a.id budget,a.amount,a.reserved
+ FROM world_npc_policy p JOIN world_node n ON n.parent_id=p.site_node_id AND n.owner_user_id=p.bot_user_id
+ JOIN economy_subject j ON j.node_id=n.id JOIN economy_account a ON a.subject_id=j.id AND a.role='budget' AND a.currency='Cr'
+ WHERE n.code='npc-bot-garden' AND p.world_id=:w AND p.enabled=1
+), garden_crop_actions AS (
+ SELECT c.id,c.owner_user_id<>g.operator_id hired, x.kind,x.operation_id, x.created_at, g.budget,
+        t.id receipt,t.amount,t.kind payment, t.source_account_id=g.budget paid_by_plot,
+        q.node_id=m.starter_site_id paid_by_workers_site, t.destination_user_id=c.owner_user_id paid_to_gardener
+ FROM public_garden g JOIN world_bed b ON b.garden_node_id=g.garden
+ JOIN world_crop_cycle c ON c.bed_id=b.node_id JOIN world_crop_action x ON x.cycle_id=c.id
+ LEFT JOIN economy_transfer t ON t.operation_id=x.operation_id
+ LEFT JOIN economy_account a ON a.id=t.source_account_id LEFT JOIN economy_subject q ON q.id=a.subject_id
+ LEFT JOIN world_membership m ON m.world_id=:w AND m.user_id=c.owner_user_id
+ WHERE x.created_at BETWEEN :t-86400 AND :t
+), garden_ledger AS (
+ SELECT t.id,t.kind,t.line_code,g.budget,t.destination_account_id=g.budget incoming,t.source_account_id=g.budget outgoing,
+        t.amount,g.operator_id, t.operation_id,
+        t.kind='personal_investment' AND t.source_user_id=g.operator_id AND EXISTS (
+         SELECT FROM world_npc_funding_run f WHERE f.operation_id=t.operation_id AND f.site_id=g.site
+           AND (f.allocations_json::jsonb->>g.garden::text)::numeric=t.amount) from_sales,
+        s.node_id=g.city city_funded
+ FROM public_garden g JOIN economy_transfer t ON (t.destination_account_id=g.budget OR t.source_account_id=g.budget)
+ LEFT JOIN economy_account a ON t.source_account_id=a.id LEFT JOIN economy_subject s ON s.id=a.subject_id
+ WHERE t.created_at BETWEEN :t-86400 AND :t
 ), metrics AS (
  SELECT 'players' k,count(*) v FROM actors WHERE NOT bot
  UNION ALL SELECT 'a4_accounts',count(*) FROM district_cover
@@ -583,6 +608,24 @@ WHERE NOT EXISTS (
  UNION ALL SELECT 'current_harvest_in_s',min(greatest(0,ready_at-:t)) FROM farm_cycles WHERE closed_at IS NULL
  UNION ALL SELECT 'current_plot_yield',max((terms->>'yield_quantity')::int) FROM farm_cycles WHERE closed_at IS NULL
  UNION ALL SELECT 'current_water_'||direction||'_'||channel,coalesce(sum(quantity),0)::bigint FROM water_since_shift GROUP BY direction,channel
+ UNION ALL SELECT 'ledger_balance',round(sum(amount)*10000)::bigint FROM public_garden
+ UNION ALL SELECT 'ledger_reserved',round(sum(reserved)*10000)::bigint FROM public_garden
+ UNION ALL SELECT 'ledger_free',round(sum(amount-reserved)*10000)::bigint FROM public_garden
+ UNION ALL SELECT 'ledger_all_in',coalesce(round(sum(amount)*10000),0)::bigint FROM garden_ledger WHERE incoming
+ UNION ALL SELECT 'ledger_all_out',coalesce(round(sum(amount)*10000),0)::bigint FROM garden_ledger WHERE outgoing
+ UNION ALL SELECT 'ledger_city',coalesce(round(sum(amount)*10000),0)::bigint FROM garden_ledger WHERE incoming AND city_funded AND kind='npc_entry_funding'
+ UNION ALL SELECT 'ledger_sales',coalesce(round(sum(amount)*10000),0)::bigint FROM garden_ledger WHERE incoming AND from_sales
+ UNION ALL SELECT 'ledger_dig_pay',coalesce(round(sum(amount)*10000),0)::bigint FROM garden_ledger WHERE outgoing AND kind='resource_wage' AND line_code LIKE 'dig-%'
+ UNION ALL SELECT 'ledger_wages',coalesce(round(sum(amount)*10000),0)::bigint FROM garden_ledger WHERE outgoing AND kind='resource_wage'
+ UNION ALL SELECT 'ledger_harvest_pay',coalesce(round(sum(amount)*10000),0)::bigint FROM garden_crop_actions WHERE paid_by_plot AND paid_to_gardener AND hired AND kind='harvest' AND payment='resource_wage'
+ UNION ALL SELECT 'ledger_worker_plot_fees',coalesce(round(sum(amount)*10000),0)::bigint FROM garden_crop_actions WHERE hired AND paid_by_workers_site AND payment='mandatory_fee'
+ UNION ALL SELECT 'ledger_owner_water',coalesce(round(sum(amount)*10000),0)::bigint FROM garden_crop_actions WHERE NOT hired AND paid_by_plot AND kind='water' AND payment='mandatory_fee'
+ UNION ALL SELECT 'ledger_all_plot_fees',coalesce(round(sum(amount)*10000),0)::bigint FROM garden_ledger WHERE outgoing AND kind='mandatory_fee'
+ UNION ALL SELECT 'ledger_hired_work',count(distinct id) FROM garden_crop_actions WHERE hired
+ UNION ALL SELECT 'ledger_self_work',count(distinct id) FROM garden_crop_actions WHERE NOT hired
+ UNION ALL SELECT 'ledger_current_water_due',coalesce(sum(round(10000*(r.config_json::jsonb#>>'{fees,water}')::numeric)),0)::bigint
+  FROM farm_cycles c JOIN world_crop_revision r ON r.id=c.crop_revision_id JOIN world_bed b ON b.node_id=c.bed_id
+  JOIN public_garden g ON g.garden=b.garden_node_id WHERE c.closed_at IS NULL AND c.water_due_at IS NOT NULL
  UNION ALL SELECT 'operator_dug',count(*) FROM world_bed b JOIN world_node n ON n.id=b.node_id JOIN world_npc_policy p ON p.bot_user_id=n.owner_user_id AND p.world_id=:w WHERE b.dug_at IS NOT NULL AND n.code='npc-bot-garden-bed'
  UNION ALL SELECT 'flow_sales',direct_sales FROM direct_proof
  UNION ALL SELECT 'flow_lots',matched_lots FROM direct_proof
