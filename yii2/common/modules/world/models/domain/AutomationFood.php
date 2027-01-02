@@ -141,6 +141,19 @@ final class AutomationFood
 
     public function buyMeal(array $food): ?array
     {
+        // A delivered, paid serving is consumed where it was unloaded. A remote
+        // purchase is always a separate explicit command, never an automatic debit.
+        if (DistrictFreight::installed($this->db)) {
+            $world=EconomyRuntime::world($this->db);
+            $first=(new Query())->from(DistrictFreight::FOOD)->where(['owner_id'=>$this->user,'world_id'=>$world,'state'=>'stored'])
+                ->andWhere(['>','expires',\common\modules\world\models\WorldTime::gameAt($this->db,time())])
+                ->orderBy(['expires'=>SORT_ASC,'id'=>SORT_ASC])->one($this->db);
+            if ($first && DistrictFreight::delivered($this->db,$first)) {
+                $dest=(int)$first['node_id'];
+                $shelf=new WorldPantry($this->db,$this->user,$dest);
+                if ($eaten=$this->attempt('eating',$dest,fn()=>$shelf->consume($shelf->token($first),$this->operation,true))) return $eaten;
+            }
+        }
         $place = NpcCanteen::place($this->db);
         if (!$place) return null;
         $node = (int)$place['id'];

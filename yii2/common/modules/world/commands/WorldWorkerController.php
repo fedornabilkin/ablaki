@@ -1,6 +1,7 @@
 <?php
 namespace common\modules\world\commands;
 
+use common\modules\world\models\domain\FreightReceipt;
 use common\modules\world\support\JobQueue;
 use common\modules\world\support\Outbox;
 use Yii;
@@ -32,6 +33,9 @@ class WorldWorkerController extends \yii\console\Controller
             $finds = new \common\modules\world\models\domain\WorldFinds(Yii::$app->db);
             $handlers[$finds::JOB] = [$finds, 'perform'];
             \common\modules\world\models\Mining::discover();
+            if (\common\modules\world\models\domain\DistrictFreight::installed(Yii::$app->db)) {
+                $handlers[FreightReceipt::JOB] = static fn(array $payload) => FreightReceipt::perform(Yii::$app->db,$payload);
+            }
             $automation = new \common\modules\world\models\domain\CharacterAutomation(Yii::$app->db);
             $automation->discover();
             $handlers[\common\modules\world\models\domain\WorkSlot::VACANCY] = [\common\modules\world\models\domain\WorkSlot::class, 'reconsider'];

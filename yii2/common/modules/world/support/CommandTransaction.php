@@ -1,6 +1,7 @@
 <?php
 namespace common\modules\world\support;
 
+use common\modules\world\models\domain\FreightReceipt;
 use common\modules\world\models\BuildWork;
 use common\modules\world\models\domain\NpcMarket;
 use common\modules\world\models\Node;
@@ -71,6 +72,11 @@ final class CommandTransaction implements CommandMiddleware
                 ->andWhere(['not', ['active_key' => null]])
                 ->column($this->db);
             $owners = array_merge($owners, $workers);
+        }
+        if ($command->type==='world.pantry.action' && $command->payload['action']==='recall'
+            && $this->db->getTableSchema('world_pantry_fare')) {
+            $mine=(new Query())->select('trip_id')->from('world_pantry_fare')->where(['active_buyer'=>$command->userId]);
+            $owners=array_merge($owners,FreightReceipt::parties($this->db,['or',['active_carrier'=>$command->userId],['id'=>$mine]]));
         }
         if ($command->type==='world.pantry.action' && $command->payload['action']==='finish'
             && $this->db->getTableSchema('world_pantry_job') && $this->db->getTableSchema('world_pantry_portion')) {

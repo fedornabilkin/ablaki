@@ -29,6 +29,7 @@ class WorldNodeEditor
         $refs = ['world_membership' => ['world_id', 'starter_site_id'], 'craft_storage' => ['node_id'], 'economy_subject' => ['node_id'],
             'world_construction' => ['node_id'], 'world_construction_site' => ['plot_id'],
             'world_premises_offer' => ['settlement_id'], 'world_premises_purchase' => ['plot_id', 'building_id', 'room_id'],
+            'world_pantry_portion'=>['node_id'], 'world_pantry_trip'=>['origin','destination'],
             'world_repair_contract' => ['building_id'],
             'world_building_demolition' => ['building_id', 'plot_id'],
             'npc' => ['world_id', 'home_node_id'], 'npc_hire_offer' => ['settlement_id'], 'world_job_position' => ['building_id'],
@@ -45,6 +46,9 @@ class WorldNodeEditor
             if (!$this->db->schema->getTableSchema($table)) continue;
             $where = ['or']; foreach ($columns as $column) $where[] = [$column => $ids];
             $query = (new Query())->from($table)->where($where);
+            if ($table==='world_pantry_portion') $query->andWhere(['state'=>['stored','shipping']])
+                ->andWhere(['>','expires',\common\modules\world\models\WorldTime::gameAt($this->db,time())]);
+            if ($table==='world_pantry_trip') $query->andWhere(['closed_at'=>null]);
             if ($emptyPlacementAllowed && $table === 'craft_storage') $query->andWhere(['or', ['not in', 'kind', ['placement', 'stockpile']],
                 ['id' => (new Query())->select('storage_id')->from('craft_inventory')->where(['>', 'item_quantity', 0])],
                 ['id' => (new Query())->select('p.storage_id')->from(['p' => 'world_warehouse_policy'])->innerJoin(['s' => 'craft_storage'], '[[s.id]]=[[p.storage_id]]')->where('[[s.capacity]]>[[p.initial_capacity]]')]]);

@@ -1,6 +1,7 @@
 <?php
 namespace common\modules\world\support;
 
+use common\modules\world\models\domain\FreightReceipt;
 use yii\db\Connection;
 use yii\db\Query;
 
@@ -55,6 +56,10 @@ class JobQueue
         try {
             return $this->db->transaction(function () use ($claim, $handler) {
                 $this->locks->row('craft_meta', ['id' => 1]);
+                if ($claim['type']===FreightReceipt::JOB) {
+                    $payload=json_decode($claim['payload_json'],true,flags:JSON_THROW_ON_ERROR);
+                    $this->locks->owners(FreightReceipt::parties($this->db,['operation'=>$payload['trip']]),false);
+                }
                 if ($claim['owner_user_id'] !== null) $this->locks->owners([(int)$claim['owner_user_id']]);
                 $this->locks->row('world_registry', ['id' => 1]);
                 $job = $this->locks->row('game_job', ['id' => $claim['id']]);

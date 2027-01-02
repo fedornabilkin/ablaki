@@ -163,15 +163,20 @@ final class WorldFood
             $price=$menu['offer']['unit_price']??NpcCanteen::catalog($db,$node)['unit_price'];
             $menu['pantry']=(new WorldPantry($db,$user,$node))->menu($price);
         }
+        if ($shelf && DistrictFreight::installed($db)) {
+            $freight=(new DistrictFreight($db,EconomyRuntime::world($db),$user,$node))->menu();
+            if ($freight) $menu['freight']=$freight;
+        }
         return ['node_id' => $node, 'meal' => $meal, 'meal_used' => (bool)$used, 'elixir_offer' => AutomationElixir::offer($db, $node), 'health' => self::state($db, $user), 'server_time' => time()] + $menu;
     }
     /** A paid dry serving occupies the same meal window as a freshly cooked one. */
-    public static function dryMeal(Connection $db,int $user,int $node,string $operation): array
+    public static function dryMeal(Connection $db,int $user,int $node,string $operation, bool $delivered=false): array
     {
         $meal=self::kitchen($db,$user,$node,false);
         $window=$meal['meal']['current'];
-        $food=NpcCanteen::catalog($db,$node);
-        if (!$food || !$window || $meal['meal_used']) throw new GameError('MEAL_UNAVAILABLE','Сейчас нельзя использовать порцию.',409);
+        $food=$delivered ? (EconomyRuntime::current($db)['profile']['items'][NpcCanteen::DISH]??null) : NpcCanteen::catalog($db,$node);
+        if ($delivered && !empty($food['restore_health'])) $food['restore_hp']=(int)$food['restore_health'];
+        if (empty($food['restore_hp']) || !$window || $meal['meal_used']) throw new GameError('MEAL_UNAVAILABLE','Сейчас нельзя использовать порцию.',409);
         self::hunger($db,$user);
         $health=self::change($db,$user,$food['restore_hp'],'food:kitchen:'.$window['code'],$operation);
         return ['health'=>$health,'consumed_quantity'=>1];
