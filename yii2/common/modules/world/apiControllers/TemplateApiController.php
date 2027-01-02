@@ -5,6 +5,7 @@ use common\modules\world\models\TemplateSearch;
 use common\modules\world\models\Node;
 use common\modules\world\models\domain\BuildSite;
 use common\modules\world\support\GameError;
+use common\modules\world\models\domain\CampPlacement;
 use Yii;
 
 class TemplateApiController extends CoreController
@@ -33,6 +34,19 @@ class TemplateApiController extends CoreController
                 $siteError = $error->getMessage();
             }
         }
+        $placement = null;
+        $turn = Yii::$app->request->get('camp_turn');
+        if ($turn !== null) {
+            $node->requireOwner((int)Yii::$app->user->id);
+            if (!$cell || !in_array($turn,['0','1','2','3'],true)) throw new GameError('INVALID_PLACEMENT','Проверьте поворот и участок.',422);
+            if ($owned && !$siteError) {
+                try { $placement = CampPlacement::preview($node,$cell,(int)$turn); }
+                catch (GameError $error) {
+                    if (!in_array($error->reason,['PLACEMENT_APPROACH','PLACEMENT_ENTRANCE'],true)) throw $error;
+                    $siteError = $error->getMessage();
+                }
+            }
+        }
         $availability = $owned ? \common\modules\world\models\BuildRequirements::catalogAvailability((int)Yii::$app->user->id, $parent, $templates) : [];
         $items = []; $rate = \common\modules\world\models\WorldTime::rate((int)$node->root_id);
         $level = (int)$node->hierarchy_level + 1;
@@ -52,6 +66,14 @@ class TemplateApiController extends CoreController
             $item['compatible'] = $template->permits($node, $allowed);
             if (!$item['compatible']) { $item['available'] = false; $item['unavailable_reason'] = 'Этот объект нельзя построить в выбранной ноде.'; }
             elseif ($siteError !== null) { $item['available'] = false; $item['unavailable_reason'] = $siteError; }
+            if ($turn !== null) {
+                if (!CampPlacement::fits($template) || !$item['economy']) {
+                    $item['available'] = false;
+                    $item['unavailable_reason'] = 'Размер или условия шаблона не поддерживаются в 3D.';
+                } elseif ($placement && $item['compatible']) {
+                    $item['placement'] = $placement;
+                }
+            }
             $items[] = $item;
         }
         return ['items' => $items, '_meta' => ['totalCount' => $provider->getTotalCount(), 'pageCount' => $provider->pagination->pageCount,

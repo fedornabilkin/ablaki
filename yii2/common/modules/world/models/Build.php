@@ -34,6 +34,10 @@ class Build extends Record
         $cell = isset($input['x'], $input['y']) ? ['x' => $input['x'], 'y' => $input['y']]
             : ($onboarding ? null : (new \common\modules\world\models\domain\WorldTree(self::getDb()))->nextPosition((int)$parent->id));
         domain\BuildSite::check($parent, $cell, $publicStarter);
+        if (isset($input['placement']) && (!$economyTerms || $onboarding || !isset($input['x'],$input['y']))) {
+            throw new GameError('INVALID_PLACEMENT','Уточните участок и условия строительства на карте.',422);
+        }
+        $turn = isset($input['placement']) ? domain\CampPlacement::confirm($parent, $template, $cell, $input['placement']) : null;
         $budget = Money::parse($input['labor_budget']);
         $minimumEnabled = (domain\EconomyRuntime::current(self::getDb())['profile']['construction']['minimum_budgets'] ?? false) === true;
         $minimum = $minimumEnabled && !$onboarding ? Money::parse($template->minimumLaborBudget((int)$parent->hierarchy_level + 1)) : Money::parse('0');
@@ -54,6 +58,7 @@ class Build extends Record
         if ($economyTerms) domain\EconomyPayments::charge(self::getDb(), $user, (int)$parent->id, Money::parse($economyTerms['price_cr']), (bool)($input['top_up'] ?? false), $operation, 'Постройка: ' . $template->name);
         $node = NodeFactory::create($template, $parent, $user, $name, 'build-' . $operation, $cell, 'constructing');
         $settings = json_decode($node->settings_json ?: '{}', true) ?: [];
+        if ($turn !== null) $settings[domain\CampPlacement::KEY] = $turn;
         $settings['accepted_build_minimum_cr'] = $minimum->decimal(); $settings['builder_limit_enabled'] = $minimumEnabled;
         $settings['accepted_build_price_cr'] = $economyTerms['price_cr'] ?? '0.0000';
         $node->settings_json = Json::encode((object)$settings);

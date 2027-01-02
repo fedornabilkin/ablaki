@@ -116,7 +116,13 @@ final class CampSpace
             } catch (GameError|\JsonException) {
                 return self::unavailable('shape_or_door');
             }
-            $objects[] = ['id'=>$id,'entrances'=>$doors] + self::frame($root,$ox,$oz,10000);
+            $object = ['id'=>$id,'entrances'=>$doors] + self::frame($root,$ox,$oz,10000);
+            $turn = json_decode($n['settings_json'] ?? '{}',true)[CampPlacement::KEY] ?? null;
+            if ($turn !== null && !isset($aliases[$id])) {
+                if (!is_int($turn) || !isset(CampPlacement::DIRECTIONS[$turn])) return self::unavailable('orientation');
+                $object['front_mdeg'] = 90000*$turn;
+            }
+            $objects[] = $object;
             $kind = $cards[$id]['map_kind'];
             if ($n['status']==='active' && in_array($kind,['water','forest','stone','meadow','clay','sand','mine'],true)) {
                 $resources[] = ['id'=>$id,'kind'=>$kind];
