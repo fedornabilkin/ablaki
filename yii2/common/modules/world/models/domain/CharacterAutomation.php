@@ -12,11 +12,11 @@ final class CharacterAutomation
 {
     private const PERIOD = 30;
     public const JOB = 'world.automation.tick';
-    private const FOOD_ACTIONS = ['dig','sow','water','harvest','cancel','cook','make_seeds','fetch_harvest','buy_supplies','buy_meal','make_shovel'];
+    private const FOOD_ACTIONS = ['dig','sow','water','mulch','harvest','cancel','cook','make_seeds','fetch_harvest','buy_supplies','buy_meal','stock_kitchen','make_shovel'];
     private const WITHOUT_TASK = ['idle','rest','lunch','waiting_food','food_recovery','crop_growing','waiting_materials','missing_tool','blocked'];
     // Travel, digging, sowing, harvesting and completed batches already publish their own domain events.
     private const CHRONICLE_ACTIONS = ['eating','buy_meal','buy_supplies','fetch_harvest','cook','make_seeds','make_shovel',
-        'water','cancel','source','build','repair','tool_repaired','furnishing','chest'];
+        'water','mulch','cancel','source','build','repair','tool_repaired','furnishing','chest'];
     // An event type acquires a scope, predicate and priority when its handler is implemented.
     public const EVENT_RULES = ['fire'=>null,'flood'=>null,'conversation'=>null,'caravan'=>null,'festival'=>null];
 
@@ -79,7 +79,7 @@ final class CharacterAutomation
         $names = (new WorldAccessPolicy($user))->nodeNames($db,[...array_column($entries,'node_id'),$state['job_node'] ?? null]);
         return ['enabled'=>true,'doses'=>AutomationElixir::count($db,$user),'dose_seconds'=>$rules['dose_seconds'],'until_at'=>(int)($state['until_at'] ?? 0),
             'phase'=>$state['phase'] ?? 'idle','job_node'=>isset($state['job_node'])?(int)$state['job_node']:null,'job_name'=>$names[$state['job_node'] ?? null] ?? null,'diary'=>array_map(static fn($e)=>[
-                'kind'=>$e['kind'],'facts'=>array_diff_key(json_decode($e['facts_json'] ?? '{}',true) ?: [], ['work'=>true]) ?: null,'created_at'=>(int)$e['created_at'],'node_id'=>$e['node_id']===null?null:(int)$e['node_id'],'node_name'=>$names[$e['node_id']] ?? null],$entries),'server_time'=>time()];
+                'kind'=>$e['kind'],'facts'=>array_diff_key(json_decode($e['facts_json'] ?? '{}',true) ?: [], ['work'=>true,'kitchen_input'=>true]) ?: null,'created_at'=>(int)$e['created_at'],'node_id'=>$e['node_id']===null?null:(int)$e['node_id'],'node_name'=>$names[$e['node_id']] ?? null],$entries),'server_time'=>time()];
     }
 
     private function schedule(array $rules,int $world,int $now): array
@@ -174,6 +174,15 @@ final class CharacterAutomation
         }
         if ($schedule === 'rest') return ['rest',null];
         if ($schedule === 'shift' && $member['username'] === 'bot') {
+            if ($stock && !$hungry && !(new Query())->from('world_crop_cycle')->where(['owner_user_id'=>$user,'closed_at'=>null])->exists($db)) {
+                try {
+                    $delivery = $db->transaction(fn() => (new CanteenSupply($db))->step($user,$op,$stock));
+                    if ($delivery) return $delivery;
+                } catch (GameError|HttpException $e) {
+                    if (($e instanceof GameError ? $e->status : $e->statusCode) >= 500) throw $e;
+                    // A blocked optional sale must not prevent ordinary work.
+                }
+            }
             $farm = (new AutomationFood($db,$user,$op,$stock))->plan((int)$member['starter_site_id'],$food,false,true);
             if ($farm && $farm[0] !== 'crop_growing') return $farm;
         }
@@ -339,13 +348,17 @@ final class CharacterAutomation
                     $foodTask = (new AutomationFood($db,$user,$op,$production))->plan((int)$member['starter_site_id'],$food);
                 if ($foodTask) {
                     [$phase,$node] = $foodTask;
+                    if ($phase === 'fetch_harvest' && isset($foodTask[3])) $facts['kitchen_input']=$foodTask[3];
                     if (isset($foodTask[2])) $next = min($next,$foodTask[2]);
                 }
                 else {
-                    $cleanup = $schedule === 'shift' && empty($state['step_id']) && empty($state['job_node']) && empty($state['hire_id'])
-                        ? (new GroundCleanup($db))->step($user,(int)$member['starter_site_id'],$op,$member['username'] === 'bot',$seen) : null;
-                    $choice = $cleanup ?? $this->chooseWork($user,(int)$member['starter_site_id'],$state,$op,$production);
+                    $free = $schedule === 'shift' && empty($state['step_id']) && empty($state['job_node']) && empty($state['hire_id']);
+                    $cleanup = $free ? (new GroundCleanup($db))->step($user,(int)$member['starter_site_id'],$op,$member['username'] === 'bot',$seen) : null;
+                    $delivery = !$cleanup && $free && $member['username'] !== 'bot' && $until>$now
+                        ? (new CanteenTransport($db))->step($user,(int)$member['starter_site_id'],$state,$seen,$op,min($boundary,$until)) : null;
+                    $choice = $cleanup ?? $delivery ?? $this->chooseWork($user,(int)$member['starter_site_id'],$state,$op,$production);
                     [$phase,$node,$step] = $choice;
+                    if ($phase==='deliver_crop') $facts=$delivery[5];
                     if ($phase==='travel' && isset($choice[4])) $facts['work']=$choice[4];
                     if (in_array($phase,self::WITHOUT_TASK,true) && !$food['can_eat']) {
                         $foodTask = (new AutomationFood($db,$user,$op,$production))->plan((int)$member['starter_site_id'],$food);

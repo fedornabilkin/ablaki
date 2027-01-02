@@ -146,6 +146,8 @@ world	POST	v1/world/beds/<id:\d+>/dig	422	object code:string message:string deta
 world	POST	v1/world/beds/<id:\d+>/dig-preview	403	object code:string message:string details:object	BED_UNAVAILABLE
 world	POST	v1/world/beds/<id:\d+>/harvest	422	object code:string message:string details:object	INVALID_COMMAND
 world	POST	v1/world/beds/<id:\d+>/harvest-preview	403	object code:string message:string details:object	BED_UNAVAILABLE
+world	POST	v1/world/beds/<id:\d+>/mulch	422	object code:string message:string details:object	INVALID_COMMAND
+world	POST	v1/world/beds/<id:\d+>/mulch-preview	403	object code:string message:string details:object	BED_UNAVAILABLE
 world	POST	v1/world/beds/<id:\d+>/sow	422	object code:string message:string details:object	INVALID_ID
 world	POST	v1/world/beds/<id:\d+>/sow-preview	422	object code:string message:string details:object	INVALID_ID
 world	POST	v1/world/beds/<id:\d+>/water	422	object code:string message:string details:object	INVALID_COMMAND

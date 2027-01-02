@@ -68,6 +68,36 @@ class GardenHarvest
     {
         return $lot['spoiled_at'] === null && $now >= (int)$lot['harvested_at'] + self::FRESH_SECONDS ? intdiv($quantity * 30, 100) : 0;
     }
+    /**
+     * Private automatic selection. A dated stack loses 30% once at its deadline.
+     * The actual command re-reads the stack, rights, spoilage and sale price after walking.
+     * Never make a costlier purchase to save a seller's ageing lot.
+     */
+    public function supplyLots(int $user, array $codes, bool $buy): array
+    {
+        if (!$codes) return [];
+        $rows = (new Query())->select(['i.id','s.node_id','d.code','i.item_quantity','l.harvested_at','l.spoiled_at'])
+            ->from(['i'=>'craft_inventory'])->innerJoin(['s'=>'craft_storage'], 's.id=i.storage_id')
+            ->innerJoin(['d'=>'craft_item'], 'd.id=i.item_id')
+            ->leftJoin(['l'=>'world_harvest_lot'], 'l.inventory_id=i.id')
+            ->where(['s.status'=>'active','s.kind'=>'stockpile','d.active'=>1,'d.code'=>$codes])
+            ->andWhere(['>','i.item_quantity',0]);
+        if ($buy) {
+            $rows->andWhere(['>','l.price',0])->andWhere(['<>','s.owner_user_id',$user])->orderBy(['l.price'=>SORT_ASC]);
+        } else {
+            $rows->andWhere(['s.owner_user_id'=>$user]);
+        }
+        $rows->addOrderBy(new Expression('CASE WHEN l.spoiled_at IS NULL AND l.harvested_at IS NOT NULL THEN l.harvested_at ELSE 2147483647 END, i.id'));
+        $result = [];
+        $now = time();
+        foreach ($rows->all($this->db) as $row) {
+            $available = (int)$row['item_quantity'];
+            if ($row['harvested_at'] !== null) $available -= self::spoiled($row,$available,$now);
+            $result[] = ['id'=>(int)$row['id'],'node_id'=>(int)$row['node_id'],'code'=>$row['code'],'available'=>$available];
+        }
+        return $result;
+    }
+
     public function state(int $user, int $garden): array
     {
         return (new FinanceReadSnapshot($this->db))->run(function () use ($user, $garden) {

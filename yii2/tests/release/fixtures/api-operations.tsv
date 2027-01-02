@@ -177,6 +177,8 @@ POST	v1/world/beds/<id:\d+>/dig	world/api-cultivation/cultivation-execute	*	bear
 POST	v1/world/beds/<id:\d+>/dig-preview	world/api-cultivation/cultivation-preview	*	bearer
 POST	v1/world/beds/<id:\d+>/harvest	world/api-cultivation/cultivation-execute	*	bearer
 POST	v1/world/beds/<id:\d+>/harvest-preview	world/api-cultivation/cultivation-preview	*	bearer
+POST	v1/world/beds/<id:\d+>/mulch	world/api-cultivation/cultivation-execute	*	bearer
+POST	v1/world/beds/<id:\d+>/mulch-preview	world/api-cultivation/cultivation-preview	*	bearer
 POST	v1/world/beds/<id:\d+>/sow	world/api-cultivation/cultivation-execute	*	bearer
 POST	v1/world/beds/<id:\d+>/sow-preview	world/api-cultivation/cultivation-preview	*	bearer
 POST	v1/world/beds/<id:\d+>/water	world/api-cultivation/cultivation-execute	*	bearer
