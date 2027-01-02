@@ -15,7 +15,7 @@ def run(args, stdin=''):
 
 def read(sql):
     base = '/var/www/api.ablakin.ru'
-    expected = 'a46f1fd5124f1e36d0af498cc82df9cd4d30221e'
+    expected = '249e80e4a20011b9bdd30e0aee03747d5696376f'
     git = ['git', '-c', 'safe.directory=' + base]
     print('CHECK revision',flush=True)
     if (sys.argv != ['-', 'production'] or os.getcwd() != base or
