@@ -1,5 +1,5 @@
 <?php
-use common\modules\world\models\domain\NpcInfrastructure;
+use common\modules\world\models\domain\{NpcInfrastructure,NpcFirstRoot};
 use common\modules\world\modules\economy\models\domain\{BudgetSpending,EconomyHierarchy};
 use WorldInteractionFixture\Clock;
 use yii\db\Query;
@@ -35,6 +35,8 @@ use yii\db\Query;
             }
             economyCheck($action==='gather' && $roots()===1 && !$seeds() && $free()==='2.0000' && !$menu()['offer'],
                 'only a first quota root can restart the empty garden: '.$action);
+            $claim=(new Query())->from('world_supply_claim')->where(['world_id'=>$world,'user_id'=>$bot,'item_code'=>'world-carrot'])->one($db);
+            $receipt=(new Query())->from('craft_event')->where(['id'=>$claim['event_id']])->one($db);
             $store->move($bot,(new Query())->from('craft_item')->where(['code'=>'world-carrot'])->one($db),-1);
             Clock::$at+=31;
             economyCheck($step()==='waiting_food' && !$seeds() && !$roots() && $free()==='2.0000' && !$menu()['offer'],
@@ -100,10 +102,51 @@ use yii\db\Query;
                         'inactive fire cannot trigger a detour or consume ingredients');
                 } finally { $closed->rollBack(); }
             }
+            if ($phase==='make_seeds' && in_array('eating',$phases,true)) {
+                // Fork after a real harvest, meal and craft. Restore only the earlier
+                // quota receipt from the bootstrap case, never another item.
+                $listing=$db->beginTransaction();
+                $resume=Clock::$at;
+                try {
+                    $db->createCommand()->insert('craft_event',$receipt)->execute();
+                    $db->createCommand()->insert('world_supply_claim',$claim)->execute();
+                    $db->createCommand()->update('world_bed',['unlocked'=>0],['garden_node_id'=>$garden])->execute();
+                    $db->createCommand()->update('world_player_health',['hp'=>15],['user_id'=>$bot])->execute();
+                    $offer=static fn()=>NpcFirstRoot::surplus($db,$bot,$camp,(int)$bag['id']);
+                    $target=$offer();
+                    economyCheck($seeds()===2 && !empty($target['origin']),'two actual packets after food and no free bed');
+                    $blocked=$db->beginTransaction();
+                    try {
+                        $db->createCommand()->update('world_node',['settings_json'=>'{"allow_sales":false}'],['id'=>$target['node']])->execute();
+                        economyCheck(!$offer() && $seeds()===2,'disabled sales keep both packets');
+                    } finally { $blocked->rollBack(); }
+                    $single=$db->beginTransaction();
+                    try {
+                        $store->move($bot,$seed,-1);
+                        economyCheck(empty($offer()['origin']) && $step()!=='stock_seeds' && $seeds()===1,
+                            'never post the last seed');
+                    } finally { $single->rollBack(); }
+                    for ($leg=0;$leg<6;++$leg) {
+                        $action=$step();
+                        if ($action==='stock_seeds') break;
+                        $walk=$presence->current($bot)['journey'];
+                        economyCheck($walk && $seeds()===2,'listing may not move stock during the walk');
+                        Clock::$at=$walk['arrives_at']+31;
+                    }
+                    $priced=(new Query())->from(['i'=>'craft_inventory'])->innerJoin(['l'=>'world_harvest_lot'],'l.inventory_id=i.id')
+                        ->where(['i.storage_id'=>$target['store'],'i.item_id'=>$seed['id']])->andWhere(['>','l.price',0]);
+                    economyCheck($action==='stock_seeds' && $seeds()===1 && !$offer()
+                        && (int)$priced->sum('i.item_quantity',$db)===1,'one priced packet on arrival, one retained');
+                    $step();
+                    economyCheck($seeds()===1 && (int)$priced->sum('i.item_quantity',$db)===1,'tick replay does not duplicate');
+                    $checkedOffer=true;
+                } finally { $listing->rollBack(); Clock::$at=$resume; }
+            }
             if ($phase==='sow' && in_array('eating',$phases,true)) break;
         }
         economyCheck($from && array_slice($legs,0,6)===[$garden,$camp,$fire,$camp,$garden,$from],
             'hungry worker walks through the camp to cook and back to the same lot');
+        economyCheck(!empty($checkedOffer),'post-meal listing case ran');
         $counts=array_count_values($phases);
         economyCheck(($counts['sow']??0)===2 && ($counts['water']??0)===2 && ($counts['harvest']??0)===1 &&
             ($counts['cook']??0)===1 && ($counts['eating']??0)===1 && ($counts['make_seeds']??0)===1 && $cycle &&

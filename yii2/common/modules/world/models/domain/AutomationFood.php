@@ -294,6 +294,15 @@ final class AutomationFood
             $empty = array_intersect_key($empty, $availableBeds);
             $crops = array_intersect_key($crops, $eligibleBeds);
         }
+        // After a meal the operator can have a ready packet even when a
+        // tenant occupies the bed. Re-evaluate at each stop, after due care
+        // and before a repeat limit or an unavailable bed ends this decision.
+        $afterMeal = !empty($food['last_food_at']) && !$food['can_eat'] && ($stock['world-carrot-seed'] ?? 0) >= 2;
+        $farmOffer = $farm && !$wake && !empty($stock['world-carrot-seed']);
+        $offer = $this->production && !$nextMeal && ($afterMeal || $farmOffer)
+            ? NpcFirstRoot::surplus($this->db,$this->user,$site,$bag) : null;
+        if ($offer && $offer['origin'] && $result=$this->attempt('stock_seeds',$offer['node'],
+            fn()=>NpcFirstRoot::deliver($this->db,$this->user,$this->operation,$offer))) return $result;
         if ($nextMeal) {
             // Never leave an interrupted cooking trip, fetch anything, or spend
             // the next seed on an unfunded planting during a meal cooldown.
@@ -314,20 +323,15 @@ final class AutomationFood
         $mealCost = $profile['recipes']['world-cooked-carrot']['ingredients']['world-carrot'] ?? null;
         // After the first crop do not require a second, potentially unfunded,
         // planting before making a packet available. Preserve one seed and a meal.
-        if ($farm && $this->production && !$wake && !empty($stock['world-carrot-seed'])) {
-            $offer=NpcFirstRoot::surplus($this->db,$this->user,$site,$bag);
-            if ($offer && $offer['origin'] && $result=$this->attempt('stock_seeds',$offer['node'],
-                fn()=>NpcFirstRoot::deliver($this->db,$this->user,$this->operation,$offer))) return $result;
-            if ($offer && !$offer['origin'] && $seedCost && $mealCost) {
-                $roots=(int)($stock['world-carrot']??0);
-                if ($roots===$seedCost && ($result=$this->cooking($site,$profile['recipes'],['world-carrot-seed'],$bag,$stock))) return $result;
-                if (!$roots) {
-                    $harvest=new GardenHarvest($this->db,$this->flags);
-                    foreach ($harvest->supplyLots($this->user,['world-carrot'],false) as $lot) {
-                        if ($lot['available']<$seedCost+$mealCost) continue;
-                        if ($result=$this->attempt('fetch_harvest',$lot['node_id'],
-                            fn()=>$harvest->withdraw($this->user,$lot['node_id'],$lot['id'],$seedCost,$this->operation))) return $result;
-                    }
+        if ($farmOffer && $offer && !$offer['origin'] && $seedCost && $mealCost) {
+            $roots=(int)($stock['world-carrot']??0);
+            if ($roots===$seedCost && ($result=$this->cooking($site,$profile['recipes'],['world-carrot-seed'],$bag,$stock))) return $result;
+            if (!$roots) {
+                $harvest=new GardenHarvest($this->db,$this->flags);
+                foreach ($harvest->supplyLots($this->user,['world-carrot'],false) as $lot) {
+                    if ($lot['available']<$seedCost+$mealCost) continue;
+                    if ($result=$this->attempt('fetch_harvest',$lot['node_id'],
+                        fn()=>$harvest->withdraw($this->user,$lot['node_id'],$lot['id'],$seedCost,$this->operation))) return $result;
                 }
             }
         }

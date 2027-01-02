@@ -30,10 +30,13 @@ final class NpcFirstRoot
         if (!$resident || (int)$resident['site_node_id']!==$site || !$db->getTableSchema('world_harvest_result')
             || !$db->getTableSchema('world_supply_claim')) return null;
         $item=(new Query())->from('craft_item')->where(['code'=>'world-carrot-seed','active'=>1])->one($db);
-        if (!$item || !NpcMaintenance::salePrice(EconomyRuntime::current($db),$item['code'])) return null;
-        $warehouse=NpcInfrastructure::saleStorages()->andWhere(['n.code'=>'npc-bot-warehouse','n.parent_id'=>$site,
+        if (!$item || $item['kind']!=='material' || $item['storage_kind']!=='none'
+            || !NpcMaintenance::salePrice(EconomyRuntime::current($db),$item['code'])) return null;
+        $warehouse=NpcInfrastructure::saleStorages()->addSelect(['n.settings_json'])
+            ->andWhere(['n.code'=>'npc-bot-warehouse','n.parent_id'=>$site,'n.visibility'=>'public',
             's.owner_user_id'=>$bot])->one($db);
-        if (!$warehouse || !NodeAvailability::activePath($db,(int)$warehouse['node_id'])) return null;
+        if (!$warehouse || (json_decode($warehouse['settings_json'] ?: '{}',true)['allow_sales'] ?? true)!==true
+            || !NodeAvailability::activePath($db,(int)$warehouse['node_id'])) return null;
         if ((new Query())->from('craft_inventory')->where(['storage_id'=>$warehouse['id'],'item_id'=>$item['id']])
             ->andWhere(['>','item_quantity',0])->exists($db)) return null;
         // The one quota root is for planting. The first public packet requires a real completed carrot harvest.
@@ -66,7 +69,11 @@ final class NpcFirstRoot
         $dest=(new StorageAccessPolicy($db))->storage($bot,$offer['store'],true);
         $plan=$inventory->planCraft([],$dest,[],[],$offer['item'],1);
         if (!$plan['output_fits']) throw new \common\modules\world\support\GameError('EMPLOYER_STORAGE_FULL','Нет места для семян.',409);
-        $inventory->transfer($bot,$offer['origin'],$offer['store'],(int)$plan['grant'][0]['position'],1);
+        $moved=$inventory->transfer($bot,$offer['origin'],$offer['store'],(int)$plan['grant'][0]['position'],1);
         (new NpcMaintenance($db))->priceStorage($offer['node'],$op);
+        if (!(new Query())->from('world_harvest_lot')->where(['inventory_id'=>$moved['inventory_id']])
+            ->andWhere(['>','price',0])->exists($db)) {
+            throw new \common\modules\world\support\GameError('GARDEN_PRICE_REQUIRED','Цена семян недоступна.',409);
+        }
     }
 }
