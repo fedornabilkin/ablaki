@@ -285,6 +285,7 @@ jobs:
           bash deploy/tests/pipeline.sh
           bash deploy/tests/production-release.sh
           php deploy/tests/staged-schema.php
+          php yii2/tests/release/economy-schema-rehearsal.php
           bash deploy/tests/staged-release.sh
           bash deploy/tests/economy-release.sh
           python3 deploy/tests/world-socket-route.py

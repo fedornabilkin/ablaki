@@ -25,13 +25,25 @@ try {
     $db->pdo->exec('CREATE TABLE migration(version varchar(180) PRIMARY KEY, apply_time integer);
         CREATE TABLE world_presence(user_id int PRIMARY KEY, revision int, walk_arrives_at int, x int);
         INSERT INTO world_presence VALUES (1,7,2000000000,48)');
-    $versions = array_merge(glob("$yii/console/world-migrations/m*.php"),glob("$yii/console/migrations/m*telegram*.php"));
+    // Recreate only the December release archive. Later stages must not enter its pinned 93 prerequisites.
+    $release = sys_get_temp_dir() . '/' . $schema;
+    $versions = [];
+    foreach (['world-migrations'=>'m*.php', 'migrations'=>'m*telegram*.php'] as $dir=>$pattern) {
+        mkdir("$release/console/$dir", 0700, true);
+        foreach (glob("$yii/console/$dir/$pattern") as $file) {
+            if (basename($file) > 'm261231_120000_walk_path.php') continue;
+            $dest = "$release/console/$dir/" . basename($file);
+            if (!symlink($file, $dest)) throw new RuntimeException('December fixture failed');
+            $versions[] = $dest;
+        }
+    }
+    checkStage(count($versions) === 95, 'exact December manifest');
     foreach ($versions as $file) {
         if (!str_starts_with(basename($file),'m261231_')) {
             $db->createCommand()->insert('migration',['version'=>basename($file,'.php')])->execute();
         }
     }
-    $run = static fn(bool $apply)=>ReleaseSchema::run($db,$yii,$apply);
+    $run = static fn(bool $apply)=>ReleaseSchema::run($db,$release,$apply);
     $refused = static function (bool $apply) use ($run) {
         try { $run($apply); } catch (RuntimeException $e) { return str_contains($e->getMessage(),'Unexpected release schema'); }
         return false;
@@ -65,6 +77,12 @@ try {
     $db->createCommand('ALTER TABLE world_presence ALTER COLUMN walk_path_json SET DEFAULT \'{}\'')->execute();
     checkStage($refused(false),'mismatched column stops activation');
 } finally {
+    foreach ($versions ?? [] as $file) unlink($file);
+    if (isset($release)) {
+        foreach (['/console/world-migrations','/console/migrations','/console',''] as $suffix) {
+            if (is_dir($release.$suffix)) rmdir($release.$suffix);
+        }
+    }
     if (isset($lock) && $lock->isActive) $lock->rollBack();
     if ($db->transaction) $db->transaction->rollBack();
     $db->createCommand("DROP SCHEMA $schema CASCADE")->execute();
