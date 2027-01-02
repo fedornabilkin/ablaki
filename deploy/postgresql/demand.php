@@ -75,66 +75,70 @@ try {
         ->where(['m.world_id'=>$world,'a.kind'=>'player'])->andWhere(['<>','m.user_id',$bot])
         ->andWhere(['or',['u.blocked_at'=>null],['u.blocked_at'=>0]])->limit(21)->all($db);
     if (count($rows)>20) exit(4);
-    foreach (explode(' ','active eligible shift_buyers eligible_hungry hungry low_hp meal_need needs_external edible has_money market_path market_via afford_any afford_root afford_two afford_two_route root_need_two_route priced_roots priced_supply any_own_root kitchen_path kitchen_offer kitchen_afford kitchen_eligible kitchen_dry waiting_food food_travel admitted') as $key) $out[$key]=0;
-    $out['other_states']=count($rows);
-    $stage=4;
-    foreach ($rows as $row) {
-        $u=(int)$row['user_id'];
-        if (!EconomyRuntime::admission($db,$u)['allowed']) continue;
-        $out['admitted']++;
-        if (max((int)$row['joined_at'],UserActivity::timestamp($row['latest_activity'])??0)+$rules['absence_seconds']>$now
-            || in_array($row['phase'],['manual','paused','no_elixir'],true)) continue;
-        $out['eligible']++;
-        if ((int)$row['tick_at']<$now-90) continue;
-        $out['active']++;
-        $out['shift_buyers']+=(int)$shift;
-        $out['waiting_food']+=(int)($row['phase']==='waiting_food');
-        $out['food_travel']+=(int)($row['phase']==='food_travel');
-        $stage=5;
+    $out=['checked_at'=>$now];
+    $stage=9;
+    foreach (array_merge([$bot],array_column($rows,'user_id')) as $u) {
+        $u=(int)$u;
+        $botCheck=$u===$bot;
+        if (!$botCheck && !(new Query())->from('world_automation')->where(['world_id'=>$world,'user_id'=>$u,'phase'=>'waiting_food'])
+            ->andWhere(['>=','tick_at',$now-90])->exists($db)) continue;
+        $prefix=$botCheck?'operator_':'waiting_';
+        $add=static function($name,$inc)use(&$out,$prefix){$out[$prefix.$name]=($out[$prefix.$name]??0)+(int)$inc;};
         $food=WorldFood::state($db,$u);
-        $hungry=WorldFood::hungry($db,$u);
-        $out['hungry']+=(int)$hungry;
-        $out['low_hp']+=(int)($food['hp']<60);
-        $ate=$food['last_food_at'] && (WorldFood::mealWindow($food['last_food_at'],$db)['current']['starts_at']??0)===($meal['current']['starts_at']??-1);
-        $need=$hungry || $food['hp']<60 || ($lunch && !$ate);
-        $out['meal_need']+=(int)$need;
-        $out['edible']+=(int)$food['can_eat'];
-        $out['needs_external']+=(int)($need && !$food['can_eat']);
-        $stage=6;
-        $money=Money::parse((string)(new Query())->select('credit')->from('persone')->where(['user_id'=>$u])->scalar($db));
-        $out['has_money']+=(int)($money->compare(Money::parse('0'))>0);
-        $walk=$route($u,$marketNode);
-        $out['market_path']+=(int)($walk===1);
-        $out['market_via']+=(int)($walk===2);
-        $out['afford_any']+=(int)!!array_filter($prices,fn($p)=>$money->compare($p)>=0);
-        if (isset($prices['world-carrot'])) {
-            $one=$prices['world-carrot'];
-            $out['afford_root']+=(int)($money->compare($one)>=0);
-            $two=$money->compare($one->add($one))>=0;
-            $out['afford_two']+=(int)$two;
-            $out['afford_two_route']+=(int)($two && $walk===1);
-            $out['root_need_two_route']+=(int)($two && $walk===1 && $need && !$food['can_eat']);
+        $add('checked',1);
+        $add('disorder',(bool)$food['disorder_until']);
+        $add('edible',$food['can_eat']);
+        $add('low',$food['hp']<60);
+        $stage=10;
+        $codes=[];
+        foreach ($food['foods'] as $dish) {
+            if ($dish['repeat_remaining']) $codes[]=$dish['code'];
+            if ($dish['code']==='world-cooked-carrot') {
+                $add('recipe_open',$dish['repeat_remaining']>0);
+                if ($botCheck) $add('cooldown_ends',$dish['restores_at']??0);
+            }
         }
-        $stage=7;
-        $codes=['world-carrot','world-carrot-seed','classic-water','classic-herb','classic-fibre'];
-        $lots=$source->supplyLots($u,$codes,true);
-        $out['priced_supply']+=(int)!!array_filter($lots,fn($x)=>$x['available']>0);
-        $out['priced_roots']+=(int)!!array_filter($lots,fn($x)=>$x['code']==='world-carrot' && $x['available']>0);
-        $out['any_own_root']+=(int)!!array_filter($source->supplyLots($u,['world-carrot'],false),fn($x)=>$x['available']>0);
-        $stage=8;
-        if ($kitchen) {
-            $way=$route($u,$kitchen);
-            $out['kitchen_path']+=(int)($way===1);
-            $menu=WorldFood::kitchen($db,$u,$kitchen);
-            $out['kitchen_dry']+=(int)!!($menu['pantry']['reserve']['meal']??null);
-            $out['kitchen_offer']+=(int)!!$menu['offer'];
-            $price=$menu['offer']['unit_price']??NpcCanteen::catalog($db,$kitchen)['unit_price']??null;
-            $afford=$price && $money->compare(Money::parse($price))>=0;
-            $out['kitchen_afford']+=(int)$afford;
-            $out['kitchen_eligible']+=(int)($afford && $way===1 && $menu['offer'] && $need && !$food['can_eat'] && $meal['current'] && !$menu['meal_used']);
+        $needs=[];
+        foreach ($rev['profile']['recipes'] as $recipe) if (in_array($recipe['output'],$codes,true)) $needs+= $recipe['ingredients'];
+        $lots=$source->supplyLots($u,array_keys($needs),true);
+        $add('raw_carrot_recipe',isset($needs['world-carrot']));
+        $add('any_priced_needed_ingredient',!!array_filter($lots,fn($l)=>$l['available']>0));
+        $add('own_carrots',!!array_filter($source->supplyLots($u,['world-carrot'],false),fn($l)=>$l['available']>0));
+        $stage=11;
+        $inv=new common\modules\world\modules\craft\models\domain\CanonicalInventory(new common\modules\world\modules\craft\models\domain\CraftStorage($db));
+        $bag=$inv->backpack($u);
+        $target=(new common\modules\world\modules\craft\models\domain\StorageAccessPolicy($db))->storage($u,(int)$bag['id'],true);
+        $carrot=(new Query())->from('craft_item')->where(['code'=>'world-carrot','active'=>1])->one($db);
+        $add('one_fits',$inv->planCraft([],$target,[],[],$carrot,1)['output_fits']);
+        $add('two_fit',$inv->planCraft([],$target,[],[],$carrot,2)['output_fits']);
+        $add('bag_for_recipe',(int)(new Query())->from('craft_inventory')->where(['storage_id'=>$bag['id'],'item_id'=>$carrot['id']])->sum('item_quantity',$db)>=2);
+        $way=$route($u,$marketNode);
+        $add('one_leg',$way===1);
+        $add('via',$way===2);
+        if (!$botCheck) {
+            $money=Money::parse((string)(new Query())->select('credit')->from('persone')->where(['user_id'=>$u])->scalar($db));
+            $one=$prices['world-carrot']??null;
+            $add('one_affordable',$one && $money->compare($one)>=0);
+            $add('two_affordable',$one && $money->compare($one->add($one))>=0);
+            $add('kitchen_route',$route($u,$kitchen)===1);
+            $add('kitchen_affordable',$money->compare(Money::parse(NpcCanteen::catalog($db,$kitchen)['unit_price']))>=0);
+            $add('seed_offer',!!$source->supplyLots($u,['world-carrot-seed'],true));
         }
-        $stage=4;
+        $stage=12;
     }
+    $stage=13;
+    $npc=(new common\modules\world\models\domain\NpcElixirSupply($db))->resident($world,$bot);
+    $bed=(new Query())->select(['b.node_id','b.garden_node_id'])->from(['b'=>'world_bed'])->innerJoin(['n'=>'world_node'],'n.id=b.node_id')
+        ->where(['n.root_id'=>$world,'n.code'=>'npc-bot-garden-bed','n.status'=>'active','b.unlocked'=>1])->one($db);
+    $state=(new common\modules\world\models\domain\WorldCultivation($db,$flags,new common\modules\world\models\domain\WorldAccessPolicy($bot)))->inspect($bot,(int)$bed['node_id']);
+    $out['bed_free']=(int)($state['writable']&&!$state['cycle']);
+    $out['bed_started']=(int)!!$state['cycle'];
+    $stage=14;
+    $prod=new common\modules\world\models\domain\NpcProductionStock($db,$npc);
+    $qty=(int)(new Query())->from('world_crop_revision')->where(['status'=>'published','yield_item_id'=>$carrot['id']])->max('yield_quantity',$db);
+    $out['bed_target']=(int)!!$prod->target((int)$bed['garden_node_id'],['world-carrot'=>$qty],true,$state['shared']);
+    $out['seed_recipe']=(int)(new Query())->from('craft_recipe')->where(['active'=>1,'code'=>'starter-carrot-seeds'])->exists($db);
+    $out['operator_src']=(int)(new Query())->from('world_automation_log')->where(['user_id'=>$bot,'world_id'=>$world,'kind'=>'food_travel'])->andWhere(['>=','created_at',1798902341])->count('*',$db);
     $tx->rollBack();
     echo json_encode($out,JSON_THROW_ON_ERROR);
 } catch (Throwable $error) {
