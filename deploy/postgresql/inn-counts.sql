@@ -544,13 +544,16 @@ WITH RECURSIVE cfg AS (
  UNION ALL SELECT 'verify_holds',count(*) FROM economy_spending_commitment s CROSS JOIN verify_window z WHERE s.closed_at BETWEEN z.a AND z.b OR s.created_at BETWEEN z.a AND z.b
  UNION ALL SELECT 'verify_moves',count(*) FROM verify_moves
  UNION ALL SELECT 'verify_stock_moves',count(*) FROM verify_moves WHERE code IN ('classic-herb','classic-water')
- UNION ALL SELECT 'verify_movements_second',coalesce(min(m.created_at)-min(z.a),-1) FROM verify_moves m CROSS JOIN verify_window z
+ UNION ALL SELECT 'verify_movements_second',min(m.created_at)-min(z.a) FROM verify_moves m CROSS JOIN verify_window z
  UNION ALL SELECT 'verify_automation',count(*) FROM history h CROSS JOIN verify_window z WHERE h.created_at BETWEEN z.a AND z.b
  UNION ALL SELECT 'verify_market_transfers',count(*) FROM verify_trades t WHERE EXISTS(SELECT FROM world_market_trade w WHERE w.operation_id=t.operation_id)
  UNION ALL SELECT 'verify_operations',count(*) FROM game_operation o CROSS JOIN verify_window z WHERE o.created_at BETWEEN z.a AND z.b
  UNION ALL SELECT 'verify_release_ops',count(*) FROM game_operation o CROSS JOIN verify_window z WHERE o.created_at BETWEEN z.a AND z.b AND o.type LIKE '%release%'
  UNION ALL SELECT 'verify_worker_ops',count(*) FROM game_operation o CROSS JOIN verify_window z WHERE o.created_at BETWEEN z.a AND z.b AND (o.type LIKE '%automation%' OR o.type LIKE '%npc%' OR o.type LIKE '%system%')
  UNION ALL SELECT 'verify_worker_moves',count(*) FROM verify_moves m JOIN game_operation o ON m.operation_id=o.id WHERE o.type LIKE '%automation%' OR o.type LIKE '%npc%' OR o.type LIKE '%system%'
+ UNION ALL SELECT 'verify_nearby_moves',count(*) FROM inventory_movement m CROSS JOIN verify_window z WHERE m.created_at BETWEEN z.a-15 AND z.b+15
+ UNION ALL SELECT 'verify_nearby_transfers',count(*) FROM economy_transfer t CROSS JOIN verify_window z WHERE t.created_at BETWEEN z.a-15 AND z.b+15
+ UNION ALL SELECT 'verify_nearby_stays',count(*) FROM world_inn_stay s CROSS JOIN verify_window z WHERE s.checked_in_at BETWEEN z.a-15 AND z.b+15
  UNION ALL SELECT 'verify_worker_payments',count(*) FROM verify_trades m JOIN game_operation o ON m.operation_id=o.id WHERE o.type LIKE '%automation%' OR o.type LIKE '%npc%' OR o.type LIKE '%system%'
  UNION ALL SELECT 'entry_garden_refill',COALESCE(sum(t.amount*10000),0)::bigint FROM economy_transfer t JOIN economy_account a ON t.destination_account_id=a.id JOIN economy_subject e ON e.id=a.subject_id JOIN world_node n ON n.id=e.node_id WHERE n.code='npc-bot-garden' AND t.kind='npc_entry_funding' AND t.created_at>=:t-86400
  UNION ALL SELECT 'shift_garden_revenue_units',coalesce(sum((allocation->>n.id::text)::numeric*10000),0)::bigint FROM starter_income CROSS JOIN world_node n WHERE n.code='npc-bot-garden'
