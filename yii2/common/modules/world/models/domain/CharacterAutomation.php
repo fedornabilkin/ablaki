@@ -174,6 +174,13 @@ final class CharacterAutomation
             }
             if ($task) return $task;
             if ($schedule === 'rest') return ['rest',null];
+            // A meal repeat limit is not a ban on growing the next meal.
+            // Never replace an available meal, recovery, rest or an existing job.
+            if ($hungry && $schedule==='shift' && $stock && $member['username']==='bot'
+                && $food['hp']>15 && !$food['disorder_until']) {
+                $farm=$planner->plan((int)$member['starter_site_id'],$food,false,true);
+                if ($farm) return $farm;
+            }
             if ($hungry) return ['waiting_food',null];
         }
         if ($schedule === 'rest') return ['rest',null];

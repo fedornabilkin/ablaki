@@ -78,5 +78,28 @@ use yii\db\Query;
         economyCheck(($food->plan($site,WorldFood::state($db,$bot),false,true)[0]??null)==='make_seeds',
             'the operator actually consumes its first root in the ordinary seed recipe');
         economyCheck(!NpcFirstRoot::needed($db,$bot,$world),'no second bootstrap after consumption');
+
+        $garden=(int)array_column($nodes,'id','code')['npc-bot-garden'];
+        $set($garden,'1.7837');
+        $quote=new \common\modules\world\models\domain\GardenEmployment($db);
+        $amount=(new Query())->from(['r'=>'world_crop_revision'])->innerJoin(['c'=>'world_crop'],'r.crop_id=c.id')
+            ->where(['c.code'=>'carrot','r.status'=>'published'])->select('r.yield_quantity')->scalar($db);
+        $offer=$quote->terms($garden,'world-carrot',(int)$amount,null);
+        economyCheck(Money::parse($offer['harvest_reward_cr'])->compare($free($garden))>0,
+            'a read-only wage estimate cannot fund the bed');
+        Clock::$at+=3601;
+        $operation=$op();
+        $fund->refill($policy,$nodes,$operation);
+        $before=$free($city);
+        $entry->open($policy,$nodes,$operation);
+        $amountAfter=$free($garden);
+        $entry->open($policy,$nodes,$operation);
+        $grants=(new Query())->from('economy_transfer')->where(['operation_id'=>$operation,'kind'=>'npc_entry_funding']);
+        economyCheck($amountAfter->compare($free($garden))===0
+            && $before->subtract($free($city))->compare(Money::parse((string)($grants->sum('amount',$db)?:'0')))===0
+            && $amountAfter->compare(Money::parse($offer['harvest_reward_cr']))>=0,
+            'open seeded communal bed funded for one actual vacancy, city debited only once');
+        economyCheck($quote->quote($garden,'world-carrot',(int)$amount,null)===$offer,
+            'same funded terms for hiring as for the forecast');
     } finally { $tx->rollBack();Clock::$at=$at;$db->schema->refresh(); }
 })();

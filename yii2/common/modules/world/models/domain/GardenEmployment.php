@@ -19,6 +19,18 @@ final class GardenEmployment
 
     public function quote(int $garden, string $code, int $quantity, ?array $cycle): array
     {
+        $offer = $this->terms($garden,$code,$quantity,$cycle);
+        $accepted = json_decode($cycle['terms_json'] ?? '{}', true);
+        if (empty($accepted['harvest_commitment_id']) && (new BudgetSpending($this->db))->available(
+            $offer['harvest_budget_id'])->compare(Money::parse($offer['harvest_reward_cr'])) < 0) {
+            throw new GameError('GARDEN_WAGE_UNAVAILABLE', 'В бюджете огорода недостаточно средств для оплаты сбора.');
+        }
+        return $offer;
+    }
+
+    /** Read-only price for a vacancy. Only quote() can authorize its reservation. */
+    public function terms(int $garden, string $code, int $quantity, ?array $cycle): array
+    {
         $revision = EconomyRuntime::current($this->db) ?? [];
         $price = NpcMaintenance::salePrice($revision, $code);
         $accepted = json_decode($cycle['terms_json'] ?? '{}', true);
@@ -40,8 +52,7 @@ final class GardenEmployment
         if ($fixed !== null) $reward = Money::parse($fixed);
         if ($reward->isZero() || $reward->isNegative()) throw new GameError('GARDEN_PRICE_REQUIRED', 'Цена урожая слишком мала для начисления оплаты.');
         $budget = (new EconomyHierarchy($this->db))->accounts($garden)['budget'] ?? null;
-        if (!$budget || (empty($accepted['harvest_commitment_id'])
-            && (new BudgetSpending($this->db))->available((int)$budget['id'])->compare($reward) < 0)) {
+        if (!$budget) {
             throw new GameError('GARDEN_WAGE_UNAVAILABLE', 'В бюджете огорода недостаточно средств для оплаты сбора.');
         }
         return ($fixed !== null ? ['agreed_harvest_cr'=>$fixed] : []) + ['harvest_unit_price_cr' => $unit?->decimal(), 'harvest_budget_id' => (int)$budget['id'], 'harvest_reward_cr' => $reward->decimal()];

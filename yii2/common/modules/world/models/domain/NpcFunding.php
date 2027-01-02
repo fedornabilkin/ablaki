@@ -114,13 +114,30 @@ final class NpcFunding
             ->groupBy('n.parent_id')->all($this->db);
         $result=[];
         foreach ($direct as $row) $result[$row['origin']]=Money::parse((string)$row['amount']);
-        if (!$this->db->getTableSchema('world_market_trade')) return $result;
-        $trades=$sales->innerJoin(['t'=>'world_market_trade'],'t.operation_id=r.operation_id AND t.user_id=r.buyer_id')
+        $trades=[];
+        if ($this->db->getTableSchema('inventory_movement')) {
+            // One eligible receipt per sale, even if inventory emitted more than one movement.
+            $trades=(clone $sales)->innerJoin(['m'=>'inventory_movement'],'m.operation_id=r.operation_id')
+                ->innerJoin(['s'=>'craft_storage'],'s.id=m.source_storage_id AND s.node_id=n.id AND s.owner_user_id=n.owner_user_id')
+                ->innerJoin(['i'=>'craft_item'],'i.id=m.item_id')
+                ->andWhere(['r.channel'=>'warehouse','n.owner_user_id'=>$policy['bot_user_id'],'m.reason'=>'harvest.sold',
+                    'm.destination_storage_id'=>null])->select(['code'=>'MIN(i.code)','amount'=>'r.eligible_cr'])
+                ->groupBy(['r.operation_id','r.eligible_cr'])->having('COUNT(DISTINCT i.code)=1')->all($this->db);
+        }
+        if ($this->db->getTableSchema('world_market_trade')) $trades=array_merge($trades,$sales->innerJoin(['t'=>'world_market_trade'],'t.operation_id=r.operation_id AND t.user_id=r.buyer_id')
             ->innerJoin(['i'=>'craft_item'],'i.id=t.item_id')->andWhere(['r.channel'=>'market','t.direction'=>'buy'])
-            ->select(['i.code','amount'=>'SUM(r.eligible_cr)'])->groupBy('i.code')->all($this->db);
+            ->select(['i.code','amount'=>'SUM(r.eligible_cr)'])->groupBy('i.code')->all($this->db));
         if (!$trades) return $result;
         $source=[];
         foreach ($nodes as $node) {
+            if (NpcInfrastructure::role($node)==='garden' && $node['code']==='npc-bot-garden'
+                && (int)$node['owner_user_id']===(int)$policy['bot_user_id'] && $this->db->getTableSchema('world_harvest_result')
+                && (new Query())->from(['h'=>'world_harvest_result'])->innerJoin(['b'=>'world_crop_cycle'],'b.id=h.cycle_id')
+                    ->innerJoin(['g'=>'world_bed'],'g.node_id=b.bed_id')->innerJoin(['i'=>'craft_item'],'i.id=h.item_id')
+                    ->where(['g.garden_node_id'=>$node['id'],'i.code'=>'world-carrot'])->andWhere(['>','h.quantity',0])
+                    ->andWhere(['<=','h.created_at',$now])->exists($this->db)) {
+                $source['world-carrot'][$node['id']]=$source['world-carrot-seed'][$node['id']]=true;
+            }
             if (NpcInfrastructure::role($node)!=='source') continue;
             foreach (WorldSources::options(Node::findOne($node['id'])) as $action) {
                 foreach ($action['output'] as $code=>$quantity) $source[$code][$node['id']]=true;
