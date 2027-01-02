@@ -177,8 +177,9 @@ final class CharacterAutomation
             // A meal repeat limit is not a ban on growing the next meal.
             // Never replace an available meal, recovery, rest or an existing job.
             if ($hungry && $schedule==='shift' && $stock && $member['username']==='bot'
-                && $food['hp']>15 && !$food['disorder_until']) {
-                $farm=$planner->plan((int)$member['starter_site_id'],$food,false,true);
+                && $food['hp']>15 && !$food['disorder_until']
+                && array_filter($food['foods'],static fn($f)=>$f['code']==='world-cooked-carrot' && !$f['repeat_remaining'])) {
+                $farm=$planner->plan((int)$member['starter_site_id'],$food,false,true,true);
                 if ($farm) return $farm;
             }
             if ($hungry) return ['waiting_food',null];

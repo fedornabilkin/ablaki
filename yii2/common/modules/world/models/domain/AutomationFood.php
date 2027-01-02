@@ -189,7 +189,7 @@ final class AutomationFood
             $food['revision'],$this->operation,$node,['unit_price'=>$offer['unit_price'],'starts_at'=>$window['starts_at'],'automatic'=>true]));
     }
 
-    public function plan(int $site, array $food, bool $maintainOnly = false, bool $farm = false): ?array
+    public function plan(int $site, array $food, bool $maintainOnly = false, bool $farm = false, bool $nextMeal = false): ?array
     {
         if ($journey = $this->current['journey'] ?? null) return ['travel', $journey['target_node_id'], $journey['arrives_at']];
         $profile = EconomyRuntime::current($this->db)['profile'];
@@ -197,7 +197,7 @@ final class AutomationFood
         foreach ($profile['recipes'] as $recipe) {
             if (isset($profile['items'][$recipe['output']]['restore_health'])) $ingredients += $recipe['ingredients'];
         }
-        $crops = (new Query())->select(['r.id','r.status','seed'=>'s.code','produce'=>'y.code','water'=>'w.code','r.water_quantity','r.seed_quantity','r.yield_quantity'])->from(['r'=>'world_crop_revision'])
+        $crops = (new Query())->select(['r.id','r.status','r.config_json','seed'=>'s.code','produce'=>'y.code','water'=>'w.code','r.water_quantity','r.seed_quantity','r.yield_quantity'])->from(['r'=>'world_crop_revision'])
             ->innerJoin(['s'=>'craft_item'], 's.id=r.seed_item_id')->innerJoin(['y'=>'craft_item'], 'y.id=r.yield_item_id')
             ->leftJoin(['w'=>'craft_item'],'w.id=r.water_item_id')->where(['y.code'=>array_merge(array_keys($ingredients),array_column($food['foods'],'code'))])
             ->orderBy(['r.id'=>SORT_DESC])->indexBy('id')->all($this->db);
@@ -274,6 +274,29 @@ final class AutomationFood
             }
             $empty = array_intersect_key($empty, $availableBeds);
             $crops = array_intersect_key($crops, $eligibleBeds);
+        }
+        if ($nextMeal) {
+            // Never leave an interrupted cooking trip, fetch anything, or spend
+            // the next seed on an unfunded planting during a meal cooldown.
+            if (!$this->production || !$farm || $wake || !empty($stock['world-carrot']) || empty($stock['world-carrot-seed'])) return null;
+            foreach ($crops as $crop) {
+                if ($crop['produce']!=='world-carrot' || $crop['seed']!=='world-carrot-seed'
+                    || $stock['world-carrot-seed']<$crop['seed_quantity']) continue;
+                $fees=json_decode($crop['config_json'],true)['fees']??[];
+                foreach ($empty as $bed=>$dug) {
+                    if (empty($eligibleBeds[$crop['id']][$bed])) continue;
+                    $account=(new \common\modules\world\modules\economy\models\domain\EconomyHierarchy($this->db))
+                        ->accounts($gardens[$bed][0])['budget']['id']??null;
+                    $cost=Money::parse('0');
+                    foreach (['dig'=>!$dug,'sow'=>true,'water'=>(bool)$crop['water'],'harvest'=>true] as $key=>$due)
+                        if ($due) $cost=$cost->add(Money::parse((string)($fees[$key]??'0')));
+                    if (!$account || (new \common\modules\world\modules\economy\models\domain\BudgetSpending($this->db))
+                        ->available((int)$account)->compare($cost)<0) continue;
+                    $result=$dug ? $this->tend('sow',$bed,['crop_revision_id'=>(int)$crop['id']]) : $this->tend('dig',$bed);
+                    if ($result) return $result;
+                }
+            }
+            return null;
         }
         // Keep the next planting viable when a harvest covers both seeds and a meal.
         $seedCost = $profile['recipes']['starter-carrot-seeds']['ingredients']['world-carrot'] ?? null;
