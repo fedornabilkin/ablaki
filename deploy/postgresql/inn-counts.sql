@@ -421,6 +421,17 @@ WITH RECURSIVE cfg AS (
  r.seed_quantity seeds
  FROM farm_cycles c JOIN world_crop_revision r ON r.id=c.crop_revision_id
  WHERE r.status='published' AND c.status='harvested'
+), verify_window AS (
+ SELECT extract(epoch FROM timestamptz '2027-01-02 05:59:22+00')::bigint a,
+        extract(epoch FROM timestamptz '2027-01-02 05:59:27+00')::bigint b
+), verify_trades AS (
+ SELECT t.id,t.kind,t.created_at,t.operation_id
+ FROM economy_transfer t CROSS JOIN verify_window z WHERE t.created_at BETWEEN z.a AND z.b
+), verify_stays AS (
+ SELECT s.operation_id,s.checked_in_at FROM world_inn_stay s CROSS JOIN verify_window z WHERE s.checked_in_at BETWEEN z.a AND z.b
+), verify_moves AS (
+ SELECT m.id,m.operation_id,m.created_at,d.code FROM inventory_movement m JOIN craft_item d ON m.item_id=d.id
+ CROSS JOIN verify_window z WHERE m.created_at BETWEEN z.a AND z.b
 ), metrics AS (
  SELECT 'players' k,count(*) v FROM actors WHERE NOT bot
  UNION ALL SELECT 'a4_accounts',count(*) FROM district_cover
@@ -524,6 +535,25 @@ WITH RECURSIVE cfg AS (
  UNION ALL SELECT 'entry_city_net',coalesce(sum(greatest(n.free-coalesce((SELECT sum(l.remaining_amount) FROM economy_funding_lot l WHERE l.budget_account_id=a.id AND l.remaining_amount>0),0),0)*10000),0)::bigint FROM npc_entry n JOIN world_npc_policy p ON p.city_node_id=n.id JOIN economy_subject s ON s.node_id=n.id JOIN economy_account a ON a.subject_id=s.id AND a.role='budget' AND a.currency='Cr' WHERE n.managed
  UNION ALL SELECT 'entry_refill_in_s',coalesce(max(greatest(f.last_refill_at+greatest(f.interval_seconds,3600)-:t,0)),0) FROM world_npc_funding f JOIN world_npc_policy p ON f.site_id=p.site_node_id WHERE f.enabled AND p.enabled=1 AND p.world_id=:w
  UNION ALL SELECT 'entry_sweep_in_s',coalesce(max(greatest(p.last_refill_at+p.refill_interval_seconds-:t,0)),0) FROM world_npc_policy p WHERE p.enabled=1 AND p.world_id=:w
+ UNION ALL SELECT 'verify_transfers',count(*) FROM verify_trades
+ UNION ALL SELECT 'verify_stays',count(*) FROM verify_stays
+ UNION ALL SELECT 'verify_inn_transfers',count(*) FROM verify_trades t JOIN verify_stays s USING(operation_id)
+ UNION ALL SELECT 'verify_builds',count(*) FROM world_build b CROSS JOIN verify_window z WHERE b.finished_at BETWEEN z.a AND z.b OR b.created_at BETWEEN z.a AND z.b
+ UNION ALL SELECT 'verify_build_work',count(*) FROM world_build_work b CROSS JOIN verify_window z WHERE b.accounted_at BETWEEN z.a AND z.b
+ UNION ALL SELECT 'verify_reserves',count(*) FROM world_starter_reserve s CROSS JOIN verify_window z WHERE s.updated_at BETWEEN z.a AND z.b
+ UNION ALL SELECT 'verify_holds',count(*) FROM economy_spending_commitment s CROSS JOIN verify_window z WHERE s.closed_at BETWEEN z.a AND z.b OR s.created_at BETWEEN z.a AND z.b
+ UNION ALL SELECT 'verify_moves',count(*) FROM verify_moves
+ UNION ALL SELECT 'verify_stock_moves',count(*) FROM verify_moves WHERE code IN ('classic-herb','classic-water')
+ UNION ALL SELECT 'verify_movements_second',coalesce(min(m.created_at)-min(z.a),-1) FROM verify_moves m CROSS JOIN verify_window z
+ UNION ALL SELECT 'verify_automation',count(*) FROM history h CROSS JOIN verify_window z WHERE h.created_at BETWEEN z.a AND z.b
+ UNION ALL SELECT 'verify_market_transfers',count(*) FROM verify_trades t WHERE EXISTS(SELECT FROM world_market_trade w WHERE w.operation_id=t.operation_id)
+ UNION ALL SELECT 'verify_operations',count(*) FROM game_operation o CROSS JOIN verify_window z WHERE o.created_at BETWEEN z.a AND z.b
+ UNION ALL SELECT 'verify_release_ops',count(*) FROM game_operation o CROSS JOIN verify_window z WHERE o.created_at BETWEEN z.a AND z.b AND o.type LIKE '%release%'
+ UNION ALL SELECT 'verify_worker_ops',count(*) FROM game_operation o CROSS JOIN verify_window z WHERE o.created_at BETWEEN z.a AND z.b AND (o.type LIKE '%automation%' OR o.type LIKE '%npc%' OR o.type LIKE '%system%')
+ UNION ALL SELECT 'verify_worker_moves',count(*) FROM verify_moves m JOIN game_operation o ON m.operation_id=o.id WHERE o.type LIKE '%automation%' OR o.type LIKE '%npc%' OR o.type LIKE '%system%'
+ UNION ALL SELECT 'verify_worker_payments',count(*) FROM verify_trades m JOIN game_operation o ON m.operation_id=o.id WHERE o.type LIKE '%automation%' OR o.type LIKE '%npc%' OR o.type LIKE '%system%'
+ UNION ALL SELECT 'entry_garden_refill',COALESCE(sum(t.amount*10000),0)::bigint FROM economy_transfer t JOIN economy_account a ON t.destination_account_id=a.id JOIN economy_subject e ON e.id=a.subject_id JOIN world_node n ON n.id=e.node_id WHERE n.code='npc-bot-garden' AND t.kind='npc_entry_funding' AND t.created_at>=:t-86400
+ UNION ALL SELECT 'shift_garden_revenue_units',coalesce(sum((allocation->>n.id::text)::numeric*10000),0)::bigint FROM starter_income CROSS JOIN world_node n WHERE n.code='npc-bot-garden'
  UNION ALL SELECT 'entry_grants_sum',coalesce(sum(t.amount*10000),0)::bigint FROM economy_transfer t WHERE t.kind='npc_entry_funding' AND t.created_at>=:t-86400
  UNION ALL SELECT 'entry_seed_cycle_'||h.kind,count(*) FROM history h JOIN actors a ON h.user_id=a.user_id WHERE a.bot AND h.kind IN ('gather','stock_seeds','make_seeds','sow','harvest','water','stock_kitchen') GROUP BY h.kind
  UNION ALL SELECT 'entry_cargo_open',count(*) FROM world_drying_cargo c WHERE c.active_root IS NOT NULL AND c.expires_at>:t
