@@ -7,8 +7,9 @@ base=${2:-}
 # Owner decision, 31 Dec 2026 16:59 MSK. Waives only the off-host copy
 # for this pair. The distinct receipt records approval time, never a backup.
 proof=${3:-}
+economy=owner-20270102-$expected_sha
 exception=owner-20261231-$expected_sha
-[[ $# -le 2 || ( $# -eq 3 && ( "$proof" =~ ^[1-9][0-9]{9}$ || "$proof" = "$exception" ) ) ]]
+[[ $# -le 2 || ( $# -eq 3 && ( "$proof" =~ ^[1-9][0-9]{9}$ || "$proof" = "$exception" || "$proof" = "$economy" ) ) ]]
 [[ "$expected_sha" =~ ^[a-f0-9]{40}$ && ( -z "$base" || "$base" =~ ^[a-f0-9]{40}$ ) ]]
 repo=/var/www/api.ablakin.ru
 cd "$repo"
@@ -37,7 +38,9 @@ for sentinel in yii2/api/runtime/.gitignore yii2/backend/runtime/.gitignore yii2
 done
 changes=$(git status --porcelain --untracked-files=no)
 [[ -z "$changes" || "$changes" = ' M docker-compose.yaml' ]]
-if [[ "$proof" = "$exception" ]]; then
+if [[ "$proof" = "$economy" ]]; then
+  git fetch origin feature/83-economy-production
+elif [[ "$proof" = "$exception" ]]; then
   git fetch origin feature/46-owner-release
 elif [[ -n "$proof" ]]; then
   git fetch origin feature/44-small-stages
@@ -79,6 +82,64 @@ fi
 if [[ -n "$changes" ]]; then
   # Never stash away the operator's production configuration.
   git diff --quiet "$actual" "$expected_sha" -- docker-compose.yaml
+fi
+# January 2 economy. This approval is for this application tree only, never a backup.
+economy_base=a46f1fd5124f1e36d0af498cc82df9cd4d30221e
+economy_game=437fa9baba6143d2c6b2d2fac88c42efc26ba300
+first=yii2/console/world-migrations/m270101_160000_canteen_lots.php
+if [[ "$proof" = "$economy" ]] || { git cat-file -e "$expected_sha:$first" 2>/dev/null &&
+    { ! git cat-file -e "${base:-$actual}:$first" 2>/dev/null || [[ "$actual" = "$economy_base" ]]; }; }; then
+  [[ "$base" = "$economy_base" && ( "$actual" = "$base" || "$actual" = "$expected_sha" ) ]]
+  [[ -z "$previous_lock" && ! -e "$control/paused" && ! -e "$control/world-release.pending" ]]
+  [[ "$(git show -s --format=%P "$expected_sha")" = "$economy_game" ]]
+  git diff --quiet "$economy_game" "$expected_sha" -- . ':!deploy/production-release.sh' ':!deploy/tests/economy-release.sh'
+  [[ -z "$proof" || ( "$proof" = "$economy" && "$actual" = "$base" ) ]]
+  python3 -B deploy/postgresql/environment.py verify-live "$actual"
+  [[ "$(df -Pk . | awk 'END{print $4}')" -ge 1048576 ]]
+  [[ "$(docker exec ablaki-pg-production df -Pk /var/lib/postgresql/data | awk 'END{print $4}')" -ge 1048576 ]]
+  for service in worker socket; do
+    [[ "$(docker inspect -f '{{.State.Running}}' "ablaki-world-$service-production")" = true ]]
+  done
+  docker-compose exec -T php service cron status </dev/null >/dev/null
+  [[ $(awk '/MemAvailable:/{print $2}' /proc/meminfo) -gt 122880 ]]
+  receipt="$control/economy-$expected_sha"
+  [[ ! -L "$receipt" ]]
+  economy_schema() {
+    git archive "$expected_sha" deploy/economy docs/reports/2027-01-02-economy-schema.sql \
+      yii2/console/world-migrations | docker-compose exec -T php sh -ec '
+        dir=$(mktemp -d)
+        trap '\''rm -rf -- "$dir"'\'' EXIT
+        tar -xf - -C "$dir"
+        php "$dir/deploy/economy/check.php" "$1"
+      ' sh "$1"
+  }
+  if [[ "$proof" = "$economy" ]]; then
+    [[ "$(date +%s)" -lt 1798923600 ]]
+    echo "Owner-approved economy release, 2 January. No new backup."
+    economy_schema apply
+    economy_schema verify
+    [[ "$(git rev-parse HEAD)" = "$base" ]]
+    if [[ ! -e "$receipt" ]]; then (umask 077; set -C; printf '%s\n' "$economy" > "$receipt"); fi
+    [[ "$(cat "$receipt")" = "$economy" ]]
+    echo 'Economy schema approved. Application unchanged.'
+    exit 0
+  fi
+  [[ -s "$receipt" && "$(cat "$receipt")" = "$economy" ]]
+  economy_schema verify
+  if [[ "$actual" = "$base" ]]; then
+    stage=$(mktemp -d)
+    git archive "$expected_sha" deploy/atlas-live.sh deploy/php-drain.sh | tar -xf - -C "$stage"
+    git archive "$base" yii2/common/{modules/world,services} yii2/console/{controllers,world-migrations,migrations} \
+      yii2/api/{config/main.php,controllers} yii2/backend/{controllers,views} | tar -xf - -C "$stage"
+    compose_checksum=$(sha256sum docker-compose.yaml | cut -d' ' -f1)
+    bash "$stage/deploy/atlas-live.sh" production "$expected_sha" "$base" "$stage" economy
+    [[ "$(git rev-parse HEAD)" = "$expected_sha" && "$(sha256sum docker-compose.yaml | cut -d' ' -f1)" = "$compose_checksum" ]]
+    rm -rf -- "$stage"
+  fi
+  python3 -B deploy/postgresql/environment.py verify-live "$expected_sha"
+  economy_schema verify
+  echo "Economy application active at $expected_sha"
+  exit 0
 fi
 # Exactly the reviewed channel and route migrations. Never enter the generic pause
 # path on a missing receipt, incorrect base, changed migration or failed verification.
