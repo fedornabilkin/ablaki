@@ -505,6 +505,21 @@ WHERE NOT EXISTS (
     SELECT FROM economy_transfer x WHERE x.destination_account_id=w.account AND x.id BETWEEN w.first_sale AND w.id
       AND NOT EXISTS (SELECT FROM economy_funding_lot l JOIN funded f ON f.lot=l.id WHERE l.transfer_id=x.id)
 )
+), water_since_shift AS (
+ SELECT CASE WHEN a.owner_user_id=p.bot_user_id AND b.owner_user_id=p.bot_user_id THEN 'internal'
+             WHEN a.owner_user_id=p.bot_user_id THEN 'out' ELSE 'in' END AS direction,
+        CASE WHEN m.reason='cultivation.water.consume' THEN 'garden'
+             WHEN m.reason='source:gather-water.output' THEN 'gather'
+             WHEN m.reason LIKE '%find%' THEN 'find'
+             WHEN m.reason LIKE '%ground%' THEN 'ground'
+             WHEN m.reason LIKE '%suppl%' THEN 'supply'
+             WHEN m.reason LIKE '%market%' THEN 'market'
+             ELSE 'other' END AS channel,
+        m.quantity
+ FROM inventory_movement m JOIN craft_item i ON i.id=m.item_id AND i.code='classic-water'
+ JOIN world_npc_policy p ON p.world_id=:w AND p.enabled=1
+ LEFT JOIN craft_storage a ON a.id=m.source_storage_id LEFT JOIN craft_storage b ON b.id=m.destination_storage_id
+ WHERE m.created_at>1798871760 AND m.created_at<=:t AND (a.owner_user_id=p.bot_user_id OR b.owner_user_id=p.bot_user_id)
 ), metrics AS (
  SELECT 'players' k,count(*) v FROM actors WHERE NOT bot
  UNION ALL SELECT 'a4_accounts',count(*) FROM district_cover
@@ -564,6 +579,10 @@ WHERE NOT EXISTS (
  UNION ALL SELECT 'operator_at_site',count(*) FROM bot_actions WHERE at_home
  UNION ALL SELECT 'operator_next_in_s',coalesce(max(greatest(0,due_at-:t)),0) FROM bot_actions
  UNION ALL SELECT 'operator_last_s',coalesce(max(greatest(0,:t-tick_at)),0) FROM bot_actions
+ UNION ALL SELECT 'current_watering_in_s',min(greatest(0,water_due_at-:t)) FROM farm_cycles WHERE closed_at IS NULL AND water_due_at IS NOT NULL
+ UNION ALL SELECT 'current_harvest_in_s',min(greatest(0,ready_at-:t)) FROM farm_cycles WHERE closed_at IS NULL
+ UNION ALL SELECT 'current_plot_yield',max((terms->>'yield_quantity')::int) FROM farm_cycles WHERE closed_at IS NULL
+ UNION ALL SELECT 'current_water_'||direction||'_'||channel,coalesce(sum(quantity),0)::bigint FROM water_since_shift GROUP BY direction,channel
  UNION ALL SELECT 'operator_dug',count(*) FROM world_bed b JOIN world_node n ON n.id=b.node_id JOIN world_npc_policy p ON p.bot_user_id=n.owner_user_id AND p.world_id=:w WHERE b.dug_at IS NOT NULL AND n.code='npc-bot-garden-bed'
  UNION ALL SELECT 'flow_sales',direct_sales FROM direct_proof
  UNION ALL SELECT 'flow_lots',matched_lots FROM direct_proof
