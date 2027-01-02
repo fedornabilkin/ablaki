@@ -12,7 +12,7 @@ final class CharacterAutomation
 {
     private const PERIOD = 30;
     public const JOB = 'world.automation.tick';
-    private const FOOD_ACTIONS = ['dig','sow','water','mulch','harvest','cancel','cook','make_seeds','fetch_harvest','buy_supplies','buy_meal','stock_kitchen','make_shovel'];
+    private const FOOD_ACTIONS = ['dig','sow','water','mulch','harvest','cancel','cook','make_seeds','fetch_harvest','buy_supplies','buy_meal','stock_kitchen','stock_seeds','make_shovel'];
     private const WITHOUT_TASK = ['idle','rest','lunch','waiting_food','food_recovery','crop_growing','waiting_materials','missing_tool','blocked'];
     // Travel, digging, sowing, harvesting and completed batches already publish their own domain events.
     private const CHRONICLE_ACTIONS = ['eating','buy_meal','buy_supplies','fetch_harvest','cook','make_seeds','make_shovel',
@@ -110,21 +110,25 @@ final class CharacterAutomation
         return $presence->step($user,$node,$current);
     }
 
-    private function dailySupplies(int $user,int $site): ?array
+    private function dailySupplies(int $user,int $site,bool $firstRoot=false): ?array
     {
         if (!$site || !NodeAvailability::activePath($this->db,$site)) return null;
         try {
-            return $this->db->transaction(function () use ($user,$site) {
+            return $this->db->transaction(function () use ($user,$site,$firstRoot) {
                 $current = (new WorldPresence($this->db))->current($user);
                 if (!empty($current['journey'])) return null;
-                $supply = Supplies::state($site,$user);
-                if (!($supply['gather_can_claim'] ?? $supply['gather_available'])) return null;
+                if ($firstRoot) {
+                    (new SupplyGrant($this->db))->plan($user,'gather',true);
+                } else {
+                    $supply = Supplies::state($site,$user);
+                    if (!($supply['gather_can_claim'] ?? $supply['gather_available'])) return null;
+                }
                 if ($current['node_id'] !== $site) {
                     $current = $this->move($user,$site);
                     if (!empty($current['journey'])) return ['supply_travel',['arrives_at'=>$current['journey']['arrives_at']]];
                 }
                 $op = self::operation($this->db,$user,$site);
-                $claim = Supplies::gather($site,$user,$op,true);
+                $claim = Supplies::gather($site,$user,$op,true,$firstRoot);
                 $facts = ['quantity'=>array_sum(array_column($claim['gathered_items'],'quantity'))];
                 foreach ($claim['gathered_items'] as $item) {
                     if (!isset($item['code'])) continue;
@@ -334,6 +338,10 @@ final class CharacterAutomation
             if ($until <= $now) $until = 0;
             [$schedule,$boundary] = $this->schedule($rules,$world,$now);
             $supply = $schedule === 'shift' && $member['username'] !== 'bot' ? $this->dailySupplies($user,(int)$member['starter_site_id']) : null;
+            if ($schedule==='shift' && $resident && empty($state['step_id']) && empty($state['job_node']) && empty($state['hire_id'])
+                && NpcFirstRoot::needed($db,$user,$world)) {
+                $supply=$this->dailySupplies($user,(int)$resident['site_node_id'],true);
+            }
             if ($supply) {
                 [$phase,$facts] = $supply;
                 $node = (int)$member['starter_site_id'];

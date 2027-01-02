@@ -27,9 +27,19 @@ use yii\db\Query;
         try {
             $store->move($bot,$seed,-1);
             (new NpcInfrastructure($db))->addCampFacilities($policy,$store->operationId);
+            economyCheck(!$roots() && !$seeds(),'maintenance cannot replace the original seed grant');
+            $action=$step();
+            for ($i=0;$action==='supply_travel' && $i<5;$i++) {
+                Clock::$at=$presence->current($bot)['journey']['arrives_at']+31;
+                $action=$step();
+            }
+            economyCheck($action==='gather' && $roots()===1 && !$seeds() && $free()==='2.0000' && !$menu()['offer'],
+                'only a first quota root can restart the empty garden: '.$action);
+            $store->move($bot,(new Query())->from('craft_item')->where(['code'=>'world-carrot'])->one($db),-1);
+            Clock::$at+=31;
             economyCheck($step()==='waiting_food' && !$seeds() && !$roots() && $free()==='2.0000' && !$menu()['offer'],
-                'no seed or root means no sowing, no replacement starter grant and no charge');
-        } finally { $empty->rollBack(); }
+                'after the single claim no seed or root means no sowing, no replacement starter grant and no charge');
+        } finally { Clock::$at=$now; $empty->rollBack(); }
         $phases=[]; $legs=[]; $from=null;
         for ($i=0;$i<30;$i++) {
             $phase=$step();

@@ -265,7 +265,30 @@ final class AutomationFood
         // Keep the next planting viable when a harvest covers both seeds and a meal.
         $seedCost = $profile['recipes']['starter-carrot-seeds']['ingredients']['world-carrot'] ?? null;
         $mealCost = $profile['recipes']['world-cooked-carrot']['ingredients']['world-carrot'] ?? null;
-        if ($empty && !$wake && $seedCost && $mealCost && empty($stock['world-carrot-seed']) && ($stock['world-carrot'] ?? 0) >= $seedCost+$mealCost
+        // After the first crop do not require a second, potentially unfunded,
+        // planting before making a packet available. Preserve one seed and a meal.
+        if ($farm && $this->production && !$wake && !empty($stock['world-carrot-seed'])) {
+            $offer=NpcFirstRoot::surplus($this->db,$this->user,$site,$bag);
+            if ($offer && $offer['origin'] && $result=$this->attempt('stock_seeds',$offer['node'],
+                fn()=>NpcFirstRoot::deliver($this->db,$this->user,$this->operation,$offer))) return $result;
+            if ($offer && !$offer['origin'] && $seedCost && $mealCost) {
+                $roots=(int)($stock['world-carrot']??0);
+                if ($roots===$seedCost && ($result=$this->cooking($site,$profile['recipes'],['world-carrot-seed'],$bag,$stock))) return $result;
+                if (!$roots) {
+                    $harvest=new GardenHarvest($this->db,$this->flags);
+                    foreach ($harvest->supplyLots($this->user,['world-carrot'],false) as $lot) {
+                        if ($lot['available']<$seedCost+$mealCost) continue;
+                        if ($result=$this->attempt('fetch_harvest',$lot['node_id'],
+                            fn()=>$harvest->withdraw($this->user,$lot['node_id'],$lot['id'],$seedCost,$this->operation))) return $result;
+                    }
+                }
+            }
+        }
+        // A single quota root is enough for the seed recipe. Never split the two
+        // roots already fetched for a meal, including when its fire is disabled.
+        $roots=(int)($stock['world-carrot']??0);
+        if ($empty && !$wake && $seedCost && $mealCost && empty($stock['world-carrot-seed'])
+            && ($roots >= $seedCost+$mealCost || ($this->production && $roots===$seedCost))
             && in_array('world-carrot-seed',array_column($crops,'seed'),true)) {
             if ($result = $this->cooking($site,$profile['recipes'],['world-carrot-seed'],$bag,$stock)) return $result;
         }

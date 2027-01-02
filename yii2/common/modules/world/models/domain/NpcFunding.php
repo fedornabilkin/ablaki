@@ -50,6 +50,13 @@ final class NpcFunding
         $spent = Money::parse($state['day_key'] === $day ? (string)$state['day_spent_cr'] : '0');
         $limit = Money::parse((string)$state['daily_limit_cr']);
         $remaining = $limit->compare($spent) > 0 ? $limit->subtract($spent) : Money::parse('0');
+        $city=(new EconomyHierarchy($this->db))->accounts((int)$policy['city_node_id'])['budget']['id']??null;
+        if ($city) {
+            $start=(new \DateTimeImmutable('@'.$now))->setTimezone(new \DateTimeZone('Europe/Moscow'))->setTime(0,0)->getTimestamp();
+            $entry=(new Query())->from('economy_transfer')->where(['source_account_id'=>$city,'kind'=>'npc_entry_funding'])
+                ->andWhere(['>=','created_at',$start])->sum('amount',$this->db);
+            $remaining=self::maximum(Money::parse('0'),$remaining->subtract(Money::parse((string)($entry?:'0'))));
+        }
         $eligible = Money::parse((string)$state['eligible_cr']);
         $wallet = Money::parse((string)((new Query())->select('credit')->from('persone')->where(['user_id'=>$policy['bot_user_id']])->scalar($this->db) ?: '0'));
         $allowed = self::maximum(Money::parse('0'),self::minimum($remaining, self::minimum($eligible, $wallet)));
@@ -62,18 +69,27 @@ final class NpcFunding
             $targets[] = ['id'=>(int)$node['id'], 'available'=>$spending->available((int)$account['id']),
                 'wage'=>Money::parse(NpcInfrastructure::role($node) === 'garden' ? (EconomyRuntime::current($this->db)['profile']['crop']['dig_wage_cr'] ?? '1.0000') : HiredExtraction::rates($place)['reward_cr'])];
         }
+        // The seller's actual eligible proceeds get first call on this same pool.
+        // A mini-store belongs to one source. A pooled sale is assigned only for
+        // an unambiguous local output. Tax and delivery never enter eligible_cr.
+        $priority=$allowed->isZero() ? [] : $this->priorities($policy,$nodes,(int)$state['last_refill_at'],$now);
         // One payable batch per source first, then equal shares of the remaining allowance.
         usort($targets, static fn($a,$b) => $a['available']->compare($b['available']) ?: $a['id'] <=> $b['id']);
-        foreach ([0,1] as $pass) foreach ($targets as $index => &$target) {
+        foreach ([-1,0,1] as $pass) foreach ($targets as $index => &$target) {
+            if ($pass===-1 && !isset($priority[$target['id']])) continue;
             $left = $allowed->subtract($total);
             if ($left->isZero()) break;
             $goal = $pass === 0 ? $target['wage'] : self::maximum($target['wage'], Money::parse((string)$state['target_cr']));
             if ($target['available']->compare($goal) >= 0) continue;
             $amount = self::minimum($goal->subtract($target['available']), $left);
+            if ($pass===-1) $amount=self::minimum($amount,$priority[$target['id']]);
             if ($pass === 0 && $amount->compare($goal->subtract($target['available'])) < 0) continue;
             if ($pass === 1) $amount = self::minimum($amount, $left->ratioFloor(1, count($targets)-$index));
             if ($amount->isZero()) continue;
             (new BudgetFunding($this->db))->contribute((int)$policy['bot_user_id'], $target['id'], $amount, 'Почасовое пополнение NPC из выручки', $operation);
+            if ($target['available']->compare($target['wage'])<0 && $target['available']->add($amount)->compare($target['wage'])>=0) {
+                WorkSlot::vacancy($target['id'],'revenue:'.$operation);
+            }
             $target['available'] = $target['available']->add($amount); $total = $total->add($amount);
             $allocations[$target['id']] = Money::parse($allocations[$target['id']] ?? '0')->add($amount)->decimal();
         }
@@ -87,6 +103,38 @@ final class NpcFunding
         $this->db->createCommand()->insert('world_npc_funding_run',$run)->execute();
         return $run;
     }
+    private function priorities(array $policy,array $nodes,int $after,int $now): array
+    {
+        $sales=(new Query())->from(['r'=>'world_npc_revenue'])
+            ->leftJoin(['n'=>'world_node'],'n.id=r.node_id')
+            ->where(['r.site_id'=>$policy['site_node_id']])->andWhere(['>','r.created_at',$after])
+            ->andWhere(['<=','r.created_at',$now]);
+        $direct=(clone $sales)->select(['origin'=>'n.parent_id','amount'=>'SUM(r.eligible_cr)'])
+            ->andWhere(['r.channel'=>'source','n.node_type'=>'CHEST','n.owner_user_id'=>$policy['bot_user_id']])
+            ->groupBy('n.parent_id')->all($this->db);
+        $result=[];
+        foreach ($direct as $row) $result[$row['origin']]=Money::parse((string)$row['amount']);
+        if (!$this->db->getTableSchema('world_market_trade')) return $result;
+        $trades=$sales->innerJoin(['t'=>'world_market_trade'],'t.operation_id=r.operation_id AND t.user_id=r.buyer_id')
+            ->innerJoin(['i'=>'craft_item'],'i.id=t.item_id')->andWhere(['r.channel'=>'market','t.direction'=>'buy'])
+            ->select(['i.code','amount'=>'SUM(r.eligible_cr)'])->groupBy('i.code')->all($this->db);
+        if (!$trades) return $result;
+        $source=[];
+        foreach ($nodes as $node) {
+            if (NpcInfrastructure::role($node)!=='source') continue;
+            foreach (WorldSources::options(Node::findOne($node['id'])) as $action) {
+                foreach ($action['output'] as $code=>$quantity) $source[$code][$node['id']]=true;
+            }
+        }
+        foreach ($trades as $row) {
+            $ids=$source[$row['code']]??[];
+            if (count($ids)!==1) continue;
+            $id=array_key_first($ids);
+            $result[$id]=($result[$id]??Money::parse('0'))->add(Money::parse((string)$row['amount']));
+        }
+        return $result;
+    }
+
     private static function minimum(Money $a, Money $b): Money { return $a->compare($b) < 0 ? $a : $b; }
     private static function maximum(Money $a, Money $b): Money { return $a->compare($b) > 0 ? $a : $b; }
 }

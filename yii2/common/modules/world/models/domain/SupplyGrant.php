@@ -12,7 +12,7 @@ class SupplyGrant
 {
     private $db;
     public function __construct(Connection $db) { $this->db = $db; }
-    public function plan(int $user, string $action): array
+    public function plan(int $user, string $action, bool $firstRoot = false): array
     {
         if (!in_array($action, ['starter', 'gather'], true)) throw new GameError('INVALID_ACTION', 'Неизвестный вид снабжения.', 422);
         $finite = $action === 'gather' ? (new FiniteSupplies($this->db))->state($user) : null;
@@ -28,6 +28,14 @@ class SupplyGrant
         $fixed = $action === 'gather' ? ($revision['profile']['daily']['fixed_items'] ?? []) : [];
         if ($quantities !== null) $quantities = $fixed + $quantities;
         if ($finite) { $quantities = []; foreach ($finite['items'] as $item) $quantities[$item['code']] = $item['quantity']; }
+        if ($firstRoot) {
+            if (!$finite || ($fixed['world-carrot']??null)!==1 || ($quantities['world-carrot']??null)!==1
+                || !NpcFirstRoot::needed($this->db,$user,(int)$finite['world_id'])) {
+                throw new GameError('SUPPLIES_UNAVAILABLE','Первый корень сейчас недоступен.',409);
+            }
+            // Keep the original fixed quantity, period, ordinal and event. No elixir or bundle.
+            $quantities=['world-carrot'=>1];
+        }
         $starter = $action === 'starter';
         $dose = \common\modules\world\domain\ConstructionTime::ELIXIR;
         if ($starter && $quantities !== null) $quantities[$dose] = 1;
@@ -63,10 +71,10 @@ class SupplyGrant
         if ($occupied > $active) throw new GameError('BACKPACK_FULL', 'Освободите активные ячейки рюкзака перед получением материалов.');
         return ['items' => $items, 'efficiency_bps' => $efficiency, 'period_started_at' => $finite ? $finite['period_started_at'] : ($action === 'gather' ? $period : null)];
     }
-    public function grant(CraftStorage $store, int $user, string $action, ?array $approved = null): string
+    public function grant(CraftStorage $store, int $user, string $action, ?array $approved = null, bool $firstRoot = false): string
     {
         if (!$this->db->getTransaction()) throw new \LogicException('Supply grant requires a transaction.');
-        $plan = $this->plan($user, $action);
+        $plan = $this->plan($user, $action, $firstRoot);
         if ($approved !== null && ($plan['items'] !== $approved['items'] || $plan['efficiency_bps'] !== $approved['efficiency_bps']
             || $plan['period_started_at'] !== $approved['period_started_at'])) throw new GameError('SUPPLIES_CHANGED', 'Набор материалов изменился. Повторите расчёт.');
         $total = 0;

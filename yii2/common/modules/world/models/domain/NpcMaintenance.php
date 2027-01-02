@@ -96,7 +96,8 @@ final class NpcMaintenance
         $funding = new NpcFunding($this->db);
         if ($funding->ready()) {
             if ($periodic) {
-                $funding->refill($policy, $nodes, $operation);
+                $refill=$funding->refill($policy, $nodes, $operation);
+                if (isset($refill['operation_id'])) (new NpcEntryWork($this->db))->open($policy,$nodes,$operation);
                 $shortfall = Money::parse('0');
                 foreach ($nodes as $node) if (NpcInfrastructure::role($node) === 'source') {
                     $accounts = (new EconomyHierarchy($this->db))->accounts((int)$node['id']);

@@ -75,6 +75,15 @@ final class HiredExtraction
         $accounts = (new EconomyHierarchy($db))->accounts((int)$node->id);
         if (!isset($accounts['budget'])) throw new GameError('BUDGET_UNAVAILABLE', 'Бюджет объекта ещё не подготовлен.');
         if (!$accepted && (new BudgetSpending($db))->available((int)$accounts['budget']['id'])->compare(Money::parse($rule['reward_cr'])) < 0) throw new GameError('INSUFFICIENT_WAGE_BUDGET', 'В бюджете объекта нет свободных средств на следующую партию.');
+        // New city-backed shifts only. Never strand a worker who already owns the reservation.
+        if (!$accepted && $definition && empty($definition['tools']) && (new Query())->from('economy_transfer')
+            ->where(['kind'=>'npc_entry_funding','destination_account_id'=>$accounts['budget']['id']])->exists($db)) {
+            $operator=new NpcInfrastructure($db);
+            if ($operator->managed($node->attributes,['source'])
+                && !(new NpcProductionStock($db,$operator->policy((int)$node->root_id)))->target((int)$node->id,$definition['output'])) {
+                throw new GameError('SOURCE_STOCK_FULL','Запас уже набран. Выберите другой ресурс или дождитесь расхода.',409);
+            }
+        }
         return ['storage' => $target, 'budget_id' => (int)$accounts['budget']['id'], 'reward_cr' => $rule['reward_cr']];
     }
     public static function capacity(array $definition, array $target): void
