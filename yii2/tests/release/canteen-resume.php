@@ -40,6 +40,43 @@ use yii\db\Query;
             economyCheck($step()==='waiting_food' && !$seeds() && !$roots() && $free()==='2.0000' && !$menu()['offer'],
                 'after the single claim no seed or root means no sowing, no replacement starter grant and no charge');
         } finally { Clock::$at=$now; $empty->rollBack(); }
+        // The last meal was cooked at the fire. A repeat limit and low health
+        // must not strand a funded operator there, nor allow a third meal.
+        $return=$db->beginTransaction();
+        try {
+            $db->createCommand()->update('world_player_health',['hp'=>15],['world_id'=>$world,'user_id'=>$bot])->execute();
+            $profile=\common\modules\world\models\domain\EconomyRuntime::current($db);
+            $carrotMeal='world-cooked-carrot';
+            $meal=static fn()=>array_column(\common\modules\world\models\domain\WorldFood::state($db,$bot)['foods'],null,'code')[$carrotMeal];
+            for ($i=0,$limit=$meal()['repeat_remaining'];$i<$limit;$i++) {
+                $db->createCommand()->insert('world_health_event',['world_id'=>$world,'user_id'=>$bot,
+                    'operation_id'=>\common\modules\world\models\domain\CharacterAutomation::operation($db,$bot),
+                    'hp_before'=>7,'hp_after'=>15,'kind'=>'food:'.$carrotMeal,'profile_id'=>$profile['id'],
+                    'created_at'=>$start-600+$i])->execute();
+            }
+            $position=['node_id'=>$fire,'seen_at'=>$start-600,'revision'=>5,'walk_world_id'=>null,'walk_arrives_at'=>null];
+            $db->createCommand()->upsert('world_presence',['user_id'=>$bot]+$position,$position)->execute();
+            $unfunded=$db->beginTransaction();
+            try {
+                $db->createCommand()->update('economy_account',['amount'=>new \yii\db\Expression('reserved+1.7837')],['id'=>$account])->execute();
+                economyCheck(!$meal()['repeat_remaining'] && $step()==='waiting_food' && $seeds()===1
+                    && !$presence->current($bot)['journey'],'no unfunded planting trip during the meal limit');
+            } finally { $unfunded->rollBack(); }
+            $route=[];
+            for ($i=0;$i<10;$i++) {
+                $action=$step();
+                $travel=$presence->current($bot)['journey'];
+                if ($travel) {
+                    economyCheck($seeds()===1 && $travel['arrives_at']>Clock::$at,'seed remains in the bag until the worker arrives');
+                    $route[]=$travel['target_node_id'];
+                }
+                if ($action==='sow') break;
+                Clock::$at=($travel['arrives_at']??Clock::$at)+31;
+            }
+            economyCheck($action==='sow' && !$seeds() && !$meal()['repeat_remaining']
+                && array_slice($route,0,2)===[$camp,$garden] && $free()==='2.0000',
+                'low health and meal cooldown allow a funded return from fire via camp and garden: '.$action);
+        } finally { Clock::$at=$now; $return->rollBack(); }
         $phases=[]; $legs=[]; $from=null;
         for ($i=0;$i<30;$i++) {
             $phase=$step();

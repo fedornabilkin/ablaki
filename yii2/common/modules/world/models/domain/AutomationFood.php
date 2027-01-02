@@ -59,14 +59,16 @@ final class AutomationFood
             return $walk($target);
         } catch (GameError $error) {
             $outbound = $phase === 'cook';
+            $bed = in_array($phase,['dig','sow','water','harvest','mulch','cancel'],true);
             $here = $this->current['node_id'];
-            if (!$here || $error->reason !== 'WALK_UNEXPLORED' || (!$outbound && $phase !== 'fetch_harvest')) throw $error;
-            // The same two gates apply in reverse when returning for seed stock.
+            if (!$here || $error->reason !== 'WALK_UNEXPLORED' || (!$outbound && !$bed && $phase !== 'fetch_harvest')) throw $error;
+            // Return from the kitchen via the real campsite entrance. The next
+            // tick checks the action and walks the remaining legs normally.
             $camp = (new Query())->select('garden.parent_id')->from(['garden'=>'world_node'])
                 ->innerJoin(['store'=>'world_node'], 'store.parent_id=garden.id')
                 ->innerJoin(['fire'=>'world_node'], 'fire.parent_id=garden.parent_id AND fire.root_id=garden.root_id')
                 ->where(['garden.code'=>'npc-bot-garden','garden.status'=>'active','store.status'=>'active',
-                    'store.node_type'=>'CHEST','fire.id'=>$outbound ? $target : $here,
+                    'store.node_type'=>$bed?'BED':'CHEST','fire.id'=>$outbound ? $target : $here,
                     'fire.status'=>'active','fire.code'=>'npc-bot-cookfire'])
                 ->andWhere($outbound ? ['or',['garden.id'=>$here],['store.id'=>$here]] : ['store.id'=>$target])
                 ->scalar($this->db);
@@ -189,6 +191,18 @@ final class AutomationFood
             $food['revision'],$this->operation,$node,['unit_price'=>$offer['unit_price'],'starts_at'=>$window['starts_at'],'automatic'=>true]));
     }
 
+    private function funded(array $crop,int $garden,bool $dug): bool
+    {
+        $account=(new \common\modules\world\modules\economy\models\domain\EconomyHierarchy($this->db))
+            ->accounts($garden)['budget']['id']??null;
+        $fees=json_decode($crop['config_json'],true)['fees']??[];
+        $cost=Money::parse('0');
+        foreach (['dig'=>!$dug,'sow'=>true,'water'=>(bool)$crop['water'],'harvest'=>true] as $key=>$due)
+            if ($due) $cost=$cost->add(Money::parse((string)($fees[$key]??'0')));
+        return $account && (new \common\modules\world\modules\economy\models\domain\BudgetSpending($this->db))
+            ->available((int)$account)->compare($cost)>=0;
+    }
+
     public function plan(int $site, array $food, bool $maintainOnly = false, bool $farm = false, bool $nextMeal = false): ?array
     {
         if ($journey = $this->current['journey'] ?? null) return ['travel', $journey['target_node_id'], $journey['arrives_at']];
@@ -264,11 +278,16 @@ final class AutomationFood
         $crops = array_filter($crops, static fn($crop) => $crop['status'] === 'published');
         $eligibleBeds = [];
         if ($this->production && $empty) {
+            // Other recipes can also request carrots. During the repeat window
+            // both those paths and the next-meal fallback must cover the cycle.
+            $repeat=$nextMeal || array_filter($food['foods'],
+                static fn($f)=>$f['code']==='world-cooked-carrot' && !$f['repeat_remaining']);
             $availableBeds = [];
             foreach ($crops as $id => $crop) {
                 $output = [$crop['produce'] => (int)$crop['yield_quantity']];
                 foreach ($gardens as $bed => [$garden, $shared]) {
                     if ($this->production->target($garden, $output, true, $shared) === null) continue;
+                    if ($repeat && $crop['produce']==='world-carrot' && !$this->funded($crop,$garden,$empty[$bed])) continue;
                     $eligibleBeds[$id][$bed] = $availableBeds[$bed] = true;
                 }
             }
@@ -282,16 +301,8 @@ final class AutomationFood
             foreach ($crops as $crop) {
                 if ($crop['produce']!=='world-carrot' || $crop['seed']!=='world-carrot-seed'
                     || $stock['world-carrot-seed']<$crop['seed_quantity']) continue;
-                $fees=json_decode($crop['config_json'],true)['fees']??[];
                 foreach ($empty as $bed=>$dug) {
                     if (empty($eligibleBeds[$crop['id']][$bed])) continue;
-                    $account=(new \common\modules\world\modules\economy\models\domain\EconomyHierarchy($this->db))
-                        ->accounts($gardens[$bed][0])['budget']['id']??null;
-                    $cost=Money::parse('0');
-                    foreach (['dig'=>!$dug,'sow'=>true,'water'=>(bool)$crop['water'],'harvest'=>true] as $key=>$due)
-                        if ($due) $cost=$cost->add(Money::parse((string)($fees[$key]??'0')));
-                    if (!$account || (new \common\modules\world\modules\economy\models\domain\BudgetSpending($this->db))
-                        ->available((int)$account)->compare($cost)<0) continue;
                     $result=$dug ? $this->tend('sow',$bed,['crop_revision_id'=>(int)$crop['id']]) : $this->tend('dig',$bed);
                     if ($result) return $result;
                 }
