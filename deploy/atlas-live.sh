@@ -7,6 +7,14 @@ sha=$2
 base=$3
 stage=$4
 change=${5:-atlas}
+# The economy switch also serves the prior application during checkout, with no data upgrade.
+if [[ "$change" = economy ]]; then
+  [[ "$target" = production && "$base" = a46f1fd5124f1e36d0af498cc82df9cd4d30221e ]]
+  change=paths
+  paths_base="$base"
+else
+  paths_base=f96bb72d6c600f32ca772ed0eb6e4dcf3579de4c
+fi
 [[ "$change" = atlas || "$change" = discard || "$change" = paths ]]
 [[ "$sha" =~ ^[0-9a-f]{40}$ && "$base" =~ ^[0-9a-f]{40}$ && -d "$stage" ]]
 case "$target" in
@@ -14,7 +22,7 @@ case "$target" in
     repo=/var/www/api.ablakin.ru; branch=master; port=2180
     [[ -e /proc/self/fd/8 ]]
     if [[ "$change" = paths ]]; then
-      [[ "$base" = f96bb72d6c600f32ca772ed0eb6e4dcf3579de4c ]]
+      [[ "$base" = "$paths_base" ]]
     elif [[ "$change" = discard ]]; then
       [[ "$base" = 1df11327ba03bb9350bbb328ad7abcf474d4bedd ]]
     else

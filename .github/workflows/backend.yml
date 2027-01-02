@@ -13,7 +13,7 @@ name: Backend CI and deployment
   workflow_dispatch:
     inputs:
       owner_release_sha:
-        description: '31 Dec only. Full SHA on feature/46-owner-release. Explicit owner exception, no external backup. Never a backup timestamp.'
+        description: '31 Dec or 2 Jan only. Full SHA of the corresponding owner-approved candidate. Explicit owner exception, no external backup. Never a backup timestamp.'
         type: string
         required: false
         default: ''
@@ -120,6 +120,58 @@ jobs:
           fi
           ssh "${options[@]}" -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" \
             "bash -s -- '$GITHUB_SHA' f96bb72d6c600f32ca772ed0eb6e4dcf3579de4c '$proof'" < deploy/production-release.sh
+  economy_schema:
+    name: Nine additive economy stages on the existing backend
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.target == 'production'
+      && github.ref == 'refs/heads/feature/83-economy-production' && inputs.owner_release_sha == github.sha
+      && !inputs.verified_backup_epoch && !inputs.production_audit && !inputs.checks_only && inputs.economy_test == 'skip'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    environment: production-backend
+    concurrency:
+      group: production-backend
+      cancel-in-progress: false
+    env:
+      OWNER_SHA: ${{ inputs.owner_release_sha }}
+      BACKUP: ${{ inputs.verified_backup_epoch }}
+      DEPLOY_HOST: ${{ secrets.BACKEND_DEPLOY_HOST }}
+      DEPLOY_PORT: ${{ secrets.BACKEND_DEPLOY_PORT }}
+      DEPLOY_USER: ${{ secrets.BACKEND_DEPLOY_USER }}
+      DEPLOY_SSH_KEY: ${{ secrets.BACKEND_DEPLOY_SSH_KEY }}
+      DEPLOY_KNOWN_HOSTS: ${{ secrets.BACKEND_DEPLOY_KNOWN_HOSTS }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Verify production baseline and successful candidate checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$OWNER_SHA" = "$GITHUB_SHA" && -z "$BACKUP" ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/master" --jq .sha)" = a46f1fd5124f1e36d0af498cc82df9cd4d30221e ]]
+          branch=feature%2F83-economy-production
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/backend.yml/runs?event=push&branch=$branch&head_sha=$GITHUB_SHA&status=success" \
+            --jq '.workflow_runs[0].id')
+          [[ "$run" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion=="success") | .name' | grep -Fx 'Checked production candidate a46f1fd5124f1e36d0af498cc82df9cd4d30221e'
+      - name: Apply verified ledger stages without switching code
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]
+          [[ "$DEPLOY_USER" =~ ^[a-z_][a-z0-9_-]*$ ]]
+          [[ "$DEPLOY_PORT" =~ ^[0-9]{1,5}$ ]]
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$DEPLOY_SSH_KEY" | tr -d '\r' > "$HOME/.ssh/deploy_key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" | tr -d '\r' > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/deploy_key" "$HOME/.ssh/known_hosts"
+          options=(-i "$HOME/.ssh/deploy_key" -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts")
+          proof="owner-20270102-$GITHUB_SHA"
+          ssh "${options[@]}" -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" \
+            "bash -s -- '$GITHUB_SHA' a46f1fd5124f1e36d0af498cc82df9cd4d30221e '$proof'" < deploy/production-release.sh
+      - name: Verify production availability with old code
+        run: bash deploy/public-check.sh production
   plan:
     name: Select checks from the last published release
     if: ${{ !inputs.production_audit && !inputs.verified_backup_epoch && !inputs.owner_release_sha }}
@@ -234,6 +286,7 @@ jobs:
           bash deploy/tests/production-release.sh
           php deploy/tests/staged-schema.php
           bash deploy/tests/staged-release.sh
+          bash deploy/tests/economy-release.sh
           python3 deploy/tests/world-socket-route.py
       - name: Run unit, HTTP, release API and minimum checks on PostgreSQL 16
         run: bash deploy/backend-checks.sh core
