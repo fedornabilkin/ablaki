@@ -266,6 +266,26 @@ SELECT jsonb_build_object(
  'hire_after',(SELECT min(source_after*10000)::bigint FROM settlement),
  'hire_finished',(SELECT max(closed_at) FROM settlement)
 ) || jsonb_build_object(
+ 'seed_water_at',(SELECT min(c.water_due_at) FROM bot b JOIN world_bed bd ON bd.garden_node_id=b.garden
+    JOIN world_crop_cycle c ON c.bed_id=bd.node_id AND c.owner_user_id=b.owner AND c.closed_at IS NULL),
+ 'seed_ready_at',(SELECT min(c.ready_at) FROM bot b JOIN world_bed bd ON bd.garden_node_id=b.garden
+    JOIN world_crop_cycle c ON c.bed_id=bd.node_id AND c.owner_user_id=b.owner AND c.closed_at IS NULL),
+ 'seed_verified_meal',(SELECT count(*) FROM bot b WHERE EXISTS (SELECT FROM world_health_event h
+    WHERE h.world_id=b.world_id AND h.user_id=b.owner AND h.kind='food:world-cooked-carrot')),
+ 'seed_bot_free',(SELECT coalesce(sum(greatest(0,i.item_quantity-coalesce((SELECT sum(r.quantity)
+    FROM inventory_reservation r WHERE r.inventory_id=i.id AND r.released_at IS NULL),0))),0)
+    FROM bot b JOIN craft_storage s ON s.owner_user_id=b.owner AND s.kind='backpack'
+    JOIN craft_inventory i ON i.storage_id=s.id AND i.user_id=b.owner AND i.item_quantity>0
+    JOIN craft_item d ON d.id=i.item_id AND d.code='world-carrot-seed'),
+ 'seed_source_active',(SELECT count(*) FROM bot b WHERE EXISTS (SELECT FROM world_supply_claim q
+    JOIN craft_item ci ON ci.id=q.item_id AND ci.code='world-carrot' WHERE q.world_id=b.world_id AND q.user_id=b.owner
+    AND q.created_at<(SELECT max(created_at) FROM harvest))),
+ 'seed_total_local_roots',(SELECT coalesce(sum(i.item_quantity),0) FROM bot b JOIN craft_storage s ON s.owner_user_id=b.owner
+    AND s.kind='stockpile' AND s.status='active' JOIN world_node n ON n.id=s.node_id AND n.owner_user_id=b.owner AND n.root_id=b.world_id
+    JOIN craft_inventory i ON i.storage_id=s.id AND i.user_id=b.owner AND i.item_quantity>0
+    JOIN craft_item d ON d.id=i.item_id AND d.code='world-carrot' WHERE n.node_type='CHEST' OR n.building_kind='warehouse'),
+ 'seed_cost',(SELECT (cfg#>>'{recipes,starter-carrot-seeds,ingredients,world-carrot}')::int FROM active_depot LIMIT 1),
+ 'seed_meal_cost',(SELECT (cfg#>>'{recipes,world-cooked-carrot,ingredients,world-carrot}')::int FROM active_depot LIMIT 1),
  'seed_snapshot',floor(extract(epoch from current_timestamp))::bigint,
  'seed_bot_bag',(SELECT coalesce(sum(i.item_quantity),0) FROM bot b JOIN craft_storage s ON s.owner_user_id=b.owner AND s.kind='backpack'
      JOIN craft_inventory i ON i.storage_id=s.id AND i.user_id=b.owner AND i.item_quantity>0 JOIN craft_item d ON d.id=i.item_id AND d.code='world-carrot-seed'),
