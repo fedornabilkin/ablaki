@@ -100,6 +100,47 @@ class ReleaseApi(unittest.TestCase):
         self.cli('migrate', 'm261106_120000_telegram_settings')
         self.assertEqual(config(), {'telegram': {'enabled': True}})
 
+    def test_m270102_181000_world_space_v1(self):
+        self.cli('migrate', 'm260927_100000_world_foundation')
+        self.cli('world')
+        self.cli('space-before')
+        self.cli('migrate', 'm260927_101000_game_commands', 'm260927_105000_economy_accounts')
+        self.cli('space-budget')
+        endpoint = '/v1/world/atlas?id=5'
+        version = 'm270102_181000_world_space_v1'
+        read = lambda: self.http('GET', endpoint + '&view=space', 200)
+        baseline = self.http('GET', endpoint, 200)
+        self.assertNotIn('space', baseline)
+        self.assertEqual(read()['space']['reason'], 'schema')
+        before = self.cli('space-state')
+        if environment['ABLAKIN_HTTP_TEST_DSN']:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                list(pool.map(lambda _: self.cli('migrate', version), range(2)))
+        else:
+            self.cli('migrate', version)
+        first = read()
+        self.assertEqual({k:v for k,v in first.items() if k != 'space'}, baseline)
+        frame = first['space']
+        self.assertEqual(frame['mode'], 'mapped')
+        self.assertEqual(len(frame['terrain']['heights_mm']), 121)
+        obj = frame['objects'][0]
+        self.assertEqual([obj['id'],obj['x_mm'],obj['z_mm']], [6,10010000,-50050000])
+        self.assertEqual(obj['entrances'], [{'side':'S','x_mm':10010000,'z_mm':-50045000}])
+        self.cli('migrate', version)
+        self.assertEqual(read(), first)
+        self.assertEqual(self.http('GET', endpoint, 200), baseline)
+        self.cli('space-rollback')
+        self.assertEqual(read()['space']['reason'], 'schema')
+        self.cli('migrate', version)
+        self.assertEqual(read(), first)
+        self.assertEqual(before, self.cli('space-state'))
+        self.cli('space-private')
+        private = read()
+        self.assertEqual(private['space']['objects'][0]['entrances'], [])
+        self.assertNotIn('owner_user_id', json.dumps(private))
+        self.cli('space-legacy')
+        self.assertEqual(read()['space']['reason'], 'region_scale')
+
     def test_m270102_030000_estate_receipts(self):
         for version in (None, 'm270102_030000_estate_receipts', 'm270102_030000_estate_receipts'):
             if version:

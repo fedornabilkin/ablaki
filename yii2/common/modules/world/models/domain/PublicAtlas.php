@@ -98,7 +98,7 @@ final class PublicAtlas
         return (new PublicWalks($this->db))->frame($this->placed($root), $id);
     }
 
-    public function page(?int $id, bool $stalls = false, bool $ground = false): array
+    public function page(?int $id, bool $stalls = false, bool $ground = false, bool $space = false): array
     {
         $root = Registry::worldId();
         $empty = ['path' => [], 'items' => [], 'cells' => []];
@@ -183,8 +183,10 @@ final class PublicAtlas
             return self::card($row, $kind,
                 (int)($counts[$id]['count'] ?? 0), in_array($id, $work));
         };
-        return ['path' => array_map($card, $path), 'items' => array_map($card, $items),
+        $page = ['path' => array_map($card, $path), 'items' => array_map($card, $items),
             'cells' => array_map(NodeCardView::cell(...), $cells), 'terrain' => WorldTerrain::focus($path)];
+        if ($space) $page['space'] = CampSpace::read($this->db,$path,$items,$aliases,$page);
+        return $page;
     }
 
     public static function card(array $row, ?string $kind, int $count, bool $working): array

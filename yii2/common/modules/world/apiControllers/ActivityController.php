@@ -58,7 +58,8 @@ class ActivityController extends CoreController
         if ($request->get('view') === 'figures') {
             return (new FinanceReadSnapshot(Yii::$app->db))->run(fn() => $atlas->figures($id));
         }
-        return (new FinanceReadSnapshot(Yii::$app->db))->run(fn() => $atlas->page($id, $request->get('view') === 'stalls', $request->get('view') === 'ground'));
+        return (new FinanceReadSnapshot(Yii::$app->db))->run(fn() => $atlas->page($id, $request->get('view') === 'stalls', $request->get('view') === 'ground',
+            $request->get('view') === 'space'));
     }
 
     public function actionChronicle(): array

@@ -16,6 +16,9 @@ $app = new yii\console\Application([
 ]);
 $db = $app->db;
 switch ($argv[1] ?? '') {
+    case 'space-before': case 'space-budget': case 'space-state': case 'space-private': case 'space-legacy': case 'space-rollback':
+        require __DIR__ . '/space-frame.php';
+        break;
     case 'http-user':
         $db->createCommand()->createTable('user', ['id' => 'integer PRIMARY KEY', 'auth_key' => 'text', 'email' => 'text',
             'confirmed_at' => 'integer', 'blocked_at' => 'integer', 'latest_activity' => 'timestamp',
