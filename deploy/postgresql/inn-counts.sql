@@ -29,7 +29,7 @@ WITH bot AS (
  JOIN craft_item i ON i.id=m.item_id AND i.code IN ('world-carrot','world-carrot-seed')
  JOIN craft_storage s ON s.id=m.source_storage_id AND s.owner_user_id=b.owner
  LEFT JOIN craft_storage d ON d.id=m.destination_storage_id AND d.owner_user_id=b.owner
-), sales AS (
+), warehouse_sales AS (
  SELECT r.operation_id,r.amount_cr,r.eligible_cr,t.id receipt,r.created_at
  FROM bot b JOIN world_npc_revenue r ON r.site_id=b.site AND r.buyer_id<>b.owner AND r.channel='warehouse'
  JOIN world_node n ON n.id=r.node_id AND n.owner_user_id=b.owner AND n.code='npc-bot-warehouse' AND n.parent_id=b.site
@@ -45,6 +45,48 @@ WITH bot AS (
    AND sum(m.quantity) FILTER (WHERE m.reason='harvest.sold' AND s.node_id=n.id AND s.owner_user_id=b.owner)>0
    AND sum(m.quantity) FILTER (WHERE m.reason='harvest.sold' AND s.node_id=n.id AND s.owner_user_id=b.owner)
      =sum(m.quantity) FILTER (WHERE m.reason='harvest.buy.output' AND d.owner_user_id=r.buyer_id))
+), active_depot AS (
+ SELECT b.*,s.id storage,pf.config_json::jsonb cfg
+ FROM bot b JOIN world_npc_policy p ON p.bot_user_id=b.owner AND p.site_node_id=b.site AND p.world_id=b.world_id AND p.enabled=1
+ JOIN "user" u ON u.id=b.owner AND u.username='bot'
+ JOIN world_node n ON n.parent_id=b.site AND n.owner_user_id=b.owner AND n.root_id=b.world_id
+    AND n.code='npc-bot-warehouse' AND n.building_kind='warehouse' AND n.visibility='public'
+    AND n.operational_status='active' AND n.status='active' AND n.settings_json::jsonb->'allow_sales'='true'::jsonb
+ JOIN world_node_closure branch ON branch.ancestor_id=p.city_node_id AND branch.descendant_id=n.id
+ JOIN craft_storage s ON s.node_id=n.id AND s.owner_user_id=b.owner AND s.kind='stockpile' AND s.status='active'
+ JOIN world_node c ON c.id=p.city_node_id AND c.node_type='SETTLEMENT' AND c.status='active' AND c.owner_user_id=b.owner
+ JOIN world_npc_market m ON m.city_id=c.id AND m.bot_user_id=b.owner
+ JOIN craft_storage ms ON ms.id=m.storage_id AND ms.kind='stockpile' AND ms.status='active' AND ms.owner_user_id=b.owner
+ JOIN world_node mn ON mn.id=ms.node_id AND mn.parent_id=c.id AND mn.owner_user_id=b.owner AND mn.node_type='BUILDING'
+    AND mn.root_id=b.world_id AND mn.building_kind='market' AND mn.status='active' AND mn.operational_status='active'
+ CROSS JOIN world_economy_current cur JOIN world_economy_profile pf ON pf.id=cur.profile_id
+ WHERE cur.id=1 AND pf.config_json::jsonb#>>'{crop,seed}'='world-carrot-seed' AND pf.config_json::jsonb->'market' IS NOT NULL
+ AND NOT EXISTS (SELECT FROM world_node_closure j JOIN world_node a ON a.id=j.ancestor_id
+    WHERE j.descendant_id=n.id AND (a.status<>'active' OR a.condition<1))
+), packets AS (
+ SELECT i.item_quantity-coalesce((SELECT sum(hold.quantity) FROM inventory_reservation hold WHERE hold.inventory_id=i.id AND hold.released_at IS NULL),0) q,
+     (cfg#>>'{items,world-carrot-seed,reference_price_cr}')::numeric*10000 base,
+     (cfg#>>'{market,city_bps}')::int city, (cfg#>>'{market,owner_bps}')::int owner_fee
+ FROM active_depot b JOIN craft_inventory i ON i.storage_id=b.storage AND i.user_id=b.owner AND i.item_quantity>0
+ JOIN craft_item d ON d.id=i.item_id AND d.active=1 AND d.code='world-carrot-seed' AND d.kind='material' AND d.storage_kind='none'
+ JOIN craft_category cc ON cc.id=d.category_id JOIN world_harvest_lot l ON l.inventory_id=i.id AND l.price>0
+ WHERE (cfg#>>'{items,world-carrot-seed,reference_price_cr}')::numeric>0
+), market_sales AS (
+ SELECT r.operation_id,r.amount_cr,r.eligible_cr,t.id receipt,r.created_at
+ FROM bot b JOIN world_npc_revenue r ON r.site_id=b.site AND r.buyer_id<>b.owner AND r.channel='market'
+ JOIN world_market_trade mt ON mt.operation_id=r.operation_id AND mt.user_id=r.buyer_id AND mt.direction='buy'
+ JOIN craft_item ci ON ci.id=mt.item_id AND ci.code='world-carrot-seed'
+ JOIN economy_transfer t ON t.operation_id=r.operation_id AND t.kind='market_trade' AND t.source_user_id=r.buyer_id
+   AND t.destination_user_id=b.owner AND t.line_code='market-goods' AND t.amount>0
+ WHERE r.created_at>=(SELECT min(created_at) FROM harvest) AND mt.total_cr=mt.unit_price_cr*mt.quantity AND mt.burned_cr=0
+ AND r.amount_cr=(SELECT sum(x.amount) FROM economy_transfer x WHERE x.operation_id=t.operation_id AND x.kind=t.kind AND x.source_user_id=r.buyer_id AND x.destination_user_id=b.owner)
+ AND mt.total_cr=(SELECT sum(x.amount) FROM economy_transfer x WHERE x.operation_id=t.operation_id AND x.kind=t.kind AND x.source_user_id=r.buyer_id)
+ AND mt.quantity=(SELECT sum(m.quantity) FROM inventory_movement m JOIN active_depot ad ON ad.storage=m.source_storage_id
+   WHERE m.operation_id=t.operation_id AND m.reason='harvest.sold' AND m.item_id=ci.id AND m.destination_storage_id IS NULL)
+ AND mt.quantity=(SELECT sum(m.quantity) FROM inventory_movement m JOIN craft_storage dst ON dst.id=m.destination_storage_id
+   WHERE m.operation_id=t.operation_id AND m.reason='market.output' AND m.item_id=ci.id AND dst.owner_user_id=r.buyer_id)
+), sales AS (
+ SELECT * FROM warehouse_sales UNION ALL SELECT * FROM market_sales
 ), matches AS (
  SELECT s.*,f.operation_id transfer_op,f.created_at invested_at
  FROM sales s CROSS JOIN bot b
@@ -223,5 +265,17 @@ SELECT jsonb_build_object(
  'hire_returned',(SELECT sum((original_amount-amount)*10000)::bigint FROM settlement WHERE released_at IS NOT NULL AND remaining_amount=0),
  'hire_after',(SELECT min(source_after*10000)::bigint FROM settlement),
  'hire_finished',(SELECT max(closed_at) FROM settlement)
+) || jsonb_build_object(
+ 'seed_snapshot',floor(extract(epoch from current_timestamp))::bigint,
+ 'seed_bot_bag',(SELECT coalesce(sum(i.item_quantity),0) FROM bot b JOIN craft_storage s ON s.owner_user_id=b.owner AND s.kind='backpack'
+     JOIN craft_inventory i ON i.storage_id=s.id AND i.user_id=b.owner AND i.item_quantity>0 JOIN craft_item d ON d.id=i.item_id AND d.code='world-carrot-seed'),
+ 'seed_depot_enabled',(SELECT count(*) FROM active_depot),
+ 'seed_restricted',(SELECT coalesce((cfg#>>'{closed_test,restricted}')::boolean,true)::int FROM active_depot LIMIT 1),
+ 'seed_atlas_qty',(SELECT coalesce(sum(q),0) FROM packets WHERE q>0),
+ 'seed_atlas_price',(SELECT min(base+ceil(base*city/10000)+ceil(base*owner_fee/10000))::bigint FROM packets WHERE q>0),
+ 'seed_base',(SELECT min(base)::bigint FROM packets WHERE q>0),
+ 'seed_atlas_trades',(SELECT count(*) FROM market_sales),
+ 'seed_warehouse_trades',(SELECT count(*) FROM warehouse_sales),
+ 'seed_credited_units',(SELECT coalesce(sum(amount),0)*10000 FROM funded)::bigint
 );
 ROLLBACK;
