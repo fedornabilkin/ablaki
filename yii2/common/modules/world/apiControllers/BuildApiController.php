@@ -10,6 +10,30 @@ use Yii;
 
 class BuildApiController extends CoreController
 {
+    protected function verbs()
+    {
+        return ['estate'=>['GET'],'estate-action'=>['POST']]+parent::verbs();
+    }
+    public function actionEstate($id): array
+    {
+        $user=(int)Yii::$app->user->id;
+        $params=Yii::$app->request->queryParams;
+        $plan=new \common\modules\world\models\domain\EstatePlan(Yii::$app->db,$user,$this->id($id));
+        return $plan->panel(\common\modules\world\models\domain\BuildSite::point($params),
+            isset($params['home'])?$this->id($params['home']):null);
+    }
+    public function actionEstateAction($id): array
+    {
+        $params=Yii::$app->request->bodyParams;
+        if (!is_string($params['token']??null) || !preg_match('/^[a-f0-9]{64}$/D',$params['token'])
+            || !in_array($params['action']??null,['part','pause','resume'],true))
+            throw new \common\modules\world\support\GameError('ESTATE_INPUT','Обновите смету.',422);
+        $input=['node_id'=>$this->id($id),'home'=>isset($params['home'])?$this->id($params['home']):null,
+            'action'=>$params['action'],'token'=>$params['token'],'cell'=>\common\modules\world\models\domain\BuildSite::point($params)];
+        return $this->command('world.estate.'.$input['action'],$input,static function ($op) use ($input) {
+            return (new \common\modules\world\models\domain\EstatePlan(Yii::$app->db,(int)Yii::$app->user->id,$input['node_id']))->run($input,$op);
+        });
+    }
     public function actionActive(): array
     {
         return ['build' => (new \common\modules\world\models\domain\WorldPlayerRead(Yii::$app->db))->activeConstruction((int)Yii::$app->user->id)];

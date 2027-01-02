@@ -19,7 +19,7 @@ class Build extends Record
         Node::readable((int)$this->node_id, $user);
         return ['build' => $this->toArray(), 'work' => $this->getWork()->asArray()->all()];
     }
-    public static function begin(int $user, array $input, string $operation, bool $onboarding = false): self
+    public static function begin(int $user, array $input, string $operation, bool $onboarding = false, bool $byParts = false): self
     {
         self::requireTransaction();
         $name = WorldName::normalize($input['name'] ?? '');
@@ -41,7 +41,16 @@ class Build extends Record
         if ($budget->isNegative()) throw new GameError('INVALID_BUDGET', 'Бюджет не может быть отрицательным.', 422);
         $hold = null;
         BuildRequirements::check($user, (int)$parent->id, $template);
-        BuildMaterials::consume($user, $template->materials(), $operation, (int)$parent->id);
+        $materials = $template->materials();
+        if ($byParts) {
+            if (!$economyTerms || $template->code !== 'house' || !$budget->isZero() || $onboarding)
+                throw new \LogicException('Invalid phased house.');
+            $first = domain\EstateCost::split($economyTerms['price_cr'], $materials,
+                ['fee'=>'0','goods'=>[],'verified'=>false], [])['parts'][0];
+            $economyTerms['price_cr'] = $first['fee'];
+            $materials = $first['goods'];
+        }
+        BuildMaterials::consume($user, $materials, $operation, (int)$parent->id);
         if ($economyTerms) domain\EconomyPayments::charge(self::getDb(), $user, (int)$parent->id, Money::parse($economyTerms['price_cr']), (bool)($input['top_up'] ?? false), $operation, 'Постройка: ' . $template->name);
         $node = NodeFactory::create($template, $parent, $user, $name, 'build-' . $operation, $cell, 'constructing');
         $settings = json_decode($node->settings_json ?: '{}', true) ?: [];
@@ -60,9 +69,13 @@ class Build extends Record
         $seconds = ConstructionTime::seconds((int)$node->max_condition, $boosted);
         $build = new self(); $build->setAttributes(['node_id' => $node->id, 'parent_id' => $parent->id, 'owner_user_id' => $user,
             'required_seconds' => WorldTime::realSeconds($seconds, WorldTime::rate((int)$parent->root_id)), 'worked_seconds' => 0, 'labor_budget' => $budget->decimal(), 'commitment_id' => $hold,
-            'materials_json' => Json::encode((object)$template->materials()), 'status' => 'building', 'revision' => 1, 'created_at' => time()], false);
+            'materials_json' => Json::encode((object)$materials), 'status' => 'building', 'revision' => 1, 'created_at' => time()], false);
         if ($build->hasAttribute('active_node_id')) $build->active_node_id = $node->id;
         if (!$build->save(false)) throw new \RuntimeException('Build write failed.');
+        if ($byParts) {
+            $build->job_kind='house_parts';
+            if (!$build->save(false,['job_kind'])) throw new \RuntimeException('Paid project failed.');
+        }
         $build->publishActivity($operation, 'world.construction.started');
         $build->announceHiringIfOpen($operation);
         return $build;
@@ -112,6 +125,7 @@ class Build extends Record
     public function configure(int $user, ?string $name, string $budgetValue, string $operation, bool $topUp = false, ?string $expectedName = null): array
     {
         self::requireTransaction(); $this->assertOpen(); $node = $this->node; $node->requireOwner($user);
+        if (domain\EstateSeries::applies($this)) throw new GameError('ESTATE_SOLO','Поэтапное строительство ведёт сам владелец.',409);
         if ($expectedName !== null && $name !== null) $node->checkName($expectedName);
         $form = new BuildSettingsForm(); $form->setAttributes(['name'=>$name,'labor_budget'=>$budgetValue,'top_up'=>$topUp]);
         $validated = $form->input();
@@ -167,6 +181,10 @@ class Build extends Record
     public function finish(string $operation, bool $cancel = false, ?int $automationFinisher = null): void
     {
         self::requireTransaction(); $this->assertOpen();
+        if (domain\EstateSeries::applies($this)) {
+            if ($cancel) throw new GameError('ESTATE_PAUSE','Приостановите этап в карточке стоянки. Оплаченные части сохранятся.',409);
+            if (!domain\EstateSeries::finish($this,$operation)) return;
+        }
         if ($cancel) BuildClock::checkpoint($this, time());
         if (!$cancel && (int)$this->worked_seconds < (int)$this->required_seconds) return;
         if ($cancel && $this->isRepair() && $this->commitment_id
@@ -263,6 +281,10 @@ class Build extends Record
             $amount = (new \yii\db\Query())->select('amount')->from('economy_transfer')->where(['operation_id' => $match[1], 'kind' => 'mandatory_fee'])->scalar(self::getDb());
             $price = Money::parse($amount === false ? '0' : (string)$amount);
         }
+        if (domain\EstateSeries::applies($this)) {
+            $price = Money::parse('0');
+            foreach (domain\EstateSeries::rows($this) as $part) $price=$price->add(Money::parse((string)$part['price']));
+        }
         return ['finished_at' => (int)$this->finished_at, 'participants' => array_values($participants),
             'labor_budget_cr' => $budget->decimal(), 'paid_cr' => $paid->decimal(), 'released_cr' => $budget->subtract($paid)->decimal(),
             'object_price_cr' => $price->decimal(), 'spent_cr' => $price->add($paid)->decimal(),
@@ -276,6 +298,9 @@ class Build extends Record
             'minimum_labor_budget' => function () { return $this->minimumLaborBudget(); },
             'can_reduce_budget' => function () { return !$this->getWork()->andWhere(['<>', 'user_id', $this->owner_user_id])->andWhere(['or', ['ended_at' => null], ['>', 'seconds', 0]])->exists(); },
             'builder_limit' => function () { return $this->builderLimit(); },
+            'staged' => function () { return domain\EstateSeries::applies($this); },
+            'stage_ready' => function () { return domain\EstateSeries::canWork($this); },
+            'stage_end' => function () { return domain\EstateSeries::limit($this); },
             'job_kind' => function () { return $this->isRepair() ? 'repair' : 'construction'; },
             'initial_condition' => function () { return (int)$this->getAttribute('initial_condition'); },
             'max_condition' => function () { return (int)$this->node->max_condition; },

@@ -36,6 +36,8 @@ return array_merge([
     'GET v1/world/economy/storage/<id:\d+>' => 'world/economy-api/storage',
     'POST v1/world/economy/storage/<id:\d+>/expand-preview' => 'world/economy-api/storage-expand-preview',
     'POST v1/world/economy/storage/<id:\d+>/expand' => 'world/economy-api/storage-expand',
+    'GET v1/world/nodes/<id:\d+>/estate' => 'world/build-api/estate',
+    'POST v1/world/nodes/<id:\d+>/estate' => 'world/build-api/estate-action',
     'GET v1/world/builds' => 'world/build-api/index',
     'GET v1/world/builds/active' => 'world/build-api/active',
     'GET v1/world/builds/<id:\d+>' => 'world/build-api/view',
