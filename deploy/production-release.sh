@@ -85,7 +85,7 @@ if [[ -n "$changes" ]]; then
 fi
 # January 2 economy. This approval is for this application tree only, never a backup.
 economy_base=a46f1fd5124f1e36d0af498cc82df9cd4d30221e
-economy_game=437fa9baba6143d2c6b2d2fac88c42efc26ba300
+economy_game=926dbd503097810d1ecf4761f268503f7625e649
 first=yii2/console/world-migrations/m270101_160000_canteen_lots.php
 if [[ "$proof" = "$economy" ]] || { git cat-file -e "$expected_sha:$first" 2>/dev/null &&
     { ! git cat-file -e "${base:-$actual}:$first" 2>/dev/null || [[ "$actual" = "$economy_base" ]]; }; }; then
