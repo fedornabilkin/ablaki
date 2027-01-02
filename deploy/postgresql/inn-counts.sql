@@ -393,6 +393,11 @@ WITH RECURSIVE cfg AS (
  JOIN world_crop_revision r ON r.id=c.crop_revision_id JOIN craft_item i ON i.id=r.water_item_id AND i.code='classic-water'
  JOIN world_node n ON n.id=c.bed_id AND n.root_id=:w
  WHERE a.kind='water' AND a.created_at BETWEEN (SELECT since FROM horizon WHERE days=100) AND :t
+), farm_cycles AS (
+ SELECT c.*, c.terms_json::jsonb terms FROM world_crop_cycle c
+ JOIN world_npc_policy p ON c.owner_user_id=p.bot_user_id
+ JOIN world_node b ON b.id=c.bed_id AND b.root_id=p.world_id
+ WHERE p.enabled=1 AND p.world_id=:w AND c.planted_at BETWEEN :t-86400 AND :t
 ), metrics AS (
  SELECT 'players' k,count(*) v FROM actors WHERE NOT bot
  UNION ALL SELECT 'a4_accounts',count(*) FROM district_cover
@@ -412,6 +417,18 @@ WITH RECURSIVE cfg AS (
  UNION ALL SELECT 'a4_unprotected_nights',count(*) FROM world_health_event WHERE world_id=:w AND kind='unprotected_night' AND created_at BETWEEN (SELECT since FROM horizon WHERE days=100) AND :t
  UNION ALL SELECT 'a4_equipment_wear',coalesce(sum(greatest(0,durability_before-durability_after)),0)::bigint FROM craft_equipment_wear_history WHERE owner_user_id IN (SELECT user_id FROM district_households) AND created_at BETWEEN (SELECT since FROM horizon WHERE days=100) AND :t
  UNION ALL SELECT 'a4_damaged_sites',count(*) FROM world_node WHERE root_id=:w AND status='active' AND condition<max_condition
+ UNION ALL SELECT 'farm_cycles',count(*) FROM farm_cycles
+ UNION ALL SELECT 'farm_age',coalesce(max(:t-planted_at),0) FROM farm_cycles WHERE closed_at IS NULL
+ UNION ALL SELECT 'farm_duration',coalesce(max(ready_at-planted_at),0) FROM farm_cycles
+ UNION ALL SELECT 'farm_water_open',count(*) FROM farm_cycles WHERE closed_at IS NULL AND water_due_at IS NOT NULL
+ UNION ALL SELECT 'farm_overdue',count(*) FROM farm_cycles WHERE closed_at IS NULL AND water_due_at IS NOT NULL AND :t>=least(ready_at,water_due_at+(terms->>'water_window_seconds')::int)
+ UNION ALL SELECT 'farm_ripe',count(*) FROM farm_cycles WHERE closed_at IS NULL AND ready_at<=:t AND ready_at+(terms->>'harvest_window_seconds')::int>:t
+ UNION ALL SELECT 'farm_expired',count(*) FROM farm_cycles WHERE closed_at IS NULL AND ready_at+(terms->>'harvest_window_seconds')::int<=:t
+ UNION ALL SELECT 'farm_closed',count(*) FROM farm_cycles WHERE closed_at IS NOT NULL
+ UNION ALL SELECT 'farm_'||a.kind,count(*) FROM farm_cycles c JOIN world_crop_action a ON a.cycle_id=c.id
+  WHERE a.kind IN ('water','harvest','mulch','cancel','sow') GROUP BY a.kind
+ UNION ALL SELECT 'farm_pantry_water',coalesce(sum(i.item_quantity),0)::bigint FROM world_npc_policy p JOIN craft_inventory i ON i.user_id=p.bot_user_id JOIN craft_storage s ON s.id=i.storage_id AND s.kind='backpack' JOIN craft_item d ON d.id=i.item_id AND d.code='classic-water' WHERE p.enabled=1 AND p.world_id=:w AND i.item_quantity>0
+ UNION ALL SELECT 'farm_bag_seeds',coalesce(sum(i.item_quantity),0)::bigint FROM world_npc_policy p JOIN craft_inventory i ON i.user_id=p.bot_user_id JOIN craft_storage s ON s.id=i.storage_id AND s.kind='backpack' JOIN craft_item d ON d.id=i.item_id AND d.code='world-carrot-seed' WHERE p.enabled=1 AND p.world_id=:w AND i.item_quantity>0
  UNION ALL SELECT 'irrigation_events',count(*) FROM irrigation
  UNION ALL SELECT 'irrigation_debited',coalesce(sum(m.quantity),0)::bigint FROM irrigation c JOIN inventory_movement m
   ON m.operation_id=c.operation_id AND m.item_id=c.water_item_id
