@@ -48,6 +48,29 @@ class ReleaseController extends \yii\console\Controller
         ]);
     }
 
+    public function actionTestSpace(): int
+    {
+        $this->testGeographyContext();
+        $db = Yii::$app->db;
+        $version = 'm270102_181000_world_space_v1';
+        require_once dirname(__DIR__).'/world-migrations/'.$version.'.php';
+        $applied = $db->transaction(function () use ($db, $version) {
+            $db->createCommand("SET LOCAL lock_timeout='2s'")->execute();
+            $db->createCommand("SET LOCAL statement_timeout='5s'")->execute();
+            $db->createCommand('SELECT pg_advisory_xact_lock(270102,181000)')->queryScalar();
+            $pending = $this->pending();
+            if ($pending && $pending !== [$version]) throw new \RuntimeException('Unexpected spatial migration list.');
+            if ($pending) {
+                (new $version(['db'=>$db,'compact'=>true]))->safeUp();
+                $db->createCommand()->insert('{{%migration}}', ['version'=>$version,'apply_time'=>time()])->execute();
+            }
+            $db->createCommand('SELECT node_id, levels, x_mm, z_mm FROM world_space_v1 WHERE 1=0')->queryAll();
+            return (bool)$pending;
+        });
+        $this->output(['space_schema'=>true,'applied'=>$applied]);
+        return 0;
+    }
+
     public function actionTestEstate(): int
     {
         return $this->testFoodSchema('m270102_030000_estate_receipts', [

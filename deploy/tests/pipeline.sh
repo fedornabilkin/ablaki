@@ -288,6 +288,7 @@ case "$1" in
     if [[ -f yii2/console/world-migrations/m270101_180000_paid_root_units.php ]]; then printf 'yii2/console/world-migrations/m270101_180000_paid_root_units.php\0'; fi
     if [[ -f yii2/console/world-migrations/m270101_190000_dry_pantry.php ]]; then printf 'yii2/console/world-migrations/m270101_190000_dry_pantry.php\0'; fi
     if [[ -f yii2/console/world-migrations/m270101_200000_canteen_reserve.php ]]; then printf 'yii2/console/world-migrations/m270101_200000_canteen_reserve.php\0'; fi
+    if [[ -f yii2/console/world-migrations/m270102_181000_world_space_v1.php ]]; then printf 'yii2/console/world-migrations/m270102_181000_world_space_v1.php\0'; fi
     if [[ -f yii2/console/world-migrations/m270102_030000_estate_receipts.php ]]; then printf 'yii2/console/world-migrations/m270102_030000_estate_receipts.php\0'; fi
     if [[ -f yii2/console/world-migrations/m270102_020000_district_aid.php ]]; then printf 'yii2/console/world-migrations/m270102_020000_district_aid.php\0'; fi
     if [[ -f yii2/console/world-migrations/m270102_010000_district_freight.php ]]; then printf 'yii2/console/world-migrations/m270102_010000_district_freight.php\0'; fi
@@ -338,6 +339,7 @@ case "$*" in
   *'release/test-canteen-trip') [[ "$TEST_WORLD_FAIL" != haul_error ]] ;;
   *'release/test-pantry') [[ "$TEST_WORLD_FAIL" != pantry_error ]] ;;
   *'release/test-reserve') [[ "$TEST_WORLD_FAIL" != reserve_error ]] ;;
+  *'release/test-space') [[ "$TEST_WORLD_FAIL" != space_error ]] ;;
   *'release/test-estate') [[ "$TEST_WORLD_FAIL" != estate_error ]] ;;
   *'release/test-aid') [[ "$TEST_WORLD_FAIL" != aid_error ]] ;;
   *'release/test-freight') [[ "$TEST_WORLD_FAIL" != freight_error ]] ;;
@@ -347,7 +349,7 @@ case "$*" in
   *'release/test-discard') [[ "$TEST_WORLD_FAIL" != discard_error ]] ;;
   *'release/test-camp-survey') [[ "$TEST_WORLD_FAIL" != survey_error ]] ;;
   *'release/test-state')
-    [[ "$TEST_WORLD_FAIL" != state && "$TEST_WORLD_FAIL" != estate_unready && "$TEST_WORLD_FAIL" != aid_unready && "$TEST_WORLD_FAIL" != freight_unready && "$TEST_WORLD_FAIL" != cargo_unready && "$TEST_WORLD_FAIL" != reserve_unready && "$TEST_WORLD_FAIL" != pantry_unready && "$TEST_WORLD_FAIL" != haul_unready && "$TEST_WORLD_FAIL" != canteen_unready && "$TEST_WORLD_FAIL" != walkpath_unready && "$TEST_WORLD_FAIL" != discard_unready && "$TEST_WORLD_FAIL" != survey_unready && "$TEST_WORLD_FAIL" != grants_unready && "$TEST_WORLD_FAIL" != catalog_unready ]] || exit 2
+    [[ "$TEST_WORLD_FAIL" != state && "$TEST_WORLD_FAIL" != space_unready && "$TEST_WORLD_FAIL" != estate_unready && "$TEST_WORLD_FAIL" != aid_unready && "$TEST_WORLD_FAIL" != freight_unready && "$TEST_WORLD_FAIL" != cargo_unready && "$TEST_WORLD_FAIL" != reserve_unready && "$TEST_WORLD_FAIL" != pantry_unready && "$TEST_WORLD_FAIL" != haul_unready && "$TEST_WORLD_FAIL" != canteen_unready && "$TEST_WORLD_FAIL" != walkpath_unready && "$TEST_WORLD_FAIL" != discard_unready && "$TEST_WORLD_FAIL" != survey_unready && "$TEST_WORLD_FAIL" != grants_unready && "$TEST_WORLD_FAIL" != catalog_unready ]] || exit 2
     echo '{"ready":true,"schema":44,"profile":5}' ;;
   *'release/test-install')
     [[ -e "$TEST_DEPLOY_ROOT/world-activation.pending" ]]
@@ -389,7 +391,7 @@ done
 MOCK
 chmod +x "$test_root/world-bin/"*
 export PATH="$test_root/world-bin:$PATH"
-for scenario in cold warm grants_ok grants_unready grants_changed grants_failed estate_ok estate_changed estate_error estate_unready aid_ok aid_changed aid_error aid_unready freight_ok freight_changed freight_error freight_unready cargo_ok cargo_changed cargo_error cargo_unready reserve_ok reserve_changed reserve_error reserve_unready pantry_ok pantry_changed pantry_error pantry_unready haul_ok haul_changed haul_error haul_unready canteen_ok canteen_changed canteen_error canteen_unready walkpath_ok walkpath_changed walkpath_error walkpath_unready discard_ok discard_changed discard_error discard_unready survey_ok survey_changed survey_error survey_unready relief relief_cold resume catalog_verified catalog_unready catalog_pending catalog_telegram_error catalog_changed changed profile_changed setup handlers worker label lock state profile npc http vendor_patch vendor_changed; do
+for scenario in cold warm grants_ok grants_unready grants_changed grants_failed space_ok space_changed space_error space_unready estate_ok estate_changed estate_error estate_unready aid_ok aid_changed aid_error aid_unready freight_ok freight_changed freight_error freight_unready cargo_ok cargo_changed cargo_error cargo_unready reserve_ok reserve_changed reserve_error reserve_unready pantry_ok pantry_changed pantry_error pantry_unready haul_ok haul_changed haul_error haul_unready canteen_ok canteen_changed canteen_error canteen_unready walkpath_ok walkpath_changed walkpath_error walkpath_unready discard_ok discard_changed discard_error discard_unready survey_ok survey_changed survey_error survey_unready relief relief_cold resume catalog_verified catalog_unready catalog_pending catalog_telegram_error catalog_changed changed profile_changed setup handlers worker label lock state profile npc http vendor_patch vendor_changed; do
   TEST_WORLD_FAIL=$scenario
   TEST_REPO="$test_root/world-$scenario/repo"
   TEST_DEPLOY_ROOT="$test_root/world-$scenario/deploy"
@@ -426,6 +428,10 @@ for scenario in cold warm grants_ok grants_unready grants_changed grants_failed 
       mkdir -p "$TEST_DEPLOY_ROOT/postgresql16" "$TEST_REPO/yii2/console/world-migrations"
       touch "$TEST_DEPLOY_ROOT/postgresql16/active" "$TEST_REPO/yii2/console/world-migrations/m270101_200000_canteen_reserve.php"
       if [[ "$scenario" = reserve_changed ]]; then echo changed >> "$TEST_REPO/.installer"; fi ;;
+    space_*)
+      mkdir -p "$TEST_DEPLOY_ROOT/postgresql16" "$TEST_REPO/yii2/console/world-migrations"
+      touch "$TEST_DEPLOY_ROOT/postgresql16/active" "$TEST_REPO/yii2/console/world-migrations/m270102_181000_world_space_v1.php"
+      if [[ "$scenario" = space_changed ]]; then echo changed >> "$TEST_REPO/.installer"; fi ;;
     estate_*)
       mkdir -p "$TEST_DEPLOY_ROOT/postgresql16" "$TEST_REPO/yii2/console/world-migrations"
       touch "$TEST_DEPLOY_ROOT/postgresql16/active" "$TEST_REPO/yii2/console/world-migrations/m270102_030000_estate_receipts.php"
@@ -481,6 +487,7 @@ for scenario in cold warm grants_ok grants_unready grants_changed grants_failed 
   if [[ "$scenario" = haul_* ]]; then base=3bd6921d01bc230b02d2142bd928f01f995c5bed; fi
   if [[ "$scenario" = pantry_* ]]; then base=a8f896afc3fbf9f197ee2610e72d8d6c8858d08e; fi
   if [[ "$scenario" = reserve_* ]]; then base=d76229d2c95cf61970142fc309eb07bc3cf1691f; fi
+  if [[ "$scenario" = space_* ]]; then base=9ff554ea3adae5d236f16f4059ac09f8a7b1fae1; fi
   if [[ "$scenario" = estate_* ]]; then base=0e57ef2e15a9a05cc70c3e8ef40f28b0b36b70b1; fi
   if [[ "$scenario" = aid_* ]]; then base=d13eb5bd756ced89070bb2e81b6b680cef4bc5fa; fi
   if [[ "$scenario" = freight_* ]]; then base=4628a60aefd25ee4610fdfd96525026e0af0ba48; fi
@@ -533,6 +540,21 @@ for scenario in cold warm grants_ok grants_unready grants_changed grants_failed 
         ! grep -q 'release/test-reserve' "$TEST_LOG"
       else
         [[ "$(grep -c 'release/test-reserve' "$TEST_LOG")" = 1 ]]
+      fi
+      cmp "$TEST_REPO/.env" "$TEST_REPO/env-before"
+      ! grep -Eq 'release/test-install|compose stop|docker stop|release/test-terrain|release/test-worker' "$TEST_LOG" ;;
+    space_*)
+      ! grep -Eq 'release/test-profile|release/test-npc' "$TEST_LOG"
+      if [[ "$scenario" = space_ok ]]; then
+        [[ "$status" = 0 ]]
+        grep -q 'READY ' "$TEST_REPO/output.log"
+      else
+        [[ "$status" != 0 && ! -e "$TEST_DEPLOY_ROOT/world-activation.pending" ]]
+      fi
+      if [[ "$scenario" = space_changed ]]; then
+        ! grep -q 'release/test-space' "$TEST_LOG"
+      else
+        [[ "$(grep -c 'release/test-space' "$TEST_LOG")" = 1 ]]
       fi
       cmp "$TEST_REPO/.env" "$TEST_REPO/env-before"
       ! grep -Eq 'release/test-install|compose stop|docker stop|release/test-terrain|release/test-worker' "$TEST_LOG" ;;

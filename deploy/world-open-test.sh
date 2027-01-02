@@ -86,6 +86,19 @@ fi
 # Reject other installer changes and never fall through to a full installation on failure.
 camp_upgrade=false
 # On an existing test installation only the reviewed additive DDL may run.
+space_upgrade=false
+if [[ "${3:-}" = 9ff554ea3adae5d236f16f4059ac09f8a7b1fae1 ]]; then
+  [[ "$world" = true && -f "$deploy_root/postgresql16/active" && ! -e "$pending" && -f "$marker" && -z "${TEST_PREVIOUS_LOCK:-}" ]]
+  grep -Fxq 'WORLD_SOCKET_WAKE_HOST=world-socket' .env
+  previous=$(printf '%s\n' "$inputs" | grep -vF '  yii2/console/world-migrations/m270102_181000_world_space_v1.php' | sha256sum | cut -d' ' -f1)
+  [[ "$(cat "$marker")" = "$previous" || "$(cat "$marker")" = "$fingerprint" ]]
+  [[ "$profile_mode" != publish ]]
+  if [[ -f "$profile_marker" ]]; then
+    [[ "$(cat "$profile_marker")" = "$(sha256sum yii2/common/modules/world/data/economy/closed-test-v1.json | cut -d' ' -f1)" ]]
+  fi
+  space_upgrade=true
+  cli release/test-space
+fi
 estate_upgrade=false
 if [[ "${3:-}" = 0e57ef2e15a9a05cc70c3e8ef40f28b0b36b70b1 ]]; then
   [[ "$world" = true && -f "$deploy_root/postgresql16/active" && ! -e "$pending" && -f "$marker" && -z "${TEST_PREVIOUS_LOCK:-}" ]]
@@ -188,8 +201,8 @@ if [[ ! -e "$pending" && -f "$marker" && ( "$(cat "$marker")" = "$fingerprint" |
   setup=false
   printf '[test-release] Installation already current; no seed, backfill or application stop\n'
 fi
-if [[ ( "$haul_upgrade" = true || "$pantry_upgrade" = true || "$estate_upgrade" = true || "$aid_upgrade" = true || "$freight_upgrade" = true || "$cargo_upgrade" = true || "$reserve_upgrade" = true ) && "$setup" != false ]]; then
-  echo '::error::Canteen upgrade requires a healthy test installation'
+if [[ ( "$space_upgrade" = true || "$haul_upgrade" = true || "$pantry_upgrade" = true || "$estate_upgrade" = true || "$aid_upgrade" = true || "$freight_upgrade" = true || "$cargo_upgrade" = true || "$reserve_upgrade" = true ) && "$setup" != false ]]; then
+  echo '::error::Incremental upgrade requires a healthy test installation'
   exit 1
 fi
 if [[ "$canteen_upgrade" = true && "$setup" != false ]]; then
@@ -250,7 +263,9 @@ if [[ "$setup" = true && "$resume_checked" = false ]]; then
   done
   cli release/test-install
 fi
-if [[ "$world" = true ]]; then
+# The space transition checks live state above and below. Do not invoke
+# installers for achievements, profiles or NPC infrastructure on this release.
+if [[ "$world" = true && "$space_upgrade" = false ]]; then
   profile_hash=$(sha256sum yii2/common/modules/world/data/economy/closed-test-v1.json | cut -d' ' -f1)
   apply=0
   if [[ "$profile_mode" = publish || ( "$profile_mode" = changed && -f "$profile_marker" && "$(cat "$profile_marker")" != "$profile_hash" ) ]]; then apply=1; fi
