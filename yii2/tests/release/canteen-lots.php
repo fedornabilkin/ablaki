@@ -81,6 +81,22 @@ use yii\db\Query;
         try { $buy($key); economyCheck(!$holds->exists($db),"no unfunded delivery at the expense of working capital"); } finally { $abort->rollBack(); }
         economyCheck($wallet()===$balance && $menu()['servings']['available']===1,'cancelled transaction restores portion and wallet');
         $db->createCommand()->update('economy_account',['amount'=>'200.0000'],['id'=>$id])->execute();
+        $check=$db->beginTransaction();
+        try {
+            require_once $yiiRoot.'/console/world-migrations/m270101_200000_canteen_reserve.php';
+            (new m270101_200000_canteen_reserve(['db'=>$db,'compact'=>true]))->up();
+            $db->schema->refresh();
+            $db->createCommand()->update('economy_account',['amount'=>'1000.0000'],['id'=>$id])->execute();
+            $entry=(new Query())->from('world_reserve_entry');
+            $one=$buy($key);
+            $row=$entry->one($db);
+            $receipt=$lots->one($db);
+            \common\modules\world\models\domain\CanteenFund::open($db,NpcCanteen::place($db))
+                ->fund((int)$receipt['transfer_id'],$receipt['sale_op']);
+            economyCheck($one===$buy($key) && $wallet()===$balance-8 && $reserved()===1.572
+                && (int)$entry->count('*',$db)===1 && (float)$row['liquid']===0.072
+                && (int)$row['transfer_id']===(int)$receipt['transfer_id'],'one net receipt funds separate freight and district holds, no replay');
+        } finally { $check->rollBack(); $db->schema->refresh(); }
         $paid=$buy($key);
         $receipt=$lots->one($db);
         economyCheck($buy($key)===$paid && $wallet()===$balance-8 && !$menu()['offer'] && (int)$receipt['remaining']===0
@@ -90,6 +106,7 @@ use yii\db\Query;
         $hold=$holds->one($db);
         economyCheck((int)$holds->count('*',$db)===1 && (int)$hold['source_transfer']===(int)$receipt['transfer_id']
             && $reserved()===1.5 && $reserved()<=(float)$receipt['net_cr'],'one delivery hold from a new sale without charging the customer again');
+        require __DIR__."/canteen-reserve.php";
         Clock::$at=(int)$hold['expires_game_at'];
         $supply=new CanteenSupply($db);
         $supply->expire($world); $supply->expire($world);

@@ -283,7 +283,7 @@ class TreasuryLedger
     /** Authorised market purchase, committed with the inventory movement by CommandBus. */
     public function receivePersonalPayment(int $user, int $recipientNode, Money $amount, string $operation, string $purpose, string $kind = 'crop_purchase'): int
     {
-        if (!in_array($kind, ['crop_purchase', 'market_trade', 'meal_purchase', 'elixir_purchase', 'inn_purchase'], true)) throw new \LogicException('Invalid personal receipt kind.');
+        if (!in_array($kind, ['crop_purchase', 'market_trade', 'meal_purchase', 'elixir_purchase', 'inn_purchase', 'reserve_return'], true)) throw new \LogicException('Invalid personal receipt kind.');
         $this->writable();
         if ($amount->isNegative() || $amount->isZero()) throw new \LogicException('Positive payment required.');
         $accounts = (new EconomyHierarchy($this->db))->accounts($recipientNode);
@@ -292,9 +292,11 @@ class TreasuryLedger
         $next = $this->money($account['amount'])->add($amount);
         $wallet = (new \common\services\user\CreditLedger($this->db))->changeExact($user, Money::parse('0')->subtract($amount)->decimal(), $kind, $purpose);
         $this->balance((int)$account['id'], $next, $this->money($account['reserved']));
-        $this->db->createCommand()->insert('economy_transfer', ['operation_id' => $operation, 'line_code' => match ($kind) { 'inn_purchase' => 'inn-purchase', 'meal_purchase' => 'meal-purchase', 'elixir_purchase' => 'elixir-purchase', default => 'harvest-purchase' }, 'kind' => $kind, 'source_user_id' => $user, 'source_account_id' => null,
+        $this->db->createCommand()->insert('economy_transfer', ['operation_id' => $operation, 'line_code' => match ($kind) { 'reserve_return' => 'reserve-return', 'inn_purchase' => 'inn-purchase', 'meal_purchase' => 'meal-purchase', 'elixir_purchase' => 'elixir-purchase', default => 'harvest-purchase' }, 'kind' => $kind, 'source_user_id' => $user, 'source_account_id' => null,
             'destination_account_id' => $account['id'], 'amount' => $amount->decimal(), 'source_after' => $wallet, 'destination_after' => $next->decimal(), 'purpose' => $purpose, 'created_at' => time()])->execute();
         $transfer = (int)$this->db->getLastInsertID();
+        // Return of a documented advance, not a new sale or a distribution base.
+        if ($kind === "reserve_return" && $unified) return $transfer;
         if ($unified) $this->distribute($recipientNode, $amount, $operation, $transfer);
         else $this->receipt((int)$account['id'], $transfer, $amount, $this->published($recipientNode), time());
         return $transfer;

@@ -8,6 +8,7 @@ use common\modules\world\models\domain\WorldGoals;
 use common\modules\world\support\GameError;
 use common\modules\world\models\domain\WorldPresence;
 use common\modules\world\models\domain\ChannelReward;
+use common\modules\world\models\domain\WorldPantry;
 use Yii;
 
 class EconomyApiController extends CoreController
@@ -92,7 +93,14 @@ class EconomyApiController extends CoreController
     }
     public function actionFood(): array
     {
-        $code = $this->code(); $revision = Yii::$app->request->post('health_revision');
+        $code = $this->code();
+        if ($code === WorldPantry::CODE) {
+            $node=$this->id(Yii::$app->request->post('kitchen_node_id'));
+            $payload=WorldPantry::input(Yii::$app->request->bodyParams,$node);
+            return $this->command('world.pantry.action',$payload,static fn($op)=>
+                (new WorldPantry(Yii::$app->db,(int)Yii::$app->user->id,$node))->run($payload,$op));
+        }
+        $revision = Yii::$app->request->post('health_revision');
         if (!is_int($revision) || $revision < 0) throw new GameError('INVALID_HEALTH_REVISION', 'Обновите состояние здоровья.', 422);
         $node = Yii::$app->request->post('kitchen_node_id'); $node = $node === null ? null : $this->id($node);
         $payload = ['code' => $code, 'health_revision' => $revision]; if ($node !== null) $payload['kitchen_node_id'] = $node;

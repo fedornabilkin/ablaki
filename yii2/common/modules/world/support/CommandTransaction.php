@@ -72,6 +72,14 @@ final class CommandTransaction implements CommandMiddleware
                 ->column($this->db);
             $owners = array_merge($owners, $workers);
         }
+        if ($command->type==='world.pantry.action' && $command->payload['action']==='finish'
+            && $this->db->getTableSchema('world_pantry_job') && $this->db->getTableSchema('world_pantry_portion')) {
+            $seller=(new Query())->select('p.owner_id')->from(['j'=>'world_pantry_job'])
+                ->innerJoin(['p'=>'world_pantry_portion'],'p.id=j.portion_id AND p.world_id=j.world_id')
+                ->where(['j.active_user'=>$command->userId,'j.operation'=>$command->payload['token'],
+                    'j.intent'=>'buy','p.sale_op'=>null])->scalar($this->db);
+            if ($seller) $owners[]=(int)$seller;
+        }
         if ($command->type === 'world.market.trade' && $this->db->schema->getTableSchema('world_npc_market')) {
             $market = NpcMarket::counter($this->db, (int)($command->payload['city_id'] ?? 0));
             if ($market) $owners = array_merge($owners, [(int)$market['bot_user_id'], (int)$market['owner_user_id']]);

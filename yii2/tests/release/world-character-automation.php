@@ -427,7 +427,16 @@ try {
             $db->createCommand()->update('world_node',['settings_json'=>json_encode(array_replace($settings,['allow_sales'=>false]))],['id'=>$mini->id])->execute();
             economyReject(fn()=>$shop->buy($freshUser,(int)$mini->id,(int)$lot['id'],1,CharacterAutomation::operation($db,$freshUser)), 'SALES_DISABLED');
             $db->createCommand()->update('world_node',['settings_json'=>$mini->settings_json],['id'=>$mini->id])->execute();
-            $shop->buy($freshUser,(int)$mini->id,(int)$lot['id'],1,CharacterAutomation::operation($db,$freshUser));
+            $purchase=CharacterAutomation::operation($db,$freshUser);
+            $shop->buy($freshUser,(int)$mini->id,(int)$lot['id'],1,$purchase);
+            $read=static fn($who,$op)=>\common\modules\world\models\domain\HarvestPurchase::read($db,(int)$mini->root_id,$who,$op);
+            $proof=$read($freshUser,$purchase);
+            economyCheck($proof && $proof['roots']===1 && $proof['fresh'] && $proof['source_inventory']===(int)$lot['id']
+                && $proof['source_node']===(int)$mini->id && $proof['destination']===(int)$pack['id']
+                && $proof['paid_cr']===\common\modules\world\modules\economy\value\Money::parse((string)$lot['price'])->decimal()
+                && $proof===$read($freshUser,$purchase),'paid root is backed by one sale, source harvest and buyer movement');
+            economyCheck(!$read($actorBot,$purchase) && !$read($freshUser,$receipt['operation_id']),
+                'seller and wage receipt cannot claim a purchase');
             economyCheck($amount($pack['id']) === $beforeBag + 1 && $amount($storeId) === $beforeStore + $qty - 1
                 && $beforeWallet->add(\common\modules\world\modules\economy\value\Money::parse($terms['harvest_reward_cr']))->subtract($wallet())->decimal() === \common\modules\world\modules\economy\value\Money::parse((string)$lot['price'])->decimal(),
                 'buying from the mini-store moves and charges the selected quantity');
