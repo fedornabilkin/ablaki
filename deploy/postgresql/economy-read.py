@@ -42,12 +42,24 @@ def read(sql):
     for kind in ('worker', 'socket'):
         name = 'ablaki-world-' + kind + '-production'
         counters[kind + '_running'] = int(run(['docker', 'inspect', '-f', '{{.State.Running}}', name]) == 'true')
-    # Volume metadata is not proof of backup age, readability or recovery.
-    print('CHECK volumes',flush=True)
-    known = 'ablaki-release-46-pg16-f1de7bdf5746662333763286960b2245a254ea68'
-    volumes = run(['docker', 'volume', 'ls', '--filter', 'name=ablaki-release-', '--format', '{{.Name}}']).splitlines()
-    counters['dec_volume'] = int(known in volumes)
-    counters['other_release_volumes'] = sum(x != known and x.startswith('ablaki-release-') for x in volumes)
+    counters['cron_running'] = int(subprocess.run(
+        ['docker-compose','exec','-T','php','service','cron','status'],stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=12).returncode == 0)
+    # Roll up the loop's own fixed JSON output locally. Never export log lines.
+    stream=subprocess.run(['docker','logs','--since','2027-01-02T12:32:32Z','--tail','4000',
+        'ablaki-world-worker-production'],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
+        check=True,timeout=12).stdout
+    loops=failed=done=0
+    for line in stream.splitlines():
+        try:
+            event=json.loads(line)
+        except (UnicodeError,ValueError):
+            continue
+        if isinstance(event,dict) and all(type(event.get(k)) is int for k in ('completed','failed','dispatched')):
+            loops+=1
+            done+=event['completed']
+            failed+=event['failed']
+    counters.update(loops=loops,loop_completed=done,loop_failed=failed)
     print('CHECK validate',flush=True)
     if (run(git + ['rev-parse', 'HEAD']) != expected or not isinstance(counters, dict) or
             not all(re.fullmatch('[a-z0-9_]{1,32}', k) and type(n) is int and 0 <= n < 10**18

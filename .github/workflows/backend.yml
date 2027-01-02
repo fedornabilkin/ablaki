@@ -1,4 +1,4 @@
-name: Economy schema readiness · aggregate reads only
+name: January schedule follow-up · aggregate reads only
 'on':
   workflow_dispatch:
     inputs:
@@ -51,3 +51,12 @@ jobs:
 
       - name: Verify public health of production and test
         run: bash deploy/public-check.sh production && bash deploy/public-check.sh test
+
+      - name: Check the deployed client and public map entry
+        run: |
+          set -euo pipefail
+          test "$(curl -fsS --max-time 12 "https://ablakin.ru/deploy-version.txt?verify=$GITHUB_RUN_ID")" = 1156279992414bd6ed17794b05cab8a98435d134
+          echo 'Verified client 1156279992414bd6ed17794b05cab8a98435d134'
+          python3 -m venv "$RUNNER_TEMP/browser"
+          "$RUNNER_TEMP/browser/bin/pip" install -q playwright==1.55.0
+          "$RUNNER_TEMP/browser/bin/python" -u deploy/postgresql/economy-guest.py
