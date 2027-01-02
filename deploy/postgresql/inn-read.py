@@ -42,6 +42,8 @@ def audit(target):
     from inventory import run, psql, TEST
     if run(['git','-c','safe.directory='+base,'symbolic-ref','--short','HEAD']) != 'test':
         raise ValueError()
+    if run(['git','-c','safe.directory='+base,'rev-parse','HEAD']) != '3290ffb4e6ceeb0e89bc741e51b2794be888d075':
+        raise ValueError()
     from test_cluster import context, env, verify_cluster
     db = env(verify_cluster(context()))['POSTGRES_DB']
     value = psql(TEST,db,SQL)
