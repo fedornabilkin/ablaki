@@ -142,5 +142,58 @@ use yii\db\Query;
         economyCheck(\common\modules\world\modules\economy\value\Money::parse((string)$start)
             ->subtract(\common\modules\world\modules\economy\value\Money::parse((string)$balance()))->decimal()===$final['full']['fee'],
             'actual installments equal current full estimate');
+        economyCheck($final['wall'] && $final['yard'] && $final['receipts'][0]['goods']['classic-stone']===15
+            && $final['receipts'][1]['goods']['classic-stone']===2,'stone reinforcement and yard share the actual remainder');
+        $rate=static fn($extra)=>\common\modules\world\models\domain\ObjectCare::dailyRate(
+            ['node_type'=>'BUILDING'],$final['credited']['goods'],$extra);
+        economyCheck($rate(15)<$rate(0),'finished masonry reduces future exposure only');
+        $improve=static function($view,$choice,$key) use ($user,$site,$plan) {
+            $input=['node_id'=>$site,'action'=>'improve','cell'=>null,'home'=>$view['house_id'],'token'=>$view['token'],'choice'=>$choice];
+            return Command::run($user,$key,'world.estate.improve',$input,static fn($op)=>$plan()->run($input,$op));
+        };
+        $oldBudget=$balance();
+        $active=array_values(array_filter($final['improvements'],static fn($option)=>$option['usable']));
+        if ($active) {
+            $link=$db->beginTransaction();
+            try {
+                $key=bin2hex(random_bytes(16));
+                $improve($final,$active[0]['code'],$key);
+                $improve($final,$active[0]['code'],$key);
+                $linked=$panel()['improvements'];
+                economyCheck(count($linked)===1 && $linked[0]['selected'] && $linked[0]['node']===$active[0]['node']
+                    && $balance()===$oldBudget,'use existing local facility without charging twice');
+                economyReject(static fn()=>$improve($final,$active[0]['code'],bin2hex(random_bytes(16))),'ESTATE_CHANGED');
+            } finally { $link->rollBack(); }
+        }
+        $db->createCommand()->upsert('world_map_cell',['parent_id'=>$site,'x'=>-2,'y'=>0,'state'=>'open','price'=>'0.0000',
+            'created_at'=>time(),'updated_at'=>time()],['state'=>'open'])->execute();
+        $available=$panel();
+        $options=array_column($available['improvements'],null,'code');
+        $item=$options['workshop-building'];
+        economyCheck(!$item['node'] && $item['goods'] && $item['wear']>0,'real workshop terms and maintenance');
+        Command::run($user,bin2hex(random_bytes(16)),'fixture.estate',[],static function($op) use($db,$stock,$user,$item) {
+            $stock->operationId=$op;
+            foreach ($item['goods'] as $code=>$count) {
+                $stock->move($user,(new Query())->from('craft_item')->where(['code'=>$code])->one($db),$count);
+            }
+            return [];
+        });
+        $key=bin2hex(random_bytes(16));
+        $improve($available,$item['code'],$key);
+        $improve($available,$item['code'],$key);
+        $underway=$panel()['improvements'][0];
+        economyCheck($underway['selected'] && !$underway['usable'] && $underway['project']>0
+            && \common\modules\world\modules\economy\value\Money::parse($oldBudget)
+                ->subtract(\common\modules\world\modules\economy\value\Money::parse($item['fee']))->decimal()===$balance()
+            && (new Query())->from(EstateSeries::TABLE)->where(['site_id'=>$site])->count('*',$db)==12,
+            'one real building, no instant capability and no thirteenth installment');
+        $last=Build::requireOne($underway['project']);
+        $last->worked_seconds=$last->required_seconds;
+        $last->finish(\common\modules\world\models\domain\CharacterAutomation::operation($db,$user,$site));
+        $specialized=$panel()['improvements'][0];
+        economyCheck($specialized['selected'] && $specialized['usable'] && !$specialized['project']
+            && $specialized['node']===$underway['node']
+            && $houseBefore===(new Query())->from('world_node')->where(['id'=>$houseId])->one($db),
+            'only a completed real workshop is operational and house unchanged');
     } finally { $tx->rollBack(); }
 })();

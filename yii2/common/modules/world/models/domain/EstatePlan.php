@@ -92,7 +92,9 @@ final class EstatePlan
         $this->terms=$terms??[];
         $price=$sealed?$snapshot['full']['fee']:$terms['price_cr'];
         $materials=$sealed?$snapshot['full']['goods']:$template->materials();
-        $cost=EstateCost::split($price,$materials,$credit,$this->rows);
+        // Old projects keep their accepted schedule and receipts, even when paused.
+        $yard=$kind==='estate' && (!$previous || !empty($snapshot['yard_schedule']));
+        $cost=EstateCost::split($price,$materials,$credit,$this->rows,$yard);
         $next=$cost['parts'][0]??null;
         $templateChanged=$previous && !$sealed && $terms['terms_digest']!==$previous['terms_digest'];
         $budget=(new EconomyHierarchy($db))->accounts($site)['budget']??null;
@@ -114,6 +116,14 @@ final class EstatePlan
             'may_pause'=>!$done && $build && !$paused,
             'receipts'=>array_map(static fn($r)=>['number'=>(int)$r['number'],'fee'=>Money::parse((string)$r['price'])->decimal(),
                 'goods'=>Json::decode($r['goods_json']),'finished'=>(bool)$r['finished_at']],$this->rows)]+$cost;
+        if ($yard) {
+            $view['yard_schedule']=true;
+            $view['wall']=EstateImprovements::completed($this->rows[0]??null,15);
+            $view['yard']=$view['wall'] && EstateImprovements::completed($this->rows[1]??null,2);
+        }
+        if ($done && getenv('WORLD_ESTATE_PAUSE')!=='1') {
+            $view['improvements']=EstateImprovements::options($this->site);
+        }
         $view['token']=hash('sha256',CanonicalJson::encode([$this->world,$this->user,$view,$build->revision??null]));
         return $view;
     }
@@ -124,6 +134,13 @@ final class EstatePlan
         if (!$db->getTransaction()) throw new \LogicException('Command transaction required');
         $state=$this->panel($input['cell'],$input['home']);
         $action=$input['action'];
+        if ($action==='improve' && $state['done'] && hash_equals($state['token'],$input['token'])) {
+            if (!$state['at_site']) throw new GameError('TRAVEL_REQUIRED','Сначала придите на стоянку.',409);
+            (new WorldPresence($db))->requireAt($user,$site);
+            foreach ($state['improvements']??[] as $option) {
+                if ($input['choice']===$option['code']) return EstateImprovements::accept($this->site,$option,$op);
+            }
+        }
         if (!hash_equals($state['token'],$input['token']) ||
             ($state['action']!==$action && !($action==='pause' && $state['may_pause'])))
             throw new GameError('ESTATE_CHANGED','Условия изменились. Проверьте обновлённую смету.',409);
@@ -166,7 +183,7 @@ final class EstatePlan
             'world_id'=>$this->world,'site_id'=>$site,'house_id'=>$build->node_id,'kind'=>$kind,'user_id'=>$user,
             'build_id'=>$build->id,'version'=>$state['version'],'number'=>$part['number'],'operation'=>$op,
             'terms_digest'=>$state['terms_digest'],'price'=>$part['fee'],'goods_json'=>Json::encode((object)$part['goods']),
-            'estimate_json'=>Json::encode(array_intersect_key($state,array_flip(['full','credited','left','parts']))),
+            'estimate_json'=>Json::encode(array_intersect_key($state,array_flip(['full','credited','left','parts','yard_schedule']))),
             'work_to'=>$workTo,'created_at'=>time(),'ready_at'=>time(),
         ])->execute();
         if ((int)$build->worked_seconds>=$workTo) $build->finish($op);
