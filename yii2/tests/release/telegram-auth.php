@@ -223,6 +223,7 @@ putenv('TELEGRAM_AUTH_API_KEY=' . $config->apiKey);
 $_SERVER['REQUEST_METHOD'] = 'POST'; $_SERVER['HTTPS'] = 'on';
 require_once __DIR__ . '/api-dispatch.php';
 require __DIR__ . '/telegram-api-cases.php';
+require __DIR__ . '/telegram-mini-app.php';
 $_SERVER['REQUEST_METHOD'] = 'POST';
 $app->request->headers->set('Accept', 'application/json');
 $app->request->setBodyParams(['request_id' => $r['id'], 'telegram_user_id' => '1234567890123', 'approve' => true]);

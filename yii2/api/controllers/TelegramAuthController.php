@@ -20,7 +20,7 @@ final class TelegramAuthController extends Controller
 {
     protected function verbs()
     {
-        return ['config' => ['GET'], 'identity' => ['GET'], 'start' => ['POST'], 'status' => ['POST'],
+        return ['config' => ['GET'], 'identity' => ['GET'], 'start' => ['POST'], 'mini-app' => ['POST'], 'status' => ['POST'],
             'complete' => ['POST'], 'cancel' => ['POST'], 'channel-check' => ['POST'], 'unlink' => ['POST'], 'bot-prepare' => ['POST'], 'bot-confirm' => ['POST'], 'bot-register' => ['POST']];
     }
 
@@ -34,7 +34,7 @@ final class TelegramAuthController extends Controller
             if (str_starts_with($action->id, 'bot-')) $this->authenticateBot();
             if (!in_array($action->id, ['bot-register', 'identity', 'unlink', 'channel-check'], true) && !$this->config()->available()) throw new HttpException(503, 'Вход через Telegram пока недоступен.');
             (new AuthRateLimit(Yii::$app->db))->hit('telegram.' . $action->id,
-                (string)Yii::$app->request->userIP, in_array($action->id, ['start', 'unlink'], true) ? 10 : 120);
+                (string)Yii::$app->request->userIP, in_array($action->id, ['start', 'unlink', 'mini-app'], true) ? 10 : 120);
         }
         return true;
     }
@@ -78,6 +78,17 @@ final class TelegramAuthController extends Controller
         } catch (GameError $error) {
             throw new HttpException($error->status, $error->getMessage());
         }
+    }
+
+    public function actionMiniApp(): array
+    {
+        if (!YII_ENV_DEV && !Yii::$app->request->isSecureConnection) throw new ForbiddenHttpException('HTTPS is required.');
+        $body = Yii::$app->request->bodyParams;
+        if (!is_array($body) || array_keys($body) !== ['init_data'] || !is_string($body['init_data'])) {
+            throw new BadRequestHttpException('Передайте только данные запуска Telegram.');
+        }
+        if ($this->actor(false)) throw new \yii\web\ConflictHttpException('Сначала завершите текущий сеанс.');
+        return $this->service()->miniApp($body['init_data']);
     }
 
     public function actionStart(): array

@@ -13109,6 +13109,35 @@
       "_type": "request"
     },
     {
+      "_id": "req_telegram_mini_app",
+      "parentId": "fld_telegram_auth_20261104",
+      "name": "Telegram Mini App",
+      "url": "{{ baseUrl }}/auth/telegram/mini-app",
+      "method": "POST",
+      "description": "Use a fresh signed synthetic launch in an isolated fixture. Never save a real launch.",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"init_data\": \"\"\n}"
+      },
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        }
+      ],
+      "parameters": [],
+      "authentication": {},
+      "metaSortKey": -607,
+      "isPrivate": false,
+      "settingStoreCookies": false,
+      "settingSendCookies": false,
+      "settingDisableRenderRequestBody": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "_type": "request"
+    },
+    {
       "_id": "req_telegram_start_login",
       "parentId": "fld_telegram_auth_20261104",
       "name": "Start login",

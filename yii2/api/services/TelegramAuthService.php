@@ -19,6 +19,43 @@ final class TelegramAuthService
 
     public function __construct(private Connection $db, private TelegramConfig $config, private TelegramAccounts $accounts) {}
 
+    public function miniApp(#[\SensitiveParameter] string $raw): array
+    {
+        $provider = (new \common\services\auth\TelegramSettings($this->db))->read();
+        if (!$this->config->available() || !$provider['enabled']) throw new ForbiddenHttpException('Вход отключён.');
+        $proof = \Yii::createObject(\common\services\auth\TelegramMiniApp::class)
+            ->verify($raw, (string)$provider['bot_id'], time());
+        return $this->db->transaction(function () use ($proof, $provider) {
+            // Same identity -> account order as unlink. Never reserve or create an unbound identity.
+            $identity = $this->lock(self::IDENTITIES, ['provider'=>'telegram', 'subject'=>$proof['subject']]);
+            $user = (int)($identity['user_id'] ?? 0);
+            if (!$user || !(new TelegramBindings($this->db))->verified($user)) {
+                throw new ForbiddenHttpException('Войдите обычным способом и привяжите Telegram в профиле.');
+            }
+            $this->lock('{{%user}}', ['id'=>$user]);
+            $current = $this->lock('{{%auth_provider_settings}}', ['provider'=>'telegram']);
+            $linked = (new Query())->from(TelegramBindings::HISTORY)
+                ->where(['identity_hash'=>TelegramBindings::key($proof['subject']), 'event'=>'linked'])
+                ->max('created_at', $this->db);
+            if (!$current || !$current['enabled'] || (string)$current['bot_id'] !== (string)$provider['bot_id']
+                || max((int)$identity['created_at'], (int)$linked) > $proof['issued'] || time() >= $proof['issued'] + 300) {
+                throw new ConflictHttpException('Данные входа изменились. Откройте приложение заново.');
+            }
+            // The identity lock serializes uses. The expiring unique counter rolls back with the login.
+            if ((new Query())->from('{{%auth_rate_limit}}')->where(['id'=>$proof['replay']])->exists($this->db)) {
+                throw new ConflictHttpException('Этот запуск уже использован. Откройте приложение заново.');
+            }
+            $this->db->createCommand()->insert('{{%auth_rate_limit}}', [
+                'id'=>$proof['replay'], 'hits'=>1, 'expires_at'=>$proof['issued']+360,
+            ])->execute();
+            $result = $this->accounts->session($user);
+            $this->db->createCommand()->insert('{{%auth_audit}}', [
+                'event'=>'telegram.mini.login', 'user_id'=>$user, 'created_at'=>time(),
+            ])->execute();
+            return $result;
+        });
+    }
+
     public function start(string $purpose, bool $allowSignup, ?int $userId, ?string $authKey): array
     {
         $id = self::randomToken();
