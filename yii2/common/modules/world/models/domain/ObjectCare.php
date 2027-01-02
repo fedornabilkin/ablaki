@@ -37,6 +37,11 @@ final class ObjectCare
                 ->where(['not',['active_instance_id'=>null]])->andWhere(['not',['node_id'=>null]])]);
         }
         $rows=$query->all($db);
+        $walls=[];
+        if ($rows && $db->getTableSchema(EstateSeries::TABLE)) {
+            $walls=(new Query())->from(EstateSeries::TABLE)->where(['house_id'=>array_column($rows,'id'),
+                'kind'=>'estate','number'=>1])->andWhere(['not',['finished_at'=>null]])->indexBy('house_id')->all($db);
+        }
         $recipes=[]; $codes=[];
         foreach ($rows as $r) {
             $items=json_decode($r['materials_json'] ?: '[]',true) ?: [];
@@ -53,12 +58,10 @@ final class ObjectCare
             $before=(int)$row['condition']; $max=(int)$row['max_condition'];
             $old=$settings->care_v1 ?? null;
             // Per real day, like equipment. Stone and metal reduce the exposed share.
-            $rate=match($row['exposure_class'] ?? '') {
-                'covered'=>100, 'indoor'=>25, default=>in_array($row['node_type'],['ROOM','PLACE'],true)?25:400,
-            };
-            $parts=max(1,array_sum($recipe));
-            $hard=array_sum(array_intersect_key($recipe,array_flip(['classic-stone','classic-ingot','classic-brick'])));
-            $rate-=intdiv($rate*$hard,2*$parts);
+            $wall=$walls[$row['id']]??null;
+            // Only a complete exposure interval after installation earns the reduction.
+            $extra=$old && $wall && (int)$wall['finished_at']<=(int)$old->at && EstateImprovements::completed($wall,15) ? 15 : 0;
+            $rate=self::dailyRate($row,$recipe,$extra);
             // Never backdate installation, accelerate a catch-up after downtime or raise broken objects.
             $work=$old ? $rate*$max + (int)$old->remainder : 0;
             $after=$before>1 ? max(1,$before-intdiv($work,10000)) : $before;
@@ -70,6 +73,16 @@ final class ObjectCare
             ],['id'=>$row['id'],'revision'=>$row['revision'],'condition'=>$before,'status'=>'active'])->execute();
         }
         return $count;
+    }
+
+    public static function dailyRate(array $row,array $recipe,int $extraStone=0): int
+    {
+        $rate=match($row['exposure_class'] ?? '') {
+            'covered'=>100, 'indoor'=>25, default=>in_array($row['node_type'],['ROOM','PLACE'],true)?25:400,
+        };
+        $parts=max(1,array_sum($recipe)+$extraStone);
+        $hard=$extraStone+array_sum(array_intersect_key($recipe,array_flip(['classic-stone','classic-ingot','classic-brick'])));
+        return $rate-intdiv($rate*$hard,2*$parts);
     }
 
     public static function terms(array $row,array $settings): array

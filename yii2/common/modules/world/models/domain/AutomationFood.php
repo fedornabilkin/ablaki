@@ -59,14 +59,29 @@ final class AutomationFood
             return $walk($target);
         } catch (GameError $error) {
             $outbound = $phase === 'cook';
+            $bed = in_array($phase,['dig','sow','water','harvest','mulch','cancel'],true);
             $here = $this->current['node_id'];
-            if (!$here || $error->reason !== 'WALK_UNEXPLORED' || (!$outbound && $phase !== 'fetch_harvest')) throw $error;
-            // The same two gates apply in reverse when returning for seed stock.
+            if (!$here || $error->reason !== 'WALK_UNEXPLORED') throw $error;
+            if ($phase === 'stock_seeds') {
+                // A bed can reach its own garden even when the depot is two
+                // exits away. Use only that real exit, then re-plan on arrival.
+                $garden = (new Query())->select('g.id')->from(['g'=>'world_node'])
+                    ->innerJoin(['n'=>'world_node'], 'n.parent_id=g.id AND n.root_id=g.root_id')
+                    ->innerJoin(['w'=>'world_node'], 'w.parent_id=g.parent_id AND w.root_id=g.root_id')
+                    ->where(['n.id'=>$here, 'n.node_type'=>['BED','CHEST'], 'g.code'=>'npc-bot-garden',
+                        'g.owner_user_id'=>$this->user, 'w.id'=>$target, 'w.code'=>'npc-bot-warehouse',
+                        'w.owner_user_id'=>$this->user])->scalar($this->db);
+                if (!$garden || !NodeAvailability::activePath($this->db, $here)) throw $error;
+                return $walk((int)$garden);
+            }
+            if (!$outbound && !$bed && $phase !== 'fetch_harvest') throw $error;
+            // Return from the kitchen via the real campsite entrance. The next
+            // tick checks the action and walks the remaining legs normally.
             $camp = (new Query())->select('garden.parent_id')->from(['garden'=>'world_node'])
                 ->innerJoin(['store'=>'world_node'], 'store.parent_id=garden.id')
                 ->innerJoin(['fire'=>'world_node'], 'fire.parent_id=garden.parent_id AND fire.root_id=garden.root_id')
                 ->where(['garden.code'=>'npc-bot-garden','garden.status'=>'active','store.status'=>'active',
-                    'store.node_type'=>'CHEST','fire.id'=>$outbound ? $target : $here,
+                    'store.node_type'=>$bed?'BED':'CHEST','fire.id'=>$outbound ? $target : $here,
                     'fire.status'=>'active','fire.code'=>'npc-bot-cookfire'])
                 ->andWhere($outbound ? ['or',['garden.id'=>$here],['store.id'=>$here]] : ['store.id'=>$target])
                 ->scalar($this->db);
@@ -189,7 +204,19 @@ final class AutomationFood
             $food['revision'],$this->operation,$node,['unit_price'=>$offer['unit_price'],'starts_at'=>$window['starts_at'],'automatic'=>true]));
     }
 
-    public function plan(int $site, array $food, bool $maintainOnly = false, bool $farm = false): ?array
+    private function funded(array $crop,int $garden,bool $dug): bool
+    {
+        $account=(new \common\modules\world\modules\economy\models\domain\EconomyHierarchy($this->db))
+            ->accounts($garden)['budget']['id']??null;
+        $fees=json_decode($crop['config_json'],true)['fees']??[];
+        $cost=Money::parse('0');
+        foreach (['dig'=>!$dug,'sow'=>true,'water'=>(bool)$crop['water'],'harvest'=>true] as $key=>$due)
+            if ($due) $cost=$cost->add(Money::parse((string)($fees[$key]??'0')));
+        return $account && (new \common\modules\world\modules\economy\models\domain\BudgetSpending($this->db))
+            ->available((int)$account)->compare($cost)>=0;
+    }
+
+    public function plan(int $site, array $food, bool $maintainOnly = false, bool $farm = false, bool $nextMeal = false): ?array
     {
         if ($journey = $this->current['journey'] ?? null) return ['travel', $journey['target_node_id'], $journey['arrives_at']];
         $profile = EconomyRuntime::current($this->db)['profile'];
@@ -197,7 +224,7 @@ final class AutomationFood
         foreach ($profile['recipes'] as $recipe) {
             if (isset($profile['items'][$recipe['output']]['restore_health'])) $ingredients += $recipe['ingredients'];
         }
-        $crops = (new Query())->select(['r.id','r.status','seed'=>'s.code','produce'=>'y.code','water'=>'w.code','r.water_quantity','r.seed_quantity','r.yield_quantity'])->from(['r'=>'world_crop_revision'])
+        $crops = (new Query())->select(['r.id','r.status','r.config_json','seed'=>'s.code','produce'=>'y.code','water'=>'w.code','r.water_quantity','r.seed_quantity','r.yield_quantity'])->from(['r'=>'world_crop_revision'])
             ->innerJoin(['s'=>'craft_item'], 's.id=r.seed_item_id')->innerJoin(['y'=>'craft_item'], 'y.id=r.yield_item_id')
             ->leftJoin(['w'=>'craft_item'],'w.id=r.water_item_id')->where(['y.code'=>array_merge(array_keys($ingredients),array_column($food['foods'],'code'))])
             ->orderBy(['r.id'=>SORT_DESC])->indexBy('id')->all($this->db);
@@ -264,36 +291,60 @@ final class AutomationFood
         $crops = array_filter($crops, static fn($crop) => $crop['status'] === 'published');
         $eligibleBeds = [];
         if ($this->production && $empty) {
+            // Other recipes can also request carrots. During the repeat window
+            // both those paths and the next-meal fallback must cover the cycle.
+            $repeat=$nextMeal || array_filter($food['foods'],
+                static fn($f)=>$f['code']==='world-cooked-carrot' && !$f['repeat_remaining']);
             $availableBeds = [];
             foreach ($crops as $id => $crop) {
                 $output = [$crop['produce'] => (int)$crop['yield_quantity']];
                 foreach ($gardens as $bed => [$garden, $shared]) {
                     if ($this->production->target($garden, $output, true, $shared) === null) continue;
+                    if ($repeat && $crop['produce']==='world-carrot' && !$this->funded($crop,$garden,$empty[$bed])) continue;
                     $eligibleBeds[$id][$bed] = $availableBeds[$bed] = true;
                 }
             }
             $empty = array_intersect_key($empty, $availableBeds);
             $crops = array_intersect_key($crops, $eligibleBeds);
         }
+        // After a meal the operator can have a ready packet even when a
+        // tenant occupies the bed. Re-evaluate at each stop, after due care
+        // and before a repeat limit or an unavailable bed ends this decision.
+        $afterMeal = !empty($food['last_food_at']) && !$food['can_eat'] && ($stock['world-carrot-seed'] ?? 0) >= 2;
+        $farmOffer = $farm && !$wake && !empty($stock['world-carrot-seed']);
+        $offer = $this->production && !$nextMeal && ($afterMeal || $farmOffer)
+            ? NpcFirstRoot::surplus($this->db,$this->user,$site,$bag) : null;
+        if ($offer && $offer['origin'] && $result=$this->attempt('stock_seeds',$offer['node'],
+            fn()=>NpcFirstRoot::deliver($this->db,$this->user,$this->operation,$offer))) return $result;
+        if ($nextMeal) {
+            // Never leave an interrupted cooking trip, fetch anything, or spend
+            // the next seed on an unfunded planting during a meal cooldown.
+            if (!$this->production || !$farm || $wake || !empty($stock['world-carrot']) || empty($stock['world-carrot-seed'])) return null;
+            foreach ($crops as $crop) {
+                if ($crop['produce']!=='world-carrot' || $crop['seed']!=='world-carrot-seed'
+                    || $stock['world-carrot-seed']<$crop['seed_quantity']) continue;
+                foreach ($empty as $bed=>$dug) {
+                    if (empty($eligibleBeds[$crop['id']][$bed])) continue;
+                    $result=$dug ? $this->tend('sow',$bed,['crop_revision_id'=>(int)$crop['id']]) : $this->tend('dig',$bed);
+                    if ($result) return $result;
+                }
+            }
+            return null;
+        }
         // Keep the next planting viable when a harvest covers both seeds and a meal.
         $seedCost = $profile['recipes']['starter-carrot-seeds']['ingredients']['world-carrot'] ?? null;
         $mealCost = $profile['recipes']['world-cooked-carrot']['ingredients']['world-carrot'] ?? null;
         // After the first crop do not require a second, potentially unfunded,
         // planting before making a packet available. Preserve one seed and a meal.
-        if ($farm && $this->production && !$wake && !empty($stock['world-carrot-seed'])) {
-            $offer=NpcFirstRoot::surplus($this->db,$this->user,$site,$bag);
-            if ($offer && $offer['origin'] && $result=$this->attempt('stock_seeds',$offer['node'],
-                fn()=>NpcFirstRoot::deliver($this->db,$this->user,$this->operation,$offer))) return $result;
-            if ($offer && !$offer['origin'] && $seedCost && $mealCost) {
-                $roots=(int)($stock['world-carrot']??0);
-                if ($roots===$seedCost && ($result=$this->cooking($site,$profile['recipes'],['world-carrot-seed'],$bag,$stock))) return $result;
-                if (!$roots) {
-                    $harvest=new GardenHarvest($this->db,$this->flags);
-                    foreach ($harvest->supplyLots($this->user,['world-carrot'],false) as $lot) {
-                        if ($lot['available']<$seedCost+$mealCost) continue;
-                        if ($result=$this->attempt('fetch_harvest',$lot['node_id'],
-                            fn()=>$harvest->withdraw($this->user,$lot['node_id'],$lot['id'],$seedCost,$this->operation))) return $result;
-                    }
+        if ($farmOffer && $offer && !$offer['origin'] && $seedCost && $mealCost) {
+            $roots=(int)($stock['world-carrot']??0);
+            if ($roots===$seedCost && ($result=$this->cooking($site,$profile['recipes'],['world-carrot-seed'],$bag,$stock))) return $result;
+            if (!$roots) {
+                $harvest=new GardenHarvest($this->db,$this->flags);
+                foreach ($harvest->supplyLots($this->user,['world-carrot'],false) as $lot) {
+                    if ($lot['available']<$seedCost+$mealCost) continue;
+                    if ($result=$this->attempt('fetch_harvest',$lot['node_id'],
+                        fn()=>$harvest->withdraw($this->user,$lot['node_id'],$lot['id'],$seedCost,$this->operation))) return $result;
                 }
             }
         }

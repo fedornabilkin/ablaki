@@ -26,10 +26,16 @@ class BuildApiController extends CoreController
     {
         $params=Yii::$app->request->bodyParams;
         if (!is_string($params['token']??null) || !preg_match('/^[a-f0-9]{64}$/D',$params['token'])
-            || !in_array($params['action']??null,['part','pause','resume'],true))
+            || !in_array($params['action']??null,['part','pause','resume','improve'],true))
             throw new \common\modules\world\support\GameError('ESTATE_INPUT','Обновите смету.',422);
         $input=['node_id'=>$this->id($id),'home'=>isset($params['home'])?$this->id($params['home']):null,
             'action'=>$params['action'],'token'=>$params['token'],'cell'=>\common\modules\world\models\domain\BuildSite::point($params)];
+        if ($input['action']==='improve') {
+            if (!is_string($params['choice']??null) || !in_array($params['choice'],
+                \common\modules\world\models\domain\EstateImprovements::TYPES,true))
+                throw new \common\modules\world\support\GameError('ESTATE_CHOICE','Выберите специализацию.',422);
+            $input['choice']=$params['choice'];
+        }
         return $this->command('world.estate.'.$input['action'],$input,static function ($op) use ($input) {
             return (new \common\modules\world\models\domain\EstatePlan(Yii::$app->db,(int)Yii::$app->user->id,$input['node_id']))->run($input,$op);
         });

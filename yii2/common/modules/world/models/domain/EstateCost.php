@@ -93,7 +93,7 @@ final class EstateCost
 
     /** Remainders go to the first receipts. A price revision never reprices
      * an executed part or produces a credit balance payable to the player. */
-    public static function split(string $price,array $materials,array $credit,array $rows): array
+    public static function split(string $price,array $materials,array $credit,array $rows,bool $yard=false): array
     {
         $fee=self::units($price); $goods=self::goods($materials);
         $taken=min($fee,self::units($credit['fee'])); $left=$fee-$taken;
@@ -114,8 +114,19 @@ final class EstateCost
         $parts=[]; $count=self::COUNT-count($rows);
         for ($i=0;$i<$count;$i++) {
             $share=static fn($n)=>intdiv($n,$count)+(int)($i<$n%$count);
-            $parts[]=['number'=>self::COUNT-$count+$i+1,'fee'=>self::fee($share($budget)),
-                'goods'=>self::goods(array_map($share,$remaining))];
+            $number=self::COUNT-$count+$i+1;
+            $items=array_map($share,$remaining);
+            if ($yard && count($rows)<2) {
+                // Physical milestones use only the uncredited stone in the current bill.
+                $stone=$remaining['classic-stone']??0;
+                $wall=$rows?0:min(15,$stone);
+                $court=min(2,$stone-$wall);
+                $rest=$stone-$wall-$court;
+                $items['classic-stone']=match ($number) {
+                    1=>$wall, 2=>$court, default=>intdiv($rest,4)+(int)($number-3<$rest%4),
+                };
+            }
+            $parts[]=['number'=>$number,'fee'=>self::fee($share($budget)), 'goods'=>self::goods($items)];
         }
         return ['full'=>['fee'=>self::fee($fee),'goods'=>$goods],
             'credited'=>['fee'=>self::fee($taken),'goods'=>self::goods($already),'verified'=>$credit['verified']],

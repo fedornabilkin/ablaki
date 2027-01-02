@@ -68,9 +68,22 @@ final class NpcMarket
         return [$market, $revision, $policy];
     }
 
-    public function catalogue(array $revision): array
+    /** Only priced packets actually posted to the policy depot. No city restock or buyback. */
+    private function postedSeeds(array $market, array $revision): array
+    {
+        if (empty($market['depot']) || ($revision['profile']['crop']['seed'] ?? null) !== 'world-carrot-seed'
+            || !$this->db->getTableSchema('world_harvest_lot')) return [];
+        return array_fill_keys((new Query())->select('i.id')->from(['i'=>'craft_inventory'])
+            ->innerJoin(['l'=>'world_harvest_lot'], 'l.inventory_id=i.id')
+            ->innerJoin(['d'=>'craft_item'], 'd.id=i.item_id')
+            ->where(['i.storage_id'=>$market['storage_id'], 'i.user_id'=>$market['bot_user_id'], 'd.code'=>'world-carrot-seed'])
+            ->andWhere(['>', 'l.price', 0])->andWhere(['>', 'i.item_quantity', 0])->column($this->db), true);
+    }
+
+    public function catalogue(array $revision, bool $includeSeed = false): array
     {
         $codes = EconomyRuntime::rawCodes($this->db);
+        if ($includeSeed) $codes[] = 'world-carrot-seed';
         $rows = (new Query())->select(['i.*', 'category' => 'c.code'])->from(['i' => 'craft_item'])
             ->innerJoin(['c' => 'craft_category'], 'c.id=i.category_id')
             ->where(['i.active' => 1, 'i.kind' => 'material', 'i.storage_kind' => 'none', 'i.code' => $codes])->indexBy('id')->all($this->db);
@@ -113,7 +126,8 @@ final class NpcMarket
     {
         return (new FinanceReadSnapshot($this->db))->run(function () use ($id, $user) {
             [$market, $revision, $policy] = $this->context($id, $user);
-            $items = $this->catalogue($revision); $stock = $backpack = [];
+            $posted = $this->postedSeeds($market, $revision);
+            $items = $this->catalogue($revision, (bool)$posted); $stock = $backpack = [];
             $pack = (new CanonicalInventory(new CraftStorage($this->db)))->backpack($user);
             $storages = [(int)$market['storage_id']]; if ($pack) $storages[] = (int)$pack['id'];
             $rows = (new Query())->from('craft_inventory')->where(['storage_id' => $storages, 'item_id' => array_keys($items)])->andWhere(['>', 'item_quantity', 0])->orderBy('id')->all($this->db);
@@ -124,6 +138,7 @@ final class NpcMarket
                 $available = (int)$row['item_quantity'] - ($reserved[$row['id']] ?? 0);
                 if ($available < 1) continue;
                 $item = $items[$row['item_id']];
+                if ($item['code'] === 'world-carrot-seed' && !isset($posted[$row['id']])) continue;
                 $dto = ['inventory_id' => (int)$row['id'], 'item_id' => (int)$item['id'], 'category' => $item['category'], 'revision' => (int)$row['revision']]
                     + ResourceView::stock($item, $available)
                     + ['prices' => MarketPricing::unit($revision['profile']['items'][$item['code']]['reference_price_cr'], $policy)];
@@ -160,7 +175,8 @@ final class NpcMarket
         $direction = $input['direction']; $quantity = $input['quantity'];
         if (!in_array($direction, ['buy', 'sell'], true) || !is_int($quantity) || $quantity < 1 || $quantity > $policy['max_quantity'] || $user === (int)$market['bot_user_id']) throw new GameError('INVALID_TRADE', 'Проверьте направление и количество сделки.', 422);
         $row = (new Query())->from('craft_inventory')->where(['id' => $input['inventory_id']])->one($this->db);
-        $item = $row ? ($this->catalogue($revision)[$row['item_id']] ?? null) : null;
+        $posted = $direction === 'buy' && $row && isset($this->postedSeeds($market, $revision)[$row['id']]);
+        $item = $row ? ($this->catalogue($revision, $posted)[$row['item_id']] ?? null) : null;
         if (!$item || ((!empty($market['depot']) || isset($input['stock_revision']))
             && (($input['stock_revision'] ?? null) !== (int)$row['revision'] || ($input['item_id'] ?? null) !== (int)$row['item_id'])))
             throw new GameError('MARKET_STOCK_CHANGED', 'Этот ресурс больше недоступен.', 409);

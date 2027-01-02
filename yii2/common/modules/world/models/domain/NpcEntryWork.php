@@ -27,6 +27,43 @@ final class NpcEntryWork
         return false;
     }
 
+    /** One open communal bed, at the published full yield. A private plot, an
+     * occupied bed or an empty seed supply never draws on the city. */
+    private function garden(Node $place, NpcProductionStock $stock): ?Money
+    {
+        $db=$this->db;
+        $id=(int)$place->id;
+        $bot=(int)$place->owner_user_id;
+        $bed=(new Query())->from(['n'=>'world_node'])->innerJoin(['b'=>'world_bed'],'b.node_id=n.id')
+            ->leftJoin(['a'=>'world_bed_active_cycle'],'a.bed_id=n.id')
+            ->select(['n.*','b.dug_at'])->where(['n.parent_id'=>$id,'n.owner_user_id'=>$bot,
+                'n.code'=>'npc-bot-garden-bed','b.unlocked'=>1,'b.garden_node_id'=>$id,'a.bed_id'=>null])->one($db);
+        if (!$bed || !(new NpcInfrastructure($db))->managed($bed,['garden_bed'])
+            || !NodeAvailability::activePath($db,(int)$bed['id']) || !ExtractionStorage::local($place)
+            || isset(json_decode($place->settings_json ?: '{}',true)['hired_extraction'])) return null;
+        $crop=(new Query())->from(['r'=>'world_crop_revision'])->innerJoin(['c'=>'world_crop'],'c.id=r.crop_id')
+            ->innerJoin(['i'=>'craft_item'],'i.id=r.yield_item_id')->innerJoin(['s'=>'craft_item'],'s.id=r.seed_item_id')
+            ->where(['c.code'=>'carrot','r.status'=>'published','i.code'=>'world-carrot','s.code'=>'world-carrot-seed',
+                'i.active'=>1,'s.active'=>1])->orderBy(['r.id'=>SORT_DESC])->select('r.*')->one($db);
+        if (!$crop || !$stock->target($id,['world-carrot'=>(int)$crop['yield_quantity']],true,true)) return null;
+        $seed=(new Query())->from(['i'=>'craft_inventory'])->innerJoin(['s'=>'craft_storage'],'s.id=i.storage_id')
+            ->where(['i.user_id'=>$bot,'s.owner_user_id'=>$bot,'i.item_id'=>$crop['seed_item_id'],
+                's.kind'=>'backpack','s.status'=>'active'])->andWhere(['>','i.item_quantity',0])->select(['i.id','i.item_quantity'])->all($db);
+        $held=(new \common\modules\world\modules\craft\models\domain\ProductionReservations($db))->amounts(array_column($seed,'id'));
+        $free=0;
+        foreach ($seed as $row) $free+=max(0,(int)$row['item_quantity']-(int)($held[$row['id']]??0));
+        if ($free<(int)$crop['seed_quantity']) return null;
+        try {
+            $terms=(new GardenEmployment($db))->terms($id,'world-carrot',(int)$crop['yield_quantity'],null);
+        } catch (\common\modules\world\support\GameError $e) {
+            if (!in_array($e->reason,['GARDEN_PRICE_REQUIRED','GARDEN_WAGE_UNAVAILABLE'],true)) throw $e;
+            return null;
+        }
+        $cost=Money::parse($terms['harvest_reward_cr']);
+        return $bed['dug_at']!==null ? $cost : $cost->add(Money::parse(
+            EconomyRuntime::current($db)['profile']['crop']['dig_wage_cr'] ?? '1.0000'));
+    }
+
     public function open(array $policy,array $nodes,string $operation): void
     {
         $db=$this->db;
@@ -56,22 +93,29 @@ final class NpcEntryWork
             ->andWhere(['>=','created_at',$start])->sum('amount',$db);
         $limit=$limit->subtract(Money::parse((string)($spent?:'0')));
         $stock=new NpcProductionStock($db,$policy);
-        foreach ($nodes as $row) {
-            if (NpcInfrastructure::role($row)!=='source' || (int)$row['owner_user_id']!==$bot
+        // Tool-free entry jobs have first call, even if the site lists its garden first.
+        foreach (['source','garden'] as $role) foreach ($nodes as $row) {
+            if (NpcInfrastructure::role($row)!==$role || (int)$row['owner_user_id']!==$bot
                 || (int)$row['parent_id']!==(int)$policy['site_node_id'] || (int)$row['root_id']!==$world) continue;
             $id=(int)$row['id'];
             $place=Node::findOne($id);
-            if (!$place || !(new NpcInfrastructure($db))->managed($place->attributes,['source'])) continue;
-            $rule=HiredExtraction::rates($place);
-            if (!$rule['enabled'] || !$rule['places'] || (new Query())->from('world_source_work')
-                ->where(['node_id'=>$id])->andWhere(['not',['active_key'=>null]])->exists($db)) continue;
+            if (!$place || !(new NpcInfrastructure($db))->managed($place->attributes,[$role])) continue;
+            if ($role==='garden') {
+                if ($place->code!=='npc-bot-garden' || !NodeAvailability::activePath($db,$id)
+                    || !$db->getTableSchema('world_bed_active_cycle') || !($wage=$this->garden($place,$stock))) continue;
+            } else {
+                $rule=HiredExtraction::rates($place);
+                if (!$rule['enabled'] || !$rule['places'] || (new Query())->from('world_source_work')
+                    ->where(['node_id'=>$id])->andWhere(['not',['active_key'=>null]])->exists($db)) continue;
+                $wage=Money::parse($rule['reward_cr']);
+            }
             $target=(int)($hierarchy->accounts($id)['budget']['id']??0);
             if (!$target || $target===$account) continue;
-            $gap=Money::parse($rule['reward_cr'])->subtract($spend->available($target));
+            $gap=$wage->subtract($spend->available($target));
             if ($gap->isZero() || $gap->isNegative() || $cash->compare($gap)<0 || $limit->compare($gap)<0
-                || !$this->useful($place,$stock)) continue;
+                || ($role==='source' && !$this->useful($place,$stock))) continue;
             (new BudgetDisbursement($db))->toBudget($account,$target,$gap,$operation,'entry-'.$id,
-                'Городская работа без инструмента · одна партия',null,'npc_entry_funding');
+                $role==='garden' ? 'Общественная грядка · один цикл найма' : 'Городская работа без инструмента · одна партия',null,'npc_entry_funding');
             $cash=$cash->subtract($gap);
             $limit=$limit->subtract($gap);
             WorkSlot::vacancy($id,'entry:'.$operation);

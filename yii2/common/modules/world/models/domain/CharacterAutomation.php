@@ -174,6 +174,15 @@ final class CharacterAutomation
             }
             if ($task) return $task;
             if ($schedule === 'rest') return ['rest',null];
+            // A meal repeat limit is not a ban on growing the next meal.
+            // At low health the canteen still has first refusal above. A failed
+            // purchase must not prevent the operator from growing the next meal.
+            if ($hungry && $schedule==='shift' && $stock && $member['username']==='bot'
+                && !$food['disorder_until']
+                && array_filter($food['foods'],static fn($f)=>$f['code']==='world-cooked-carrot' && !$f['repeat_remaining'])) {
+                $farm=$planner->plan((int)$member['starter_site_id'],$food,false,true,true);
+                if ($farm) return $farm;
+            }
             if ($hungry) return ['waiting_food',null];
         }
         if ($schedule === 'rest') return ['rest',null];

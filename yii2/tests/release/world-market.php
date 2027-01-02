@@ -323,4 +323,33 @@ $db->createCommand()->update('world_node', ['settings_json'=>'{"allow_sales":fal
 economyCheck(NpcMarket::depot($db,$depot) === null, 'disabled local sales revoke the deal');
 $tx->rollBack();
 
+// The automatic packet is a priced harvest lot, not a new raw material or a buyback offer.
+$seed = (new Query())->from('craft_item')->where(['code'=>'world-carrot-seed'])->one($db);
+$fixture(static function ($op) use ($db, $npcUser, $warehouse, $seed) {
+    $store = new CraftStorage($db); $store->operationId = $op;
+    $inventory = new CanonicalInventory($store);
+    $target = (new StorageAccessPolicy($db))->storage($npcUser, (int)$warehouse['id'], true);
+    $plan = $inventory->planCraft([], $target, [], [], $seed, 1);
+    $inventory->applyCraft($npcUser, $plan, $target, [], $seed, 'fixture');
+    return [];
+});
+$packets = static fn(int $node, string $side = 'buy') => array_values(array_filter(
+    $service->listing($node, 35003)[$side]['items'], static fn($row) => $row['item_code'] === 'world-carrot-seed'));
+economyCheck(!$packets($depot), 'an unpriced seed is not a posted packet');
+$fixture(static function ($op) use ($db, $depot) {
+    (new NpcMaintenance($db))->priceStorage($depot, $op);
+    return [];
+});
+$posted = $packets($depot);
+economyCheck(count($posted) === 1 && $posted[0]['quantity'] === 1 && !$packets($city)
+    && $posted[0]['prices']['delivery_cr'] === '0.0000', 'one real seed packet at the depot only');
+$packet = $posted[0];
+$purchase = array_replace($order, ['inventory_id'=>$packet['inventory_id'], 'stock_revision'=>$packet['revision'],
+    'item_id'=>$packet['item_id'], 'unit_price_cr'=>$packet['prices']['buy_cr']]);
+$key = bin2hex(random_bytes(16));
+$receipt = $trade(35003, $purchase, $key);
+economyCheck($receipt === $trade(35003, $purchase, $key) && !$packets($depot) && !$packets($depot, 'sell'),
+    'the depot settles one packet once and never buys back the purchased seed');
+economyReject(static fn() => $trade(35003, $purchase), 'MARKET_STOCK_CHANGED');
+
 echo "NPC market checks passed.\n";
