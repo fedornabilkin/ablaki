@@ -1,4 +1,4 @@
--- The bot's fourth planting on ordinary test, 02 Jan 2027 12:20:35 UTC. Revenue window starts at sowing, even before harvest..
+-- The bot's fourth planting on ordinary test, 02 Jan 2027 12:20:35 UTC. Revenue window starts at sowing, even before harvest.
 -- Only aggregates for this garden. No identifiers or names leave the server.
 BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
 SET LOCAL statement_timeout = '8s';
@@ -188,7 +188,8 @@ SELECT jsonb_build_object(
  'seller_payments',(SELECT count(DISTINCT t.operation_id) FROM economy_transfer t JOIN bot b ON b.owner=t.destination_user_id
      WHERE t.kind IN ('world_npc_sale','market_trade') AND t.amount>0 AND t.created_at>=(SELECT min(planted_at) FROM cycle)),
  'free_garden',(SELECT coalesce(sum((a.amount-a.reserved)*10000),0)::bigint FROM bot b JOIN economy_account a ON a.id=b.budget),
- 'watering_missed',(SELECT count(*) FROM cycle WHERE water_missed IS TRUE),
+ 'watering_missed',(SELECT count(*) FROM cycle WHERE water_missed IS TRUE)
+) || jsonb_build_object(
  'post_targets',(SELECT count(*) FROM anchor),
  'post_market',(SELECT count(*) FROM revenue WHERE channel='market'),
  'post_warehouse',(SELECT count(*) FROM revenue WHERE channel='warehouse'),
