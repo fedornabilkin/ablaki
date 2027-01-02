@@ -49,10 +49,14 @@ jobs:
           options=(-i "$HOME/.ssh/deploy_key" -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts")
           python3 -B deploy/postgresql/economy-read.py | ssh "${options[@]}" -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" 'cd /var/www/api.ablakin.ru && python3 -B - production' 2>/dev/null
 
-      - name: Verify public health of production and test
-        run: bash deploy/public-check.sh production && bash deploy/public-check.sh test
+      - name: Verify public production endpoints
+        run: bash deploy/public-check.sh production
+      - name: Verify public test endpoints
+        if: always() && !cancelled()
+        run: bash deploy/public-check.sh test
 
       - name: Check the deployed client and public map entry
+        if: always() && !cancelled()
         run: |
           set -euo pipefail
           test "$(curl -fsS --max-time 12 "https://ablakin.ru/deploy-version.txt?verify=$GITHUB_RUN_ID")" = 1156279992414bd6ed17794b05cab8a98435d134
