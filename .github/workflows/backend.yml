@@ -20,7 +20,7 @@ permissions:
   contents: read
 jobs:
   production_counts:
-    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/audit/83-economy-live' && inputs.checks_only && inputs.target == 'production' && inputs.production_audit && inputs.economy_test == 'skip' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/audit/83-economy-delta' && inputs.checks_only && inputs.target == 'production' && inputs.production_audit && inputs.economy_test == 'skip' }}
     runs-on: ubuntu-22.04
     environment: production-backend
     timeout-minutes: 4

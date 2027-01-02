@@ -2,7 +2,26 @@
 BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
 SET LOCAL statement_timeout = '8s';
 SET LOCAL lock_timeout = '1s';
+-- New inventory between the prior-reader post-DDL check and the first post-BE check.
+WITH delta AS (
+    SELECT m.inventory_id, m.created_at, m.source_storage_id, m.destination_storage_id, m.quantity, m.operation_id
+    FROM inventory_movement m
+    WHERE m.created_at BETWEEN 1798893068 AND 1798893303
+), first_events AS (
+    SELECT DISTINCT ON (m.inventory_id) m.* FROM delta m
+    WHERE NOT EXISTS (SELECT FROM inventory_movement p WHERE p.inventory_id=m.inventory_id AND p.created_at<1798893068)
+    ORDER BY m.inventory_id,m.created_at
+)
 SELECT json_build_object(
+ 'delta_moves',(SELECT count(*) FROM delta),
+ 'delta_first',(SELECT count(*) FROM first_events),
+ 'delta_received',(SELECT count(*) FROM first_events e JOIN game_operation g ON g.id=e.operation_id
+   JOIN craft_inventory i ON i.id=e.inventory_id WHERE e.quantity>0 AND e.destination_storage_id IS NOT NULL),
+ 'delta_operations',(SELECT count(DISTINCT operation_id) FROM delta),
+ 'delta_credited',(SELECT count(*) FROM economy_transfer WHERE created_at BETWEEN 1798893068 AND 1798893303),
+ 'delta_after',(SELECT count(*) FROM inventory_movement WHERE created_at>1798893303),
+ 'positive_stock',(SELECT count(*) FROM craft_inventory WHERE item_quantity>0),
+ 'empty_slots',(SELECT count(*) FROM craft_inventory WHERE item_quantity=0),
  'at',floor(extract(epoch from now()))::bigint,
  'read_only',(current_setting('transaction_read_only')='on')::int,
  'primary_server',(NOT pg_is_in_recovery())::int,
