@@ -61,7 +61,20 @@ final class AutomationFood
             $outbound = $phase === 'cook';
             $bed = in_array($phase,['dig','sow','water','harvest','mulch','cancel'],true);
             $here = $this->current['node_id'];
-            if (!$here || $error->reason !== 'WALK_UNEXPLORED' || (!$outbound && !$bed && $phase !== 'fetch_harvest')) throw $error;
+            if (!$here || $error->reason !== 'WALK_UNEXPLORED') throw $error;
+            if ($phase === 'stock_seeds') {
+                // A bed can reach its own garden even when the depot is two
+                // exits away. Use only that real exit, then re-plan on arrival.
+                $garden = (new Query())->select('g.id')->from(['g'=>'world_node'])
+                    ->innerJoin(['n'=>'world_node'], 'n.parent_id=g.id AND n.root_id=g.root_id')
+                    ->innerJoin(['w'=>'world_node'], 'w.parent_id=g.parent_id AND w.root_id=g.root_id')
+                    ->where(['n.id'=>$here, 'n.node_type'=>['BED','CHEST'], 'g.code'=>'npc-bot-garden',
+                        'g.owner_user_id'=>$this->user, 'w.id'=>$target, 'w.code'=>'npc-bot-warehouse',
+                        'w.owner_user_id'=>$this->user])->scalar($this->db);
+                if (!$garden || !NodeAvailability::activePath($this->db, $here)) throw $error;
+                return $walk((int)$garden);
+            }
+            if (!$outbound && !$bed && $phase !== 'fetch_harvest') throw $error;
             // Return from the kitchen via the real campsite entrance. The next
             // tick checks the action and walks the remaining legs normally.
             $camp = (new Query())->select('garden.parent_id')->from(['garden'=>'world_node'])

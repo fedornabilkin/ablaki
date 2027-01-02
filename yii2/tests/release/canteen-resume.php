@@ -126,6 +126,29 @@ use yii\db\Query;
                         economyCheck(empty($offer()['origin']) && $step()!=='stock_seeds' && $seeds()===1,
                             'never post the last seed');
                     } finally { $single->rollBack(); }
+                    $returnTrip=$db->beginTransaction();
+                    try {
+                        $bed=(int)(new Query())->from('world_bed')->where(['garden_node_id'=>$garden])->min('node_id',$db);
+                        $db->createCommand()->update('world_presence',['node_id'=>$bed,'walk_world_id'=>null,
+                            'walk_arrives_at'=>null,'walk_path_json'=>null],['user_id'=>$bot])->execute();
+                        $closed=$db->beginTransaction();
+                        try {
+                            $db->createCommand()->update('world_node',['condition'=>0],['id'=>$garden])->execute();
+                            $step();
+                            economyCheck(!$presence->current($bot)['journey'] && $seeds()===2,'no detour through an inactive garden');
+                        } finally { $closed->rollBack(); }
+                        $route=[];
+                        for ($iLeg=0;$iLeg<6;++$iLeg) {
+                            $action=$step();
+                            if ($action==='stock_seeds') break;
+                            $walk=$presence->current($bot)['journey'];
+                            economyCheck($walk && $walk['arrives_at']>Clock::$at && $seeds()===2,'stock remains in transit from bed');
+                            $route[]=$walk['target_node_id'];
+                            Clock::$at=$walk['arrives_at']+31;
+                        }
+                        economyCheck($route===[$garden,$camp,$target['node']] && $action==='stock_seeds' && $seeds()===1,
+                            'bed to garden to camp to depot before posting the packet');
+                    } finally { $returnTrip->rollBack(); Clock::$at=$resume; }
                     for ($leg=0;$leg<6;++$leg) {
                         $action=$step();
                         if ($action==='stock_seeds') break;
