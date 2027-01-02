@@ -410,6 +410,17 @@ WITH RECURSIVE cfg AS (
  AND coalesce(n.settings_json::jsonb->>'allow_sales','true')='true' AND n.visibility='public'
  AND NOT EXISTS (SELECT FROM world_node_closure j JOIN world_node a ON a.id=j.ancestor_id
    WHERE j.descendant_id=n.id AND a.status<>'active')
+), farm_window AS (
+ SELECT coalesce((p.config_json::jsonb#>>'{items,world-cooked-carrot,repeat_limit}')::int,2) repeats,
+ coalesce((p.config_json::jsonb#>>'{items,world-cooked-carrot,repeat_seconds}')::int,21600) horizon
+ FROM world_economy_current c JOIN world_economy_profile p ON c.profile_id=p.id WHERE c.id=1
+), farm_rates AS (
+ SELECT DISTINCT coalesce((r.config_json::jsonb#>>'{fees,sow}')::numeric,0) sow,
+ coalesce((r.config_json::jsonb#>>'{fees,water}')::numeric,0) water,
+ coalesce((r.config_json::jsonb#>>'{fees,harvest}')::numeric,0) harvest,
+ r.seed_quantity seeds
+ FROM farm_cycles c JOIN world_crop_revision r ON r.id=c.crop_revision_id
+ WHERE r.status='published' AND c.status='harvested'
 ), metrics AS (
  SELECT 'players' k,count(*) v FROM actors WHERE NOT bot
  UNION ALL SELECT 'a4_accounts',count(*) FROM district_cover
@@ -451,6 +462,21 @@ WITH RECURSIVE cfg AS (
  UNION ALL SELECT 'farm_bot_'||h.kind,count(*) FROM history h JOIN actors a ON h.user_id=a.user_id WHERE a.bot AND h.kind IN ('cook','stock_kitchen','buy_supplies','eating','fetch_harvest','stock_seeds','make_seeds','sow','water','mulch','dig','harvest') GROUP BY h.kind
  UNION ALL SELECT 'farm_store_quantity',coalesce(sum(q),0) FROM farm_seed_listing
  UNION ALL SELECT 'farm_store_min_price_units',coalesce(min(price_units),0) FROM farm_seed_listing
+ UNION ALL SELECT 'farm_dish_window',max(horizon) FROM farm_window
+ UNION ALL SELECT 'farm_dish_limit',max(repeats) FROM farm_window
+ UNION ALL SELECT 'farm_dishes_in_window',count(*) FROM world_health_event h JOIN world_npc_policy p ON h.world_id=p.world_id AND h.user_id=p.bot_user_id
+ CROSS JOIN farm_window CROSS JOIN clock WHERE p.enabled=1 AND p.world_id=:w AND h.kind IN ('food:world-cooked-carrot','food:disorder:world-cooked-carrot') AND clock.speed=1 AND h.created_at>:t-horizon
+ UNION ALL SELECT 'farm_full_fee',min(round(10000*(sow+water+harvest)))::bigint FROM farm_rates
+ UNION ALL SELECT 'farm_sow_fee',min(round(10000*sow))::bigint FROM farm_rates
+ UNION ALL SELECT 'farm_water_fee',min(round(10000*water))::bigint FROM farm_rates
+ UNION ALL SELECT 'farm_harvest_fee',min(round(10000*harvest))::bigint FROM farm_rates
+ UNION ALL SELECT 'farm_required_seeds',min(seeds) FROM farm_rates
+ UNION ALL SELECT 'farm_garden_available',max(round(10000*free))::bigint FROM supply_money
+ UNION ALL SELECT 'farm_fee_gap',min(round(10000*greatest(0,r.sow+r.water+r.harvest-s.free)))::bigint FROM farm_rates r CROSS JOIN supply_money s
+ UNION ALL SELECT 'farm_free_beds',count(*) FROM world_bed b JOIN world_node n ON n.id=b.node_id JOIN world_node g ON g.id=b.garden_node_id
+ JOIN world_npc_policy p ON g.owner_user_id=p.bot_user_id AND g.parent_id=p.site_node_id
+ WHERE p.enabled=1 AND p.world_id=:w AND n.status='active' AND g.status='active' AND b.unlocked=1 AND b.dug_at IS NULL
+ AND NOT EXISTS (SELECT FROM world_bed_active_cycle ac WHERE ac.bed_id=b.node_id)
  UNION ALL SELECT 'irrigation_events',count(*) FROM irrigation
  UNION ALL SELECT 'irrigation_debited',coalesce(sum(m.quantity),0)::bigint FROM irrigation c JOIN inventory_movement m
   ON m.operation_id=c.operation_id AND m.item_id=c.water_item_id
